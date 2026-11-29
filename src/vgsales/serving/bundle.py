@@ -125,6 +125,22 @@ class FeatureMetadata:
         if missing:
             raise ValueError(f"feature frame is missing columns: {missing}")
 
+    def unseen_mask(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Flag the cells of ``X`` that hold a category not seen during fitting.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Boolean frame with the index of ``X`` and one column per
+            categorical column present in ``X``.
+        """
+        flags = {
+            column: X[column].notna() & ~X[column].astype(str).isin(seen)
+            for column, seen in self.categories.items()
+            if column in X.columns
+        }
+        return pd.DataFrame(flags, index=X.index)
+
     def unseen(self, X: pd.DataFrame) -> dict[str, list[str]]:
         """Return the categories of ``X`` that were not seen during fitting.
 
@@ -181,10 +197,30 @@ def _parse_dates(values: pd.Series) -> tuple[pd.Series, pd.Series]:
     return dates, pd.Series(zoned, index=values.index, dtype=bool)
 
 
-def _reject(mask: pd.Series, problem: str) -> None:
+class InvalidRequest(ValueError):
+    """Request rows that fail a check.
+
+    Attributes
+    ----------
+    column : str
+        Request column that failed.
+    rows : list of int
+        Positions of the failing rows.
+    problem : str
+        Description of the failure.
+    """
+
+    def __init__(self, column: str, rows: list[int], problem: str) -> None:
+        self.column = column
+        self.rows = list(rows)
+        self.problem = problem
+        super().__init__(f"{problem} in rows {self.rows}")
+
+
+def _reject(mask: pd.Series, column: str, problem: str) -> None:
     if mask.any():
         rows = [int(i) for i in np.flatnonzero(mask.to_numpy())]
-        raise ValueError(f"{problem} in rows {rows}")
+        raise InvalidRequest(column, rows, problem)
 
 
 def prepare_requests(requests: pd.DataFrame) -> pd.DataFrame:
@@ -206,10 +242,13 @@ def prepare_requests(requests: pd.DataFrame) -> pd.DataFrame:
 
     Raises
     ------
+    InvalidRequest
+        If a required value is missing in a row, a release date cannot be
+        parsed or carries a time zone, or a critic score is not a number in
+        its valid range. The error names the column and the positions of the
+        offending rows.
     ValueError
-        If a required column is absent or missing in a row, a release date
-        cannot be parsed, or a critic score is outside its valid range. The
-        message names the positions of the offending rows.
+        If ``requests`` is empty or a required column is absent.
     """
     if not isinstance(requests, pd.DataFrame) or requests.empty:
         raise ValueError("requests must be a non-empty DataFrame")
@@ -234,16 +273,18 @@ def prepare_requests(requests: pd.DataFrame) -> pd.DataFrame:
         empty = frame[column].isna()
         if column == "release_date":
             empty &= raw_dates.isna()
-        _reject(empty, f"{column} is missing")
-    _reject(zoned, "release_date must be a calendar date without a time zone")
-    _reject(frame["release_date"].isna(), "release_date is not a valid date")
+        _reject(empty, column, f"{column} is missing")
+    no_zone = "release_date must be a calendar date without a time zone"
+    _reject(zoned, "release_date", no_zone)
+    invalid = frame["release_date"].isna()
+    _reject(invalid, "release_date", "release_date is not a valid date")
     score = frame["critic_score"]
     if "critic_score" in requests.columns:
         given = requests["critic_score"].notna()
-        _reject(score.isna() & given, "critic_score is not numeric")
+        _reject(score.isna() & given, "critic_score", "critic_score is not numeric")
     low, high = VALUE_RANGES["critic_score"]
     outside = score.notna() & ~score.between(low, high)
-    _reject(outside, f"critic_score must lie in [{low:g}, {high:g}]")
+    _reject(outside, "critic_score", f"critic_score must lie in [{low:g}, {high:g}]")
     return frame.loc[:, list(REQUEST_COLUMNS)]
 
 

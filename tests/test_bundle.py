@@ -21,6 +21,7 @@ from vgsales.serving.bundle import (
     PREDICTION_COLUMNS,
     REQUEST_COLUMNS,
     FeatureMetadata,
+    InvalidRequest,
     ModelBundle,
     fit_bundle,
     prepare_requests,
@@ -153,6 +154,9 @@ def test_unseen_categories_are_listed(bundle: ModelBundle) -> None:
         "console": ["Holo Deck"],
         "publisher": ["Brand New"],
     }
+    mask = bundle.features.unseen_mask(X)
+    assert list(mask.columns) == ["console", "genre", "publisher"]
+    assert mask.to_numpy().tolist() == [[False, False, True], [True, False, False]]
     assert FeatureMetadata.from_frame(
         pd.DataFrame({RELEASE_YEAR: [2001, 1999], "genre": ["b", "a"]})
     ) == FeatureMetadata(
@@ -190,8 +194,10 @@ def valid_request() -> dict:
 )
 def test_invalid_requests_name_the_rows(change: dict, message: str) -> None:
     rows = pd.DataFrame([valid_request(), {**valid_request(), **change}])
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(InvalidRequest, match=message) as caught:
         prepare_requests(rows)
+    assert caught.value.column == next(iter(change))
+    assert caught.value.rows == [1]
 
 
 def test_request_columns_and_defaults() -> None:

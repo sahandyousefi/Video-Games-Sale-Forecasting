@@ -16,7 +16,7 @@ from vgsales.config import config_from_dict
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.serving.api import BUNDLE_VARIABLE, app_from_env, create_app
-from vgsales.serving.bundle import ModelBundle, fit_bundle
+from vgsales.serving.bundle import InvalidRequest, ModelBundle, fit_bundle
 
 
 @pytest.fixture(scope="module")
@@ -102,8 +102,11 @@ def test_malformed_requests_are_rejected(
 ) -> None:
     response = client.post("/predict", json=release(bundle, **changes))
     assert response.status_code == 422
-    locations = [error["loc"] for error in response.json()["detail"]]
-    assert ["body", field] in locations
+    (error,) = response.json()["detail"]
+    assert error["field"] == field
+    assert error["row"] is None
+    assert error["message"]
+    assert error["type"]
 
 
 def test_missing_fields_are_rejected(client: TestClient, bundle: ModelBundle) -> None:
@@ -111,19 +114,110 @@ def test_missing_fields_are_rejected(client: TestClient, bundle: ModelBundle) ->
     del body["console"]
     response = client.post("/predict", json=body)
     assert response.status_code == 422
-    assert ["body", "console"] in [e["loc"] for e in response.json()["detail"]]
+    (error,) = response.json()["detail"]
+    assert error == {
+        "field": "console",
+        "row": None,
+        "message": "Field required",
+        "type": "missing",
+    }
 
 
-def test_bundle_rejections_are_unprocessable(
+def test_bundle_rejections_name_the_field_and_row(
     client: TestClient, bundle: ModelBundle, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def reject(self: ModelBundle, requests: pd.DataFrame) -> pd.DataFrame:
-        raise ValueError("title is missing in rows [0]")
+        raise InvalidRequest("title", [1], "title is missing")
+
+    monkeypatch.setattr(ModelBundle, "build_features", reject)
+    body = {"releases": [release(bundle), release(bundle)]}
+    response = client.post("/predict/batch", json=body)
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": [
+            {
+                "field": "title",
+                "row": 1,
+                "message": "title is missing",
+                "type": "invalid_request",
+            }
+        ]
+    }
+    single = client.post("/predict", json=release(bundle)).json()["detail"]
+    assert single[0]["row"] is None
+
+
+def test_other_bundle_errors_are_unprocessable(
+    client: TestClient, bundle: ModelBundle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reject(self: ModelBundle, requests: pd.DataFrame) -> pd.DataFrame:
+        raise ValueError("feature frame is missing columns: ['genre']")
 
     monkeypatch.setattr(ModelBundle, "build_features", reject)
     response = client.post("/predict", json=release(bundle))
     assert response.status_code == 422
-    assert response.json()["detail"] == "title is missing in rows [0]"
+    assert response.json()["detail"] == [
+        {
+            "field": None,
+            "row": None,
+            "message": "feature frame is missing columns: ['genre']",
+            "type": "value_error",
+        }
+    ]
+
+
+def test_batch_forecasts_releases_together(
+    client: TestClient, bundle: ModelBundle
+) -> None:
+    consoles = bundle.features.categories["console"]
+    releases = [
+        release(bundle, console=consoles[0]),
+        release(bundle, console=consoles[1], release_date="2024-06-01"),
+        release(bundle, title="Second Title", publisher="Brand New Label"),
+    ]
+    response = client.post("/predict/batch", json={"releases": releases})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["model"] == "ridge"
+    forecasts = payload["forecasts"]
+    expected = bundle.predict(pd.DataFrame(releases))
+    assert len(forecasts) == len(releases)
+    for forecast, (_, row) in zip(forecasts, expected.iterrows(), strict=True):
+        assert forecast["prediction"] == pytest.approx(row["prediction"])
+        assert forecast["upper"] == pytest.approx(row["upper"])
+    assert [f["unseen_categories"] for f in forecasts] == [
+        {},
+        {},
+        {"publisher": ["Brand New Label"]},
+    ]
+    features = bundle.build_features(pd.DataFrame(releases))
+    # The 2023 launch cannot count the port released in 2024.
+    assert features["n_platforms"].to_list() == [1, 2, 1]
+    assert features["is_port"].to_list() == [0, 1, 0]
+
+
+def test_batch_errors_carry_the_row(client: TestClient, bundle: ModelBundle) -> None:
+    releases = [release(bundle), release(bundle, critic_score=11), release(bundle)]
+    del releases[2]["genre"]
+    response = client.post("/predict/batch", json={"releases": releases})
+    assert response.status_code == 422
+    errors = {(e["row"], e["field"]): e["type"] for e in response.json()["detail"]}
+    assert errors == {(1, "critic_score"): "less_than_equal", (2, "genre"): "missing"}
+
+    empty = client.post("/predict/batch", json={"releases": []}).json()["detail"]
+    assert [(e["field"], e["row"], e["type"]) for e in empty] == [
+        ("releases", None, "too_short")
+    ]
+    no_body = client.post("/predict/batch").json()["detail"]
+    assert no_body[0]["field"] is None
+
+
+def test_openapi_documents_the_error_schema(client: TestClient) -> None:
+    spec = client.get("/openapi.json").json()
+    assert {"/health", "/predict", "/predict/batch"} <= set(spec["paths"])
+    batch = spec["paths"]["/predict/batch"]["post"]["responses"]["422"]
+    reference = batch["content"]["application/json"]["schema"]["$ref"]
+    assert reference.endswith("/ErrorResponse")
 
 
 def test_app_from_env_loads_the_bundle(

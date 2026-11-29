@@ -5,6 +5,12 @@ its release date. The service validates the field types and ranges here;
 the bundle then normalises the text as in cleaning and computes the
 pre-release features (:mod:`vgsales.serving.bundle`). Sales are in millions
 of units.
+
+A batch holds up to :data:`MAX_BATCH` releases, forecast together, so that
+the releases of one title on several consoles count each other in the
+platform features. Every rejected request is answered with status 422 and an
+:class:`ErrorResponse`: one :class:`ErrorDetail` per failed check, naming the
+field and, in a batch, the position of the release.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_NAME_LENGTH = 300
+MAX_BATCH = 1000
 
 
 class ReleaseRequest(BaseModel):
@@ -29,6 +36,14 @@ class ReleaseRequest(BaseModel):
     developer: str | None = Field(default=None, max_length=MAX_NAME_LENGTH)
     release_date: date
     critic_score: float | None = Field(default=None, ge=0.0, le=10.0)
+
+
+class BatchRequest(BaseModel):
+    """Releases forecast together."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    releases: list[ReleaseRequest] = Field(min_length=1, max_length=MAX_BATCH)
 
 
 class Forecast(BaseModel):
@@ -51,6 +66,33 @@ class PredictResponse(BaseModel):
     model: str
     bundle_version: str
     forecast: Forecast
+
+
+class BatchResponse(BaseModel):
+    """Response of ``POST /predict/batch``, in the order of the releases."""
+
+    model: str
+    bundle_version: str
+    forecasts: list[Forecast]
+
+
+class ErrorDetail(BaseModel):
+    """One failed check of a request."""
+
+    field: str | None = Field(
+        default=None, description="Dotted field name, or null for the whole body"
+    )
+    row: int | None = Field(
+        default=None, description="Position of the release in a batch"
+    )
+    message: str
+    type: str
+
+
+class ErrorResponse(BaseModel):
+    """Body of a 422 response."""
+
+    detail: list[ErrorDetail]
 
 
 class HealthResponse(BaseModel):
