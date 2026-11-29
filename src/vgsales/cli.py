@@ -15,6 +15,9 @@ calibrated on the latest ``intervals.calibration_years``. It scores the
 bundle once on the holdout, with the coverage of its intervals by release
 year, and saves it for the prediction service.
 
+``vgsales serve`` answers HTTP requests for forecasts and intervals from a
+saved bundle (:mod:`vgsales.serving.api`); it needs the serve extras.
+
 ``vgsales series`` aggregates the tracked titles into monthly series by
 segment and compares the configured series forecasters from rolling origins.
 The GRU is skipped with a note when PyTorch is not installed.
@@ -497,6 +500,25 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
             _log_reports(tracker, paths)
             print("wrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)
+    return 0
+
+
+def _serve(args: argparse.Namespace, config: Config) -> int:
+    for module in ("fastapi", "uvicorn"):
+        if importlib.util.find_spec(module) is None:
+            raise ImportError(
+                'the service needs FastAPI and uvicorn: pip install "vgsales[serve]"'
+            )
+    import uvicorn
+
+    from vgsales.serving.api import create_app
+
+    default = Path(config.output.model_dir) / f"{config.models.train}_bundle.joblib"
+    path = args.bundle or default
+    bundle = ModelBundle.load(path)
+    print(f"serving {bundle.model_name} from {path} on http://{args.host}:{args.port}")
+    level = "info" if args.verbose else "warning"
+    uvicorn.run(create_app(bundle), host=args.host, port=args.port, log_level=level)
     return 0
 
 
@@ -1029,6 +1051,28 @@ def _parser() -> argparse.ArgumentParser:
     bundle.add_argument("--output", type=Path, help="path of the saved bundle")
     bundle.add_argument("--tuned", action="store_true", help=tuned_help)
     bundle.set_defaults(handler=_bundle)
+
+    serve = commands.add_parser("serve", help="serve a model bundle over HTTP")
+    serve.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="YAML configuration (default: configs/default.yaml)",
+    )
+    serve.add_argument(
+        "--bundle",
+        type=Path,
+        help="bundle to serve (default: the bundle of models.train in "
+        "output.model_dir)",
+    )
+    serve.add_argument(
+        "--host", default="127.0.0.1", help="interface (default: %(default)s)"
+    )
+    serve.add_argument(
+        "--port", type=int, default=8000, help="port (default: %(default)s)"
+    )
+    serve.add_argument("-v", "--verbose", action="store_true", help="log requests")
+    serve.set_defaults(handler=_serve)
 
     series = commands.add_parser(
         "series",
