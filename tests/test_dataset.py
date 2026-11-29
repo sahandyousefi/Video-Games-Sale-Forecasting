@@ -82,6 +82,18 @@ def test_untracked_releases_inform_platform_features(
     assert (age.fillna(0) >= age_tracked.fillna(0) - 1e-12).all()
 
 
+def test_release_reference_reproduces_the_features(
+    raw: pd.DataFrame, dataset: Dataset
+) -> None:
+    reference = dataset.reference
+    assert list(reference.columns) == ["title", "console", "release_date"]
+    assert pd.api.types.is_datetime64_any_dtype(reference["release_date"])
+    assert len(reference) == len(raw)
+    scoped, _ = apply_release_scope(clean(raw)[0], load_config().data)
+    rebuilt = build_prerelease_features(scoped, reference=reference)
+    pd.testing.assert_frame_equal(rebuilt, dataset.features)
+
+
 def test_holdout_length_follows_the_configuration(raw: pd.DataFrame) -> None:
     config = config_from_dict({"split": {"holdout_years": 1}})
     one_year = prepare_dataset(raw, config)

@@ -1,0 +1,267 @@
+import dataclasses
+import json
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+import pytest
+
+from vgsales import __version__
+from vgsales.config import Config, config_from_dict
+from vgsales.data.cleaning import clean
+from vgsales.data.loading import coerce_raw
+from vgsales.data.synthetic import SyntheticSpec, make_synthetic
+from vgsales.data.temporal import RELEASE_YEAR, apply_release_scope
+from vgsales.dataset import Dataset, prepare_dataset
+from vgsales.models.conformal import SplitConformalRegressor
+from vgsales.models.registry import make_model
+from vgsales.serving.bundle import (
+    PREDICTION_COLUMNS,
+    REQUEST_COLUMNS,
+    FeatureMetadata,
+    ModelBundle,
+    fit_bundle,
+    prepare_requests,
+)
+
+SETTINGS = {"seed": 3, "split": {"cv_folds": 3, "min_train_years": 5}}
+
+
+@pytest.fixture(scope="module")
+def raw() -> pd.DataFrame:
+    return make_synthetic(SyntheticSpec(n_titles=900), seed=3)
+
+
+@pytest.fixture(scope="module")
+def config() -> Config:
+    return config_from_dict(SETTINGS)
+
+
+@pytest.fixture(scope="module")
+def dataset(raw: pd.DataFrame, config: Config) -> Dataset:
+    return prepare_dataset(raw, config)
+
+
+@pytest.fixture(scope="module")
+def bundle(dataset: Dataset, config: Config) -> ModelBundle:
+    X, y = dataset.development()
+    return fit_bundle(
+        "ridge", config, X, y, dataset.reference, metadata={"source": "synthetic"}
+    )
+
+
+@pytest.fixture(scope="module")
+def holdout_requests(
+    raw: pd.DataFrame, dataset: Dataset, config: Config
+) -> pd.DataFrame:
+    cleaned, _ = clean(coerce_raw(raw)[0])
+    scoped, _ = apply_release_scope(cleaned, config.data)
+    X_test, _ = dataset.holdout()
+    return scoped.loc[X_test.index, list(REQUEST_COLUMNS)]
+
+
+def test_bundle_holds_the_split_conformal_calibration(
+    bundle: ModelBundle, dataset: Dataset, config: Config
+) -> None:
+    X, y = dataset.development()
+    reference = SplitConformalRegressor(
+        make_model("ridge", config), alpha=0.1, calibration_years=2
+    ).fit(X, np.log1p(y))
+    assert bundle.quantile == pytest.approx(reference.quantile_)
+    assert bundle.calibration_years == reference.calibration_years_
+    assert bundle.calibration_years[1] == X[RELEASE_YEAR].max()
+    assert (bundle.n_train, bundle.n_calibration) == (
+        reference.n_train_,
+        reference.n_calibration_,
+    )
+    assert bundle.alpha == 0.1
+    assert bundle.transform == "log1p"
+    assert bundle.version == __version__
+    assert bundle.metadata == {"source": "synthetic"}
+    assert bundle.features.release_years == (
+        int(X[RELEASE_YEAR].min()),
+        int(X[RELEASE_YEAR].max()),
+    )
+    assert bundle.features.n_rows == len(X)
+
+
+def test_intervals_have_constant_log_width(
+    bundle: ModelBundle, dataset: Dataset
+) -> None:
+    X_test, _ = dataset.holdout()
+    out = bundle.predict_features(X_test)
+    assert list(out.columns) == list(PREDICTION_COLUMNS)
+    assert out.index.equals(X_test.index)
+    assert (out >= 0).all().all()
+    assert (out["lower"] <= out["prediction"]).all()
+    assert (out["prediction"] <= out["upper"]).all()
+    unclipped = out["lower"] > 0
+    assert unclipped.any()
+    width = np.log1p(out["upper"]) - np.log1p(out["lower"])
+    np.testing.assert_allclose(width[unclipped], 2 * bundle.quantile)
+
+
+def test_requests_reproduce_the_training_features(
+    bundle: ModelBundle, dataset: Dataset, holdout_requests: pd.DataFrame
+) -> None:
+    X_test, _ = dataset.holdout()
+    rebuilt = bundle.build_features(holdout_requests)
+    pd.testing.assert_frame_equal(rebuilt, X_test)
+    pd.testing.assert_frame_equal(
+        bundle.predict(holdout_requests), bundle.predict_features(X_test)
+    )
+
+
+def test_platform_features_count_the_other_rows_of_a_request(
+    bundle: ModelBundle,
+) -> None:
+    consoles = bundle.features.categories["console"][:3]
+    genre = bundle.features.categories["genre"][0]
+    requests = pd.DataFrame(
+        {
+            "title": ["  Orbit   Harvest ", "Orbit Harvest", "Orbit Harvest"],
+            "console": list(consoles),
+            "genre": [genre] * 3,
+            "publisher": ["New Studio", None, "New Studio"],
+            "release_date": ["2023-03-10", "2023-03-10", "2024-11-02"],
+        }
+    )
+    features = bundle.build_features(requests)
+    assert features["n_platforms"].to_list() == [2, 2, 3]
+    assert features["is_port"].to_list() == [0, 0, 1]
+    assert features["holiday_season"].to_list() == [0, 0, 1]
+    assert features["critic_missing"].to_list() == [1, 1, 1]
+    assert (features["platform_age_years"] > 0).all()
+    assert features["title_key"].nunique() == 1
+    assert bundle.features.unseen(features) == {"publisher": ["New Studio"]}
+    out = bundle.predict(requests)
+    assert np.isfinite(out.to_numpy()).all()
+
+
+def test_unseen_categories_are_listed(bundle: ModelBundle) -> None:
+    seen = bundle.features.categories
+    X = pd.DataFrame(
+        {
+            "console": [seen["console"][0], "Holo Deck"],
+            "genre": [seen["genre"][0], seen["genre"][1]],
+            "publisher": ["Brand New", None],
+        }
+    )
+    assert bundle.features.unseen(X) == {
+        "console": ["Holo Deck"],
+        "publisher": ["Brand New"],
+    }
+    assert FeatureMetadata.from_frame(
+        pd.DataFrame({RELEASE_YEAR: [2001, 1999], "genre": ["b", "a"]})
+    ) == FeatureMetadata(
+        columns=(RELEASE_YEAR, "genre"),
+        categories={"genre": ("a", "b")},
+        release_years=(1999, 2001),
+        n_rows=2,
+    )
+
+
+def valid_request() -> dict:
+    return {
+        "title": "Orbit Harvest",
+        "console": "PS4",
+        "genre": "Action",
+        "publisher": "New Studio",
+        "developer": "New Studio",
+        "release_date": "2021-05-04",
+        "critic_score": 7.5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"genre": None}, r"genre is missing in rows \[1\]"),
+        ({"title": "   "}, r"title is missing in rows \[1\]"),
+        ({"release_date": None}, r"release_date is missing in rows \[1\]"),
+        ({"release_date": "2021-13-45"}, r"not a valid date in rows \[1\]"),
+        ({"release_date": "2021-05-04T00:00:00+02:00"}, r"time zone in rows \[1\]"),
+        ({"release_date": 20210504.5}, r"not a valid date in rows \[1\]"),
+        ({"critic_score": 11.0}, r"must lie in \[0, 10\] in rows \[1\]"),
+        ({"critic_score": "good"}, r"not numeric in rows \[1\]"),
+    ],
+)
+def test_invalid_requests_name_the_rows(change: dict, message: str) -> None:
+    rows = pd.DataFrame([valid_request(), {**valid_request(), **change}])
+    with pytest.raises(ValueError, match=message):
+        prepare_requests(rows)
+
+
+def test_request_columns_and_defaults() -> None:
+    with pytest.raises(ValueError, match="missing columns"):
+        prepare_requests(pd.DataFrame([valid_request()]).drop(columns="console"))
+    with pytest.raises(ValueError, match="non-empty"):
+        prepare_requests(pd.DataFrame(columns=list(REQUEST_COLUMNS)))
+    dates = pd.DataFrame(
+        [
+            {**valid_request(), "release_date": pd.Timestamp("2021-05-04")},
+            {**valid_request(), "release_date": "4 May 2021"},
+        ]
+    )
+    parsed = prepare_requests(dates)["release_date"]
+    assert (parsed == pd.Timestamp("2021-05-04")).all()
+    minimal = pd.DataFrame([valid_request()]).loc[
+        :, ["title", "console", "genre", "release_date"]
+    ]
+    prepared = prepare_requests(minimal)
+    assert list(prepared.columns) == list(REQUEST_COLUMNS)
+    assert prepared["critic_score"].isna().all()
+    assert prepared["publisher"].isna().all()
+    assert pd.api.types.is_datetime64_any_dtype(prepared["release_date"])
+
+
+def test_save_and_load_round_trip(
+    bundle: ModelBundle, dataset: Dataset, tmp_path: Path
+) -> None:
+    path = bundle.save(tmp_path / "bundles" / "ridge.joblib")
+    loaded = ModelBundle.load(path)
+    X_test, _ = dataset.holdout()
+    pd.testing.assert_frame_equal(
+        loaded.predict_features(X_test), bundle.predict_features(X_test)
+    )
+    assert loaded.summary() == bundle.summary()
+    pd.testing.assert_frame_equal(loaded.reference, bundle.reference)
+
+    with pytest.raises(FileNotFoundError):
+        ModelBundle.load(tmp_path / "missing.joblib")
+    other = tmp_path / "other.joblib"
+    joblib.dump({"model": "not a bundle"}, other)
+    with pytest.raises(ValueError, match="not a model bundle"):
+        ModelBundle.load(other)
+    older = dataclasses.replace(bundle, version="0.0.1").save(tmp_path / "old.joblib")
+    with pytest.warns(UserWarning, match="built with vgsales 0.0.1"):
+        ModelBundle.load(older)
+
+
+def test_summary_is_plain_data(bundle: ModelBundle) -> None:
+    summary = json.loads(json.dumps(bundle.summary()))
+    assert summary["model"] == "ridge"
+    assert summary["nominal_coverage"] == pytest.approx(0.9)
+    assert summary["features"]["n_rows"] == bundle.features.n_rows
+    assert summary["n_reference"] == len(bundle.reference)
+
+
+def test_identity_transform_gives_additive_intervals(dataset: Dataset) -> None:
+    config = config_from_dict({**SETTINGS, "target": {"transform": "identity"}})
+    X, y = dataset.development()
+    bundle = fit_bundle("ridge", config, X, y, dataset.reference)
+    assert isinstance(bundle.model, SplitConformalRegressor)
+    X_test, _ = dataset.holdout()
+    out = bundle.predict_features(X_test)
+    center = bundle.model.predict(X_test)
+    np.testing.assert_allclose(out["upper"], np.maximum(center + bundle.quantile, 0.0))
+
+
+def test_reference_must_have_release_dates(dataset: Dataset, config: Config) -> None:
+    X, y = dataset.development()
+    with pytest.raises(ValueError, match="missing columns"):
+        fit_bundle("ridge", config, X, y, dataset.reference.drop(columns="title"))
+    text_dates = dataset.reference.assign(release_date="2001-01-01")
+    with pytest.raises(TypeError, match="datetime"):
+        fit_bundle("ridge", config, X, y, text_dates)

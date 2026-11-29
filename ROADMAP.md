@@ -121,7 +121,7 @@ by one or more items below.
 
 ## Phase 10: Serving
 
-- [ ] 10.1 Add a model bundle (fitted pipeline, conformal quantile, feature metadata, version) with save and load.
+- [ ] 10.1b Add a `vgsales bundle` command that fits the bundle on the development years, reports the holdout coverage of its intervals and saves it.
 - [ ] 10.2 Add a FastAPI service with pydantic schemas, `/health` and `/predict` (point estimate and interval), and API tests.
 - [ ] 10.3 Add a batch prediction endpoint and structured validation errors.
 - [ ] 10.4 Add a slim, non-root `Dockerfile` and Makefile targets to build and run the image.
@@ -199,3 +199,4 @@ by one or more items below.
 - [x] 2026-11-28: 8.3b Add a `--holdout` option to `vgsales explain` that computes permutation importance on the temporal holdout and reports it next to the SHAP ranking.
 - [x] 2026-11-28: 9.1 Add MLflow tracking utilities behind an optional-dependency guard.
 - [x] 2026-11-29: 9.2 Log cross-validation, tuning and final training runs, and register the selected model.
+- [x] 2026-11-29: 10.1a Add a model bundle (fitted pipeline, conformal quantile, feature metadata, release reference, version) with save and load.

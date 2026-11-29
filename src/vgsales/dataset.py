@@ -59,6 +59,10 @@ class Dataset:
         Row counts of the cleaning step.
     scope : TemporalReport
         Snapshot date and row counts of the release-year filter.
+    reference : pandas.DataFrame
+        Normalised ``title``, ``console`` and ``release_date`` of every
+        loaded release, tracked or not, from which the platform features are
+        estimated.
     """
 
     features: pd.DataFrame
@@ -68,6 +72,7 @@ class Dataset:
     test_idx: np.ndarray
     cleaning: CleaningReport
     scope: TemporalReport
+    reference: pd.DataFrame
 
     @property
     def groups(self) -> pd.Series:
@@ -142,7 +147,8 @@ def prepare_dataset(
     scoped, scope = apply_release_scope(cleaned, config.data)
     if scoped.empty:
         raise ValueError("no rows with observed sales in the configured scope")
-    features = build_prerelease_features(scoped, reference=_release_reference(loaded))
+    reference = _release_reference(loaded)
+    features = build_prerelease_features(scoped, reference=reference)
     target = scoped[config.target.column].to_numpy(dtype=np.float64)
     dev_idx, test_idx = holdout_split(
         features[RELEASE_YEAR],
@@ -157,6 +163,7 @@ def prepare_dataset(
         test_idx=test_idx,
         cleaning=cleaning,
         scope=scope,
+        reference=reference,
     )
 
 
