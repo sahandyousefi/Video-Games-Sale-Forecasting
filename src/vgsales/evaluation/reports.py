@@ -19,7 +19,9 @@ importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
 explanations of single rows (:mod:`vgsales.explain.local`) and, when
 requested, permutation importance on the holdout
-(:mod:`vgsales.explain.permutation`).
+(:mod:`vgsales.explain.permutation`). The bundle report holds the calibration
+of a serving bundle and its point and interval scores on the holdout
+(:mod:`vgsales.serving.bundle`).
 """
 
 from __future__ import annotations
@@ -1157,4 +1159,138 @@ def write_shap_report(
         explanations, metadata, top=top, local=local, permutation=permutation
     )
     md_path = _write(directory / SHAP_MARKDOWN, markdown)
+    return json_path, md_path
+
+
+_BUNDLE_COLUMNS = (*_INTERVAL_COLUMNS, ("mae_log", "MAE log"), ("r2_log", "R^2 log"))
+_YEAR_COLUMNS = (
+    ("n", "Rows"),
+    ("coverage", "Coverage"),
+    ("coverage_low", "Wilson low"),
+    ("coverage_high", "Wilson high"),
+    ("below", "Below"),
+    ("above", "Above"),
+)
+
+
+def _bundle_design(summary: Mapping[str, Any]) -> str:
+    first_year = summary["features"]["release_years"][0]
+    cal_start, cal_end = summary["calibration_years"]
+    q, nominal = summary["quantile"], summary["nominal_coverage"]
+    fit = (
+        f"The point model ({summary['model']}) is fitted on "
+        f"{summary['n_train']} development rows released {first_year} to "
+        f"{cal_start - 1} and calibrated on {summary['n_calibration']} rows "
+        f"released {cal_start} to {cal_end}. Rows of titles that also appear in "
+        "the calibration years are left out of the fit."
+    )
+    if summary["transform"] == "log1p":
+        band = (
+            f"The conformal quantile of the absolute residuals on the "
+            f"log(1 + sales) scale is q = {q:.4f}, so the central {nominal:.0%} "
+            "interval of a forecast y_hat is [(1 + y_hat) exp(-q) - 1, "
+            f"(1 + y_hat) exp(q) - 1], a factor of exp(q) = {math.exp(q):.3f} "
+            "around 1 + y_hat, with the lower bound clipped at zero."
+        )
+    else:
+        band = (
+            f"The conformal quantile of the absolute residuals is q = {q:.4f} "
+            f"million units, so the central {nominal:.0%} interval of a forecast "
+            "y_hat is [y_hat - q, y_hat + q], with the lower bound clipped at zero."
+        )
+    return f"{fit} {band}"
+
+
+def _labelled(frame: pd.DataFrame, columns: Sequence[tuple[str, str]]) -> pd.DataFrame:
+    present = [(name, label) for name, label in columns if name in frame.columns]
+    return frame.loc[:, [name for name, _ in present]].rename(columns=dict(present))
+
+
+def bundle_markdown(
+    summary: Mapping[str, Any],
+    scores: Mapping[str, Mapping[str, float]],
+    by_year: pd.DataFrame,
+    metadata: Mapping[str, Any] | None = None,
+) -> str:
+    """Render the calibration and holdout scores of a bundle as markdown.
+
+    Parameters
+    ----------
+    summary : mapping
+        Output of :meth:`vgsales.serving.bundle.ModelBundle.summary`.
+    scores : mapping
+        Point and interval metrics keyed by row subset of the holdout.
+    by_year : pandas.DataFrame
+        Coverage by holdout release year from
+        :func:`vgsales.evaluation.coverage.coverage_by`.
+    metadata : mapping, optional
+        As for :func:`cv_markdown`, with ``bundle_path`` when the bundle was
+        saved.
+
+    Returns
+    -------
+    str
+        Markdown document.
+    """
+    metadata = metadata or {}
+    scores_table = pd.DataFrame(scores).T
+    scores_table.index.name = "rows"
+    years = by_year.copy()
+    years["n"] = years["n"].astype(int)
+    lines = _source_lines(metadata)
+    if metadata.get("bundle_path"):
+        lines.append(f"- Bundle file: {metadata['bundle_path']}")
+    sections = [
+        f"# Serving bundle: {summary['model']}",
+        "\n".join(lines),
+        "## Calibration",
+        _bundle_design(summary),
+        "## Holdout scores",
+        "The bundle is scored once on the holdout of the latest release years, "
+        "which neither the point model nor the calibration has seen. "
+        "Uncensored rows exclude releases inside the censoring window. Coverage "
+        "is the share of observed sales inside their interval; Below and Above "
+        "are the shares under and over it. The interval score (Gneiting and "
+        "Raftery, 2007) adds to the width a penalty of 2/alpha times the "
+        "distance of each miss, and lower is better.",
+        markdown_table(_labelled(scores_table, _BUNDLE_COLUMNS)),
+        "## Coverage by release year",
+        "Wilson 95% intervals treat the rows of a year as independent, which "
+        "understates the uncertainty when releases of one year share market "
+        "conditions. The finite-sample guarantee assumes that the holdout years "
+        "are exchangeable with the calibration years; departures from the "
+        "nominal level measure the drift between them.",
+        markdown_table(_labelled(years, _YEAR_COLUMNS)),
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def write_bundle_report(
+    summary: Mapping[str, Any],
+    scores: Mapping[str, Mapping[str, float]],
+    by_year: pd.DataFrame,
+    directory: str | Path,
+    metadata: Mapping[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    """Write ``bundle_<model>.json`` and ``bundle_<model>.md`` to ``directory``.
+
+    Returns
+    -------
+    tuple of Path
+        Paths of the JSON and markdown files.
+    """
+    metadata = {"created": _now(), **(metadata or {})}
+    directory = Path(directory)
+    record = to_jsonable(
+        {
+            "metadata": metadata,
+            "bundle": summary,
+            "scores": scores,
+            "coverage_by_year": by_year.reset_index().to_dict("records"),
+        }
+    )
+    name = summary["model"]
+    json_path = _write(directory / f"bundle_{name}.json", _dump(record))
+    markdown = bundle_markdown(summary, scores, by_year, metadata)
+    md_path = _write(directory / f"bundle_{name}.md", markdown)
     return json_path, md_path

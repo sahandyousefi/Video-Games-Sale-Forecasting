@@ -9,6 +9,12 @@ optional library is not installed are skipped with a note; models named with
 ``vgsales train`` fits one model on all development years, scores it once on
 the holdout of the latest release years and saves the fitted estimator.
 
+``vgsales bundle`` builds the serving bundle of one model: the point model
+fitted on the earlier development years, with split conformal intervals
+calibrated on the latest ``intervals.calibration_years``. It scores the
+bundle once on the holdout, with the coverage of its intervals by release
+year, and saves it for the prediction service.
+
 ``vgsales series`` aggregates the tracked titles into monthly series by
 segment and compares the configured series forecasters from rolling origins.
 The GRU is skipped with a note when PyTorch is not installed.
@@ -44,7 +50,7 @@ explicit ``--report-dir``. For the same reason, parameters tuned on synthetic
 data are saved only to an explicit ``--output-dir``.
 
 When the ``tracking`` section enables MLflow, ``evaluate`` logs a parent run
-with one nested run per model, ``tune`` logs one run per search, and
+with one nested run per model, ``tune`` and ``bundle`` log one run each, and
 ``train`` logs its run with the holdout scores and the fitted model, which it
 registers as a new version of ``tracking.registered_model``. Every run is
 tagged with the command and the data source, so that runs on synthetic data
@@ -81,14 +87,20 @@ from vgsales.dataset import (
     prepare_dataset,
     prepare_series,
 )
-from vgsales.evaluation.coverage import coverage_table, plot_coverage_reliability
+from vgsales.evaluation.coverage import (
+    coverage_by,
+    coverage_table,
+    plot_coverage_reliability,
+)
 from vgsales.evaluation.cv import compare_models, comparison_table
 from vgsales.evaluation.interval_cv import compare_intervals, interval_comparison_table
+from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
 from vgsales.evaluation.reports import (
     SYNTHETIC,
     coverage_pivot,
     paired_tests,
+    write_bundle_report,
     write_cv_report,
     write_holdout_report,
     write_interval_report,
@@ -133,6 +145,7 @@ from vgsales.models.registry import (
     missing_dependency,
 )
 from vgsales.models.target import with_target_transform
+from vgsales.serving.bundle import ModelBundle, fit_bundle
 from vgsales.tracking import (
     Tracker,
     log_cv_result,
@@ -392,6 +405,95 @@ def _train(args: argparse.Namespace, config: Config) -> int:
         directory = _report_dir(args, config, source)
         if directory is not None:
             paths = write_holdout_report(name, scores, directory, metadata)
+            _log_reports(tracker, paths)
+            print("wrote " + ", ".join(str(path) for path in paths))
+    _print_run(run_id, config)
+    return 0
+
+
+def _bundle_scores(
+    y_true: np.ndarray, predictions: pd.DataFrame, censored: np.ndarray, alpha: float
+) -> dict[str, dict[str, float]]:
+    subsets = {"all": np.ones(len(y_true), dtype=bool)}
+    if (~censored).any():
+        subsets["uncensored"] = ~censored
+    scores = {}
+    for subset, mask in subsets.items():
+        rows = predictions.loc[mask]
+        scores[subset] = {
+            **interval_metrics(y_true[mask], rows["lower"], rows["upper"], alpha),
+            **regression_metrics(y_true[mask], rows["prediction"]),
+        }
+    return scores
+
+
+def _print_bundle(bundle: ModelBundle) -> None:
+    first_year = bundle.features.release_years[0]
+    cal_start, cal_end = bundle.calibration_years
+    print(
+        f"\nbundle of {bundle.model_name}: point model fitted on {bundle.n_train} "
+        f"rows ({first_year}-{cal_start - 1}), calibrated on "
+        f"{bundle.n_calibration} rows ({cal_start}-{cal_end})"
+    )
+    print(
+        f"conformal quantile {bundle.quantile:.4f} on the {bundle.transform} "
+        f"scale for central {1 - bundle.alpha:.0%} intervals"
+    )
+
+
+def _bundle(args: argparse.Namespace, config: Config) -> int:
+    name = args.model or config.models.train
+    tuned = _tuned_params(args, config, [name])
+    tracker = make_tracker(config.tracking)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    with tracker.run(f"bundle {name}", tags=_run_tags("bundle", source, name)):
+        run_id = tracker.run_id
+        _log_inputs(tracker, config, dataset)
+        tracker.log_params(_model_params(config, name, tuned.get(name)), "model")
+        metadata = _metadata(config, dataset, source)
+        if name in tuned:
+            metadata["tuned_params"] = tuned[name]
+        X_dev, y_dev = dataset.development()
+        bundle = fit_bundle(
+            name,
+            config,
+            X_dev,
+            y_dev,
+            dataset.reference,
+            params=tuned.get(name),
+            metadata=metadata,
+        )
+        _print_bundle(bundle)
+        tracker.log_metrics({"quantile": bundle.quantile})
+
+        X_test, y_test = dataset.holdout()
+        predictions = bundle.predict_features(X_test)
+        censored = dataset.censored[dataset.test_idx]
+        scores = _bundle_scores(y_test, predictions, censored, bundle.alpha)
+        log_holdout_scores(tracker, scores)
+        columns = ["coverage", "below", "above", "width_log", "interval_score_log"]
+        columns += ["rmsle", "mae_log"]
+        print("\nholdout scores (sales in millions of units):")
+        table = pd.DataFrame(scores).T.loc[:, columns]
+        print(table.to_string(float_format="{:.4f}".format))
+        intervals = predictions.loc[:, ["lower", "upper"]].assign(y_true=y_test)
+        by_year = coverage_by(intervals, X_test[RELEASE_YEAR], bundle.alpha)
+        print("\nholdout coverage by release year (Wilson 95% interval):")
+        columns = ["n", "coverage", "coverage_low", "coverage_high"]
+        print(by_year.loc[:, columns].to_string(float_format="{:.3f}".format))
+
+        default = Path(config.output.model_dir) / f"{name}_bundle.joblib"
+        saved = bundle.save(args.output or default)
+        tracker.log_artifact(saved, "bundle")
+        print(f"\nsaved {saved}")
+        directory = _report_dir(args, config, source)
+        if directory is not None:
+            metadata["bundle_path"] = str(saved)
+            if run_id is not None:
+                metadata["mlflow_run_id"] = run_id
+            summary = bundle.summary()
+            paths = write_bundle_report(summary, scores, by_year, directory, metadata)
             _log_reports(tracker, paths)
             print("wrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)
@@ -916,6 +1018,17 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--output", type=Path, help="path of the saved model")
     train.add_argument("--tuned", action="store_true", help=tuned_help)
     train.set_defaults(handler=_train)
+
+    bundle = commands.add_parser(
+        "bundle",
+        parents=[common],
+        help="fit and save the serving bundle with conformal intervals, scored "
+        "on the holdout",
+    )
+    bundle.add_argument("--model", help="point model (default: models.train)")
+    bundle.add_argument("--output", type=Path, help="path of the saved bundle")
+    bundle.add_argument("--tuned", action="store_true", help=tuned_help)
+    bundle.set_defaults(handler=_bundle)
 
     series = commands.add_parser(
         "series",

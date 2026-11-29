@@ -228,6 +228,21 @@ def test_train_without_a_registered_model_only_logs_it(
     assert logged["registered_model"] is None
 
 
+def test_bundle_logs_its_calibration_and_holdout_coverage(
+    recorder: RecordingTracker, tmp_path: Path
+) -> None:
+    config, output = write_config(tmp_path), tmp_path / "bundle.joblib"
+    argv = ["bundle", "--config", str(config), "--synthetic", N_TITLES]
+    assert main([*argv, "--output", str(output)]) == 0
+    run = recorder.named("bundle ridge")
+    assert run["tags"]["command"] == "bundle"
+    values = latest(run)
+    assert values["quantile"] > 0
+    assert 0 <= values["holdout_all_coverage"] <= 1
+    assert {"holdout_all_rmsle", "holdout_all_interval_score_log"} <= set(values)
+    assert run["artifacts"] == [("bundle.joblib", "bundle")]
+
+
 def test_tune_logs_trials_and_best_parameters(
     recorder: RecordingTracker, tmp_path: Path
 ) -> None:

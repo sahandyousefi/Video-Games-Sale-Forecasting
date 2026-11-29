@@ -8,7 +8,8 @@ import pandas as pd
 import pytest
 
 from vgsales import __version__
-from vgsales.config import Config, config_from_dict
+from vgsales.cli import main
+from vgsales.config import Config, config_from_dict, load_config
 from vgsales.data.cleaning import clean
 from vgsales.data.loading import coerce_raw
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
@@ -265,3 +266,54 @@ def test_reference_must_have_release_dates(dataset: Dataset, config: Config) -> 
     text_dates = dataset.reference.assign(release_date="2001-01-01")
     with pytest.raises(TypeError, match="datetime"):
         fit_bundle("ridge", config, X, y, text_dates)
+
+
+def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "bundle.yaml"
+    config.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        f"output:\n  model_dir: {tmp_path / 'models'}\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["bundle", "--config", str(config), "--synthetic", "900"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "bundle of ridge: point model fitted on" in out
+    assert "holdout coverage by release year" in out
+
+    path = tmp_path / "models" / "ridge_bundle.joblib"
+    bundle = ModelBundle.load(path)
+    assert bundle.model_name == "ridge"
+    assert bundle.metadata["source"] == "synthetic"
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=900), seed=3), load_config(config)
+    )
+    X_test, y_test = dataset.holdout()
+    predicted = bundle.predict_features(X_test)
+    covered = (y_test >= predicted["lower"]) & (y_test <= predicted["upper"])
+
+    record = json.loads((reports / "bundle_ridge.json").read_text(encoding="utf-8"))
+    assert record["metadata"]["bundle_path"] == str(path)
+    assert record["bundle"] == json.loads(json.dumps(bundle.summary()))
+    assert record["scores"]["all"]["coverage"] == pytest.approx(covered.mean())
+    years = [row["release_year"] for row in record["coverage_by_year"]]
+    assert years == sorted(set(X_test[RELEASE_YEAR]))
+    assert sum(row["n"] for row in record["coverage_by_year"]) == len(X_test)
+    markdown = (reports / "bundle_ridge.md").read_text(encoding="utf-8")
+    assert markdown.startswith("# Serving bundle: ridge")
+    assert "The data are synthetic" in markdown
+    assert f"q = {bundle.quantile:.4f}" in markdown
+    assert "## Coverage by release year" in markdown
+
+
+def test_bundle_command_with_explicit_model_and_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "out" / "median.joblib"
+    argv = ["bundle", "--synthetic", "900", "--model", "group_median"]
+    assert main([*argv, "--output", str(output)]) == 0
+    assert f"saved {output}" in capsys.readouterr().out
+    assert ModelBundle.load(output).model_name == "group_median"

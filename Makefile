@@ -2,7 +2,7 @@ PYTHON ?= python
 
 MODEL ?= lightgbm
 
-.PHONY: install install-all lint format test check evaluate train series intervals explain tune clean
+.PHONY: install install-all lint format test check evaluate train bundle series intervals explain tune clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -28,6 +28,9 @@ evaluate:
 
 train:
 	$(PYTHON) -m vgsales train
+
+bundle:
+	$(PYTHON) -m vgsales bundle
 
 series:
 	$(PYTHON) -m vgsales series
