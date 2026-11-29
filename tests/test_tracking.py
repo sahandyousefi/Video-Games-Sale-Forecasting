@@ -79,6 +79,10 @@ def test_tracking_section_defaults_and_validation() -> None:
     assert tracking.tracking_uri == "sqlite:///mlflow.db"
     assert tracking.experiment == "vgsales"
     assert tracking.artifact_location is None
+    assert tracking.registered_model == "vgsales"
+    assert TrackingConfig(registered_model=None).registered_model is None
+    with pytest.raises(TypeError):
+        TrackingConfig(registered_model="")
     with pytest.raises(TypeError):
         TrackingConfig(enabled="yes")
     with pytest.raises(TypeError):

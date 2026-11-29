@@ -439,13 +439,16 @@ class TrackingConfig:
     Tracking is off unless ``enabled`` is true. Runs go to the experiment
     ``experiment`` in the backend store ``tracking_uri`` (the MLflow default
     when None); a new experiment stores its artifacts under
-    ``artifact_location``, or where MLflow chooses when None.
+    ``artifact_location``, or where MLflow chooses when None. ``vgsales
+    train`` adds the fitted model as a new version of ``registered_model``
+    in the model registry, or only logs it when that is None.
     """
 
     enabled: bool = False
     tracking_uri: str | None = "sqlite:///mlflow.db"
     experiment: str = "vgsales"
     artifact_location: str | None = None
+    registered_model: str | None = "vgsales"
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -454,7 +457,7 @@ class TrackingConfig:
             )
         if not isinstance(self.experiment, str) or not self.experiment.strip():
             raise TypeError("tracking.experiment must be a non-empty name")
-        for name in ("tracking_uri", "artifact_location"):
+        for name in ("tracking_uri", "artifact_location", "registered_model"):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise TypeError(f"tracking.{name} must be a non-empty string or null")

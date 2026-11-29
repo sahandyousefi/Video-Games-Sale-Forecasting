@@ -42,6 +42,13 @@ All commands read the extract from ``data.raw_path`` unless ``--data`` or
 generator, not the market; they are labelled as such and written only to an
 explicit ``--report-dir``. For the same reason, parameters tuned on synthetic
 data are saved only to an explicit ``--output-dir``.
+
+When the ``tracking`` section enables MLflow, ``evaluate`` logs a parent run
+with one nested run per model, ``tune`` logs one run per search, and
+``train`` logs its run with the holdout scores and the fitted model, which it
+registers as a new version of ``tracking.registered_model``. Every run is
+tagged with the command and the data source, so that runs on synthetic data
+can be filtered out.
 """
 
 from __future__ import annotations
@@ -126,7 +133,15 @@ from vgsales.models.registry import (
     missing_dependency,
 )
 from vgsales.models.target import with_target_transform
-from vgsales.tuning.search import quiet_optuna, tune
+from vgsales.tracking import (
+    Tracker,
+    log_cv_result,
+    log_holdout_scores,
+    log_tuning_result,
+    make_tracker,
+    model_requirements,
+)
+from vgsales.tuning.search import TuningResult, quiet_optuna, tune
 from vgsales.tuning.spaces import get_space
 from vgsales.tuning.store import save_tuned, tuned_overrides, tuned_path
 
@@ -237,39 +252,85 @@ def _print_header(dataset: Dataset, source: str) -> None:
     )
 
 
+def _run_tags(command: str, source: str, model: str | None = None) -> dict[str, str]:
+    tags = {"command": command, "source": source, "version": __version__}
+    if model is not None:
+        tags["model"] = model
+    return tags
+
+
+def _log_inputs(tracker: Tracker, config: Config, dataset: Dataset) -> None:
+    tracker.log_params(config.to_dict())
+    tracker.log_params(dataset.summary(), prefix="dataset")
+
+
+def _model_params(
+    config: Config, name: str, tuned: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    return {**config.models.params_for(name), **dict(tuned or {})}
+
+
+def _log_reports(tracker: Tracker, paths: Iterable[Path]) -> None:
+    for path in paths:
+        tracker.log_artifact(path, "reports")
+
+
+def _print_run(run_id: str | None, config: Config) -> None:
+    if run_id is not None:
+        experiment = config.tracking.experiment
+        print(f"\nMLflow run {run_id} in experiment {experiment}")
+
+
 def _evaluate(args: argparse.Namespace, config: Config) -> int:
     models, skipped, tuned = _models_to_evaluate(args, config)
+    tracker = make_tracker(config.tracking)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
-    X, y = dataset.development()
-    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
-    results = compare_models(models, X, y, cv, target_transform=config.target.transform)
-    folds = next(iter(results.values())).per_fold
-    print("\nfolds:")
-    print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
-    columns = [f"{PRIMARY_METRIC}_mean", f"{PRIMARY_METRIC}_std"]
-    columns += [f"{metric}_pooled" for metric in SUMMARY_METRICS]
-    table = comparison_table(results).loc[:, columns]
-    print("\ncross-validation scores (sales in millions of units):")
-    print(table.to_string(float_format="{:.4f}".format))
-    paired = paired_tests(results)
-    if paired is not None:
-        reference = paired["reference"].iloc[0]
-        print(
-            f"\npaired Wilcoxon signed-rank tests of per-fold {PRIMARY_METRIC} "
-            f"against {reference}:"
+    with tracker.run("evaluate", tags=_run_tags("evaluate", source)):
+        run_id = tracker.run_id
+        _log_inputs(tracker, config, dataset)
+        X, y = dataset.development()
+        cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+        results = compare_models(
+            models, X, y, cv, target_transform=config.target.transform
         )
-        columns = ["n_better", "n_folds", "median_diff", "p_value", "p_holm"]
-        print(paired.loc[:, columns].to_string(float_format="{:.4f}".format))
-    directory = _report_dir(args, config, source)
-    if directory is not None:
-        metadata = _metadata(config, dataset, source)
-        if skipped:
-            metadata["skipped_models"] = skipped
-        if tuned:
-            metadata["tuned_params"] = tuned
-        paths = write_cv_report(results, directory, metadata)
-        print("\nwrote " + ", ".join(str(path) for path in paths))
+        folds = next(iter(results.values())).per_fold
+        print("\nfolds:")
+        print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
+        columns = [f"{PRIMARY_METRIC}_mean", f"{PRIMARY_METRIC}_std"]
+        columns += [f"{metric}_pooled" for metric in SUMMARY_METRICS]
+        table = comparison_table(results).loc[:, columns]
+        print("\ncross-validation scores (sales in millions of units):")
+        print(table.to_string(float_format="{:.4f}".format))
+        for name, result in results.items():
+            tags = _run_tags("evaluate", source, name)
+            with tracker.run(f"cv {name}", tags=tags, nested=True):
+                params = _model_params(config, name, tuned.get(name))
+                tracker.log_params(params, prefix="model")
+                log_cv_result(tracker, result)
+        paired = paired_tests(results)
+        if paired is not None:
+            tracker.log_text(paired.to_csv(), "paired_tests.csv")
+            reference = paired["reference"].iloc[0]
+            print(
+                f"\npaired Wilcoxon signed-rank tests of per-fold {PRIMARY_METRIC} "
+                f"against {reference}:"
+            )
+            columns = ["n_better", "n_folds", "median_diff", "p_value", "p_holm"]
+            print(paired.loc[:, columns].to_string(float_format="{:.4f}".format))
+        directory = _report_dir(args, config, source)
+        if directory is not None:
+            metadata = _metadata(config, dataset, source)
+            if skipped:
+                metadata["skipped_models"] = skipped
+            if tuned:
+                metadata["tuned_params"] = tuned
+            if run_id is not None:
+                metadata["mlflow_run_id"] = run_id
+            paths = write_cv_report(results, directory, metadata)
+            _log_reports(tracker, paths)
+            print("\nwrote " + ", ".join(str(path) for path in paths))
+    _print_run(run_id, config)
     return 0
 
 
@@ -288,28 +349,52 @@ def _train(args: argparse.Namespace, config: Config) -> int:
     model = with_target_transform(
         build_model(name, config, tuned.get(name)), config.target.transform
     )
+    tracker = make_tracker(config.tracking)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
-    X_dev, y_dev = dataset.development()
-    model.fit(X_dev, y_dev)
-    X_test, y_test = dataset.holdout()
-    y_pred = model.predict(X_test)
-    scores = _holdout_scores(y_test, y_pred, dataset.censored[dataset.test_idx])
-    print(f"\nholdout scores of {name} (sales in millions of units):")
-    print(pd.DataFrame(scores).T.to_string(float_format="{:.4f}".format))
+    with tracker.run(f"train {name}", tags=_run_tags("train", source, name)):
+        run_id = tracker.run_id
+        _log_inputs(tracker, config, dataset)
+        tracker.log_params(_model_params(config, name, tuned.get(name)), "model")
+        X_dev, y_dev = dataset.development()
+        model.fit(X_dev, y_dev)
+        X_test, y_test = dataset.holdout()
+        y_pred = model.predict(X_test)
+        scores = _holdout_scores(y_test, y_pred, dataset.censored[dataset.test_idx])
+        log_holdout_scores(tracker, scores)
+        print(f"\nholdout scores of {name} (sales in millions of units):")
+        print(pd.DataFrame(scores).T.to_string(float_format="{:.4f}".format))
 
-    output = Path(args.output or Path(config.output.model_dir) / f"{name}.joblib")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    metadata = _metadata(config, dataset, source)
-    if name in tuned:
-        metadata["tuned_params"] = tuned[name]
-    artifact = {"model": model, "name": name, **metadata, "holdout_scores": scores}
-    joblib.dump(artifact, output)
-    print(f"\nsaved {output}")
-    directory = _report_dir(args, config, source)
-    if directory is not None:
-        paths = write_holdout_report(name, scores, directory, metadata)
-        print("wrote " + ", ".join(str(path) for path in paths))
+        output = Path(args.output or Path(config.output.model_dir) / f"{name}.joblib")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        metadata = _metadata(config, dataset, source)
+        if name in tuned:
+            metadata["tuned_params"] = tuned[name]
+        if run_id is not None:
+            metadata["mlflow_run_id"] = run_id
+        artifact = {"model": model, "name": name, **metadata, "holdout_scores": scores}
+        joblib.dump(artifact, output)
+        print(f"\nsaved {output}")
+        registered = config.tracking.registered_model
+        version = tracker.log_model(
+            model,
+            X_dev,
+            registered_model=registered,
+            requirements=model_requirements(get_spec(name).requires),
+            tags={
+                "model": name,
+                "source": source,
+                f"holdout_{PRIMARY_METRIC}": scores["all"][PRIMARY_METRIC],
+            },
+        )
+        if version is not None:
+            print(f"registered {registered} version {version}")
+        directory = _report_dir(args, config, source)
+        if directory is not None:
+            paths = write_holdout_report(name, scores, directory, metadata)
+            _log_reports(tracker, paths)
+            print("wrote " + ", ".join(str(path) for path in paths))
+    _print_run(run_id, config)
     return 0
 
 
@@ -714,25 +799,57 @@ def _tune(args: argparse.Namespace, config: Config) -> int:
     settings = config.tuning
     n_trials = settings.n_trials if args.n_trials is None else args.n_trials
     timeout = settings.timeout if args.timeout is None else args.timeout
+    tracker = make_tracker(config.tracking)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
-    X, y = dataset.development()
-    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
-    result = tune(
-        name,
-        config,
-        X,
-        y,
-        cv,
-        n_trials=n_trials,
-        timeout=timeout,
-        metric=settings.metric,
-        n_startup_trials=settings.n_startup_trials,
-        n_warmup_steps=settings.n_warmup_steps,
-    )
+    with tracker.run(f"tune {name}", tags=_run_tags("tune", source, name)):
+        run_id = tracker.run_id
+        _log_inputs(tracker, config, dataset)
+        X, y = dataset.development()
+        cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+        result = tune(
+            name,
+            config,
+            X,
+            y,
+            cv,
+            n_trials=n_trials,
+            timeout=timeout,
+            metric=settings.metric,
+            n_startup_trials=settings.n_startup_trials,
+            n_warmup_steps=settings.n_warmup_steps,
+        )
+        log_tuning_result(tracker, result)
+        _print_search(result)
+
+        provenance = {
+            "source": source,
+            "version": __version__,
+            "dataset": dataset.summary(),
+        }
+        if run_id is not None:
+            provenance["mlflow_run_id"] = run_id
+        directory = _tuned_dir(args, config, source)
+        if directory is not None:
+            saved = save_tuned(result, directory, provenance)
+            tracker.log_artifact(saved, "tuned")
+            print(f"\nsaved {saved}")
+        report_dir = _report_dir(args, config, source)
+        if report_dir is not None:
+            metadata = _metadata(config, dataset, source)
+            if run_id is not None:
+                metadata["mlflow_run_id"] = run_id
+            paths = write_tuning_report(result, report_dir, metadata)
+            _log_reports(tracker, paths)
+            print("wrote " + ", ".join(str(path) for path in paths))
+    _print_run(run_id, config)
+    return 0
+
+
+def _print_search(result: TuningResult) -> None:
     metric = result.metric
     print(
-        f"\nsearch of {name}: {result.n_trials()} trials "
+        f"\nsearch of {result.name}: {result.n_trials()} trials "
         f"({result.n_trials('complete')} completed, "
         f"{result.n_trials('pruned')} pruned), sampler seed {result.seed}"
     )
@@ -746,21 +863,6 @@ def _tune(args: argparse.Namespace, config: Config) -> int:
     folds[metric] = result.best_fold_scores
     print(f"\nper-fold {metric} of the best configuration:")
     print(folds.to_string(index=False, float_format="{:.4f}".format))
-
-    directory = _tuned_dir(args, config, source)
-    if directory is not None:
-        provenance = {
-            "source": source,
-            "version": __version__,
-            "dataset": dataset.summary(),
-        }
-        print(f"\nsaved {save_tuned(result, directory, provenance)}")
-    report_dir = _report_dir(args, config, source)
-    if report_dir is not None:
-        metadata = _metadata(config, dataset, source)
-        paths = write_tuning_report(result, report_dir, metadata)
-        print("wrote " + ", ".join(str(path) for path in paths))
-    return 0
 
 
 def _parser() -> argparse.ArgumentParser:

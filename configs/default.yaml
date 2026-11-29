@@ -177,11 +177,14 @@ tracking:
   # MLflow tracking (track extras), off by default. Recent MLflow releases
   # refuse the file-based store, so runs are kept in a local SQLite database.
   # A new experiment stores artifacts under artifact_location; null lets
-  # MLflow choose (./mlruns for a local database).
+  # MLflow choose (./mlruns for a local database). `vgsales evaluate`, `tune`
+  # and `train` log a run each; `train` registers the fitted model as a new
+  # version of registered_model (null logs the model without registering it).
   enabled: false
   tracking_uri: sqlite:///mlflow.db
   experiment: vgsales
   artifact_location: null
+  registered_model: vgsales
 
 output:
   model_dir: models
