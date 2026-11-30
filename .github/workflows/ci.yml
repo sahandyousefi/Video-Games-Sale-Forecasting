@@ -69,3 +69,28 @@ jobs:
           python -m pip install -e ".[dev,dl,tune]"
       - name: Test
         run: python -m pytest
+
+  container:
+    name: container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make docker-build IMAGE=vgsales:ci
+      - name: Fit a synthetic bundle inside the image
+        run: make docker-bundle IMAGE=vgsales:ci BUNDLE_ARGS="--synthetic 1500"
+      - name: Serve the bundle
+        run: |
+          docker run -d --name vgsales -p 8000:8000 \
+            -v "$PWD/models/ridge_bundle.joblib:/app/models/bundle.joblib:ro" vgsales:ci
+          for attempt in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS -X POST http://127.0.0.1:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"title": "Orbit Harvest", "console": "PS4", "genre": "Action", "release_date": "2023-11-14"}'
+      - name: Container logs
+        if: always()
+        run: docker logs vgsales || true

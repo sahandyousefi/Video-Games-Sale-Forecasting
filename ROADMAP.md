@@ -121,7 +121,6 @@ by one or more items below.
 
 ## Phase 10: Serving
 
-- [ ] 10.4 Add a slim, non-root `Dockerfile` and Makefile targets to build and run the image.
 
 ## Phase 11: Drift monitoring
 
@@ -200,3 +199,4 @@ by one or more items below.
 - [x] 2026-11-29: 10.1b Add a `vgsales bundle` command that fits the bundle on the development years, reports the holdout coverage of its intervals and saves it.
 - [x] 2026-11-29: 10.2 Add a FastAPI service with pydantic schemas, `/health` and `/predict` (point estimate and interval), and API tests.
 - [x] 2026-11-29: 10.3 Add a batch prediction endpoint and structured validation errors.
+- [x] 2026-11-30: 10.4 Add a slim, non-root `Dockerfile` and Makefile targets to build and run the image.
