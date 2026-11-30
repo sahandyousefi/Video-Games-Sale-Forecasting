@@ -124,7 +124,6 @@ by one or more items below.
 
 ## Phase 11: Drift monitoring
 
-- [ ] 11.1 Implement population stability index, Kolmogorov-Smirnov and chi-square drift statistics with tests.
 - [ ] 11.2 Build a drift report that compares a reference window with a new batch, including prediction drift.
 - [ ] 11.3 Add a `vgsales drift` command and an example report under `reports/`.
 
@@ -200,3 +199,4 @@ by one or more items below.
 - [x] 2026-11-29: 10.2 Add a FastAPI service with pydantic schemas, `/health` and `/predict` (point estimate and interval), and API tests.
 - [x] 2026-11-29: 10.3 Add a batch prediction endpoint and structured validation errors.
 - [x] 2026-11-30: 10.4 Add a slim, non-root `Dockerfile` and Makefile targets to build and run the image.
+- [x] 2026-11-30: 11.1 Implement population stability index, Kolmogorov-Smirnov and chi-square drift statistics with tests.
