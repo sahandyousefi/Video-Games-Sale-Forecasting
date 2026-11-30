@@ -433,6 +433,46 @@ class ExplainConfig:
 
 
 @dataclass(frozen=True)
+class DriftConfig:
+    """Drift statistics of ``vgsales drift`` (:mod:`vgsales.monitoring`).
+
+    Numeric columns are binned at ``n_bins`` reference quantiles and
+    categorical columns keep their ``max_categories`` most frequent reference
+    categories (all of them when None) for the population stability index,
+    whose bins receive a pseudo-count of ``smoothing``. The chi-square test
+    merges categories with expected counts below ``min_expected``. A column
+    is flagged as a moderate (major) shift when its index reaches
+    ``moderate`` (``major``) and its Holm-adjusted p-value is below
+    ``alpha``.
+    """
+
+    n_bins: int = 10
+    max_categories: int | None = 20
+    smoothing: float = 0.5
+    min_expected: float = 5.0
+    alpha: float = 0.05
+    moderate: float = 0.1
+    major: float = 0.25
+
+    def __post_init__(self) -> None:
+        _require_int("drift.n_bins", self.n_bins, 2)
+        if self.max_categories is not None:
+            _require_int("drift.max_categories", self.max_categories, 1)
+        for name in ("smoothing", "min_expected", "alpha", "moderate", "major"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"drift.{name} must be a number, got {value!r}")
+        if self.smoothing < 0:
+            raise ValueError("drift.smoothing must be non-negative")
+        if self.min_expected <= 0:
+            raise ValueError("drift.min_expected must be positive")
+        if not 0.0 < self.alpha < 1.0:
+            raise ValueError("drift.alpha must lie in (0, 1)")
+        if not 0.0 < self.moderate <= self.major:
+            raise ValueError("drift thresholds must satisfy 0 < moderate <= major")
+
+
+@dataclass(frozen=True)
 class TrackingConfig:
     """MLflow experiment tracking (:mod:`vgsales.tracking`).
 
@@ -486,6 +526,7 @@ class Config:
     tuning: TuningConfig = TuningConfig()
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
+    drift: DriftConfig = DriftConfig()
     tracking: TrackingConfig = TrackingConfig()
     output: OutputConfig = OutputConfig()
 
@@ -504,6 +545,7 @@ _SECTIONS: dict[str, type] = {
     "tuning": TuningConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,
+    "drift": DriftConfig,
     "tracking": TrackingConfig,
     "output": OutputConfig,
 }
@@ -529,7 +571,7 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``intervals``,
-        ``explain``, ``tracking`` and ``output``.
+        ``explain``, ``drift``, ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

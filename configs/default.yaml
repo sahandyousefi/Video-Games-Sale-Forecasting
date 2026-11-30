@@ -173,6 +173,23 @@ explain:
   # computed by `vgsales explain --holdout`.
   n_repeats: 10
 
+drift:
+  # `vgsales drift` compares the inputs and predictions of a batch (the
+  # holdout years, or request rows given with --batch) with the development
+  # years. The monitored columns are the configured features without the
+  # release year. Numeric columns are binned at n_bins reference quantiles;
+  # categorical columns keep their max_categories most frequent reference
+  # categories (null keeps all) and pool the rest. A column is flagged as a
+  # moderate (major) shift when its population stability index reaches
+  # moderate (major) and its Holm-adjusted test rejects at level alpha.
+  n_bins: 10
+  max_categories: 20
+  smoothing: 0.5
+  min_expected: 5.0
+  alpha: 0.05
+  moderate: 0.1
+  major: 0.25
+
 tracking:
   # MLflow tracking (track extras), off by default. Recent MLflow releases
   # refuse the file-based store, so runs are kept in a local SQLite database.

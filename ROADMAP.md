@@ -11,16 +11,17 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, intervals, explain, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, intervals, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
 |-- notebooks/                 exploration and walkthrough notebooks
 |-- reports/figures/           generated figures
+|-- reports/examples/          example reports generated from synthetic data
 |-- src/vgsales/
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
-|   |-- cli.py                 command-line entry point (train, evaluate, bundle, serve, series, intervals, explain, tune)
+|   |-- cli.py                 command-line entry point (train, evaluate, bundle, serve, series, intervals, explain, drift, tune)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -124,7 +125,6 @@ by one or more items below.
 
 ## Phase 11: Drift monitoring
 
-- [ ] 11.3 Add a `vgsales drift` command and an example report under `reports/`.
 
 ## Phase 12: Documentation
 
@@ -200,3 +200,4 @@ by one or more items below.
 - [x] 2026-11-30: 10.4 Add a slim, non-root `Dockerfile` and Makefile targets to build and run the image.
 - [x] 2026-11-30: 11.1 Implement population stability index, Kolmogorov-Smirnov and chi-square drift statistics with tests.
 - [x] 2026-11-30: 11.2 Build a drift report that compares a reference window with a new batch, including prediction drift.
+- [x] 2026-11-30: 11.3 Add a `vgsales drift` command and an example report under `reports/`.

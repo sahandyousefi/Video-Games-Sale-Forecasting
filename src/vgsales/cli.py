@@ -37,6 +37,13 @@ development rows. The holdout is read only with ``--holdout``, which adds
 the permutation importance of the first model on the holdout and compares
 its ranking with the SHAP ranking.
 
+``vgsales drift`` compares the inputs of a batch with the development
+years: by default the holdout years, or with ``--batch`` a CSV of request
+rows whose features are computed by a serving bundle. With a bundle (from
+``--bundle`` or the bundle of ``models.train`` in ``output.model_dir``) it
+also compares the predicted sales. ``--fail-on`` turns a moderate or major
+shift into exit status 3, for scheduled monitoring jobs.
+
 ``vgsales tune`` searches the hyperparameters of one model with Optuna on the
 same expanding-window folds and saves the best configuration to
 ``output.tuned_dir``. ``evaluate`` and ``train`` apply the saved parameters
@@ -68,6 +75,7 @@ import logging
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +113,7 @@ from vgsales.evaluation.reports import (
     paired_tests,
     write_bundle_report,
     write_cv_report,
+    write_drift_report,
     write_holdout_report,
     write_interval_report,
     write_series_report,
@@ -148,6 +157,12 @@ from vgsales.models.registry import (
     missing_dependency,
 )
 from vgsales.models.target import with_target_transform
+from vgsales.monitoring.report import (
+    STATUSES,
+    DriftReport,
+    DriftSettings,
+    drift_report,
+)
 from vgsales.serving.bundle import ModelBundle, fit_bundle
 from vgsales.tracking import (
     Tracker,
@@ -173,6 +188,7 @@ INTERVAL_SUMMARY = (
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
 FIGURE_DIR = Path("figures")
+DRIFT_FAILURE = 3
 LOCAL_TERMS = 8
 
 
@@ -519,6 +535,93 @@ def _serve(args: argparse.Namespace, config: Config) -> int:
     print(f"serving {bundle.model_name} from {path} on http://{args.host}:{args.port}")
     level = "info" if args.verbose else "warning"
     uvicorn.run(create_app(bundle), host=args.host, port=args.port, log_level=level)
+    return 0
+
+
+def _drift_bundle(
+    args: argparse.Namespace, config: Config
+) -> tuple[ModelBundle | None, Path | None]:
+    if args.bundle is not None:
+        return ModelBundle.load(args.bundle), args.bundle
+    default = Path(config.output.model_dir) / f"{config.models.train}_bundle.joblib"
+    if default.exists():
+        return ModelBundle.load(default), default
+    return None, None
+
+
+def _drift_columns(config: Config) -> tuple[list[str], list[str]]:
+    features = config.features
+    numeric = [column for column in features.numeric if column != RELEASE_YEAR]
+    return numeric, [*features.categorical, *features.high_cardinality]
+
+
+def _years(label: str, X: pd.DataFrame) -> str:
+    years = X[RELEASE_YEAR]
+    return f"{label} {years.min()}-{years.max()}"
+
+
+def _print_drift(report: DriftReport) -> None:
+    print(f"\ndrift of {report.current} against {report.reference}:")
+    columns = ["kind", "psi", "psi_expected", "test", "effect", "p_holm", "status"]
+    table = report.table.loc[:, columns]
+    print(table.to_string(float_format="{:.4f}".format))
+    summary = report.summary()
+    flagged = ", ".join(summary["flagged"]) or "none"
+    print(f"flagged input columns: {flagged}")
+
+
+def _drift(args: argparse.Namespace, config: Config) -> int:
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    bundle, bundle_path = _drift_bundle(args, config)
+    if bundle is None:
+        if args.batch is not None:
+            raise ValueError("--batch needs a bundle to compute the request features")
+        print("no bundle: prediction drift is skipped (see `vgsales bundle`)")
+    elif bundle.metadata.get("source", source) != source:
+        print(
+            f"warning: the bundle was fitted on {bundle.metadata['source']}, "
+            f"the reference rows come from {source}"
+        )
+    X_ref, _ = dataset.development()
+    if args.batch is not None:
+        X_cur = bundle.build_features(pd.read_csv(args.batch))
+        current = f"batch {args.batch.name}"
+    else:
+        X_cur, _ = dataset.holdout()
+        current = _years("holdout years", X_cur)
+    predictions = {}
+    if bundle is not None:
+        predictions = {
+            "reference_predictions": bundle.predict_features(X_ref)["prediction"],
+            "current_predictions": bundle.predict_features(X_cur)["prediction"],
+        }
+    numeric, categorical = _drift_columns(config)
+    report = drift_report(
+        X_ref,
+        X_cur,
+        numeric=numeric,
+        categorical=categorical,
+        settings=DriftSettings(**asdict(config.drift)),
+        reference_label=_years("development years", X_ref),
+        current_label=current,
+        **predictions,
+    )
+    _print_drift(report)
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if bundle_path is not None:
+            metadata["bundle_path"] = str(bundle_path)
+        if args.batch is not None:
+            metadata["batch_path"] = str(args.batch)
+        paths = write_drift_report(report, directory, metadata)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    if args.fail_on is not None:
+        failing = STATUSES[STATUSES.index(args.fail_on) :]
+        if report.table["status"].isin(failing).any():
+            print(f"drift at or above {args.fail_on}: exit status {DRIFT_FAILURE}")
+            return DRIFT_FAILURE
     return 0
 
 
@@ -1073,6 +1176,29 @@ def _parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("-v", "--verbose", action="store_true", help="log requests")
     serve.set_defaults(handler=_serve)
+
+    drift = commands.add_parser(
+        "drift",
+        parents=[common],
+        help="compare the inputs and predictions of a batch with the development years",
+    )
+    drift.add_argument(
+        "--bundle",
+        type=Path,
+        help="serving bundle for the predictions and the request features "
+        "(default: the bundle of models.train in output.model_dir, if present)",
+    )
+    drift.add_argument(
+        "--batch",
+        type=Path,
+        help="CSV of request rows to compare (default: the holdout years)",
+    )
+    drift.add_argument(
+        "--fail-on",
+        choices=STATUSES[1:],
+        help=f"exit with status {DRIFT_FAILURE} when a column reaches this level",
+    )
+    drift.set_defaults(handler=_drift)
 
     series = commands.add_parser(
         "series",

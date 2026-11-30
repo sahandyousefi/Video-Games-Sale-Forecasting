@@ -280,3 +280,34 @@ def test_explain_section_defaults() -> None:
 def test_invalid_explain_section(raw: dict, error: type) -> None:
     with pytest.raises(error):
         config_from_dict(raw)
+
+
+def test_drift_section_defaults_match_the_report_settings() -> None:
+    from dataclasses import asdict
+
+    from vgsales.monitoring.report import DriftSettings
+
+    drift = load_config().drift
+    assert asdict(drift) == asdict(DriftSettings())
+    custom = config_from_dict({"drift": {"max_categories": None, "alpha": 0.01}})
+    assert custom.drift.max_categories is None
+    assert DriftSettings(**asdict(custom.drift)).alpha == 0.01
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"drift": {"n_bins": 1}}, ValueError),
+        ({"drift": {"n_bins": 10.0}}, TypeError),
+        ({"drift": {"max_categories": 0}}, ValueError),
+        ({"drift": {"smoothing": -0.5}}, ValueError),
+        ({"drift": {"min_expected": 0}}, ValueError),
+        ({"drift": {"alpha": 1.0}}, ValueError),
+        ({"drift": {"alpha": "0.05"}}, TypeError),
+        ({"drift": {"moderate": 0.3, "major": 0.2}}, ValueError),
+        ({"drift": {"threshold": 0.1}}, ValueError),
+    ],
+)
+def test_invalid_drift_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict(raw)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 import pytest
 
 from vgsales import __version__
@@ -592,3 +593,89 @@ def test_explain_holdout_adds_permutation_importance(
     markdown = (reports / "shap_importance.md").read_text("utf-8")
     assert "## Permutation importance on the holdout" in markdown
     assert "used only for the permutation importance" in markdown
+
+
+def _requests(n: int) -> pd.DataFrame:
+    # A batch of single-platform March releases on one console and genre.
+    return pd.DataFrame(
+        {
+            "title": [f"Batch Title {i}" for i in range(n)],
+            "console": "NS",
+            "genre": "Action",
+            "publisher": "Publisher 01",
+            "developer": "Studio 002",
+            "release_date": "2024-03-05",
+            "critic_score": 8.0,
+        }
+    )
+
+
+def test_drift_compares_the_holdout_with_the_development_years(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reports = tmp_path / "reports"
+    argv = ["drift", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "no bundle: prediction drift is skipped" in out
+    assert "drift of holdout years" in out
+    record = json.loads((reports / "drift_report.json").read_text("utf-8"))
+    columns = [row["column"] for row in record["columns"]]
+    assert "release_year" not in columns
+    assert "prediction" not in columns
+    assert {"console", "publisher", "critic_score"} <= set(columns)
+    assert record["summary"]["current"].startswith("holdout years")
+    assert record["metadata"]["source"] == "synthetic"
+    markdown = (reports / "drift_report.md").read_text("utf-8")
+    assert "against development years" in markdown
+
+
+def test_drift_of_a_request_batch_with_a_bundle(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = tmp_path / "bundle.joblib"
+    common = ["--config", str(small_config), "--synthetic", N_TITLES]
+    assert main(["bundle", *common, "--output", str(bundle)]) == 0
+    batch = tmp_path / "requests.csv"
+    _requests(40).to_csv(batch, index=False)
+    reports = tmp_path / "reports"
+    argv = ["drift", *common, "--bundle", str(bundle), "--batch", str(batch)]
+    argv += ["--report-dir", str(reports)]
+    capsys.readouterr()
+    assert main(argv) == 0
+    assert main([*argv, "--fail-on", "major"]) == 3
+    out = capsys.readouterr().out
+    assert "drift at or above major: exit status 3" in out
+    record = json.loads((reports / "drift_report.json").read_text("utf-8"))
+    rows = {row["column"]: row for row in record["columns"]}
+    assert rows["prediction"]["kind"] == "prediction"
+    assert rows["console"]["status"] == "major"
+    assert rows["console"]["n_current"] == 40
+    assert record["metadata"]["bundle_path"] == str(bundle)
+    assert record["metadata"]["batch_path"] == str(batch)
+    assert record["summary"]["current"] == "batch requests.csv"
+
+
+def test_drift_uses_the_default_bundle_and_warns_on_another_source(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    common = ["--config", str(small_config)]
+    assert main(["bundle", *common, "--synthetic", N_TITLES]) == 0
+    csv = tmp_path / "extract.csv"
+    raw = make_synthetic(SyntheticSpec(n_titles=int(N_TITLES)), seed=3)
+    raw.to_csv(csv, index=False)
+    capsys.readouterr()
+    assert main(["drift", *common, "--data", str(csv)]) == 0
+    out = capsys.readouterr().out
+    assert "warning: the bundle was fitted on synthetic" in out
+    assert "prediction" in out
+
+
+def test_drift_batch_needs_a_bundle(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    batch = tmp_path / "requests.csv"
+    _requests(5).to_csv(batch, index=False)
+    argv = ["drift", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--batch", str(batch)]) == 1
+    assert "--batch needs a bundle" in capsys.readouterr().err

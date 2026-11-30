@@ -1,0 +1,536 @@
+{
+  "metadata": {
+    "created": "2026-11-30T06:40:36Z",
+    "source": "synthetic",
+    "version": "0.1.0",
+    "config": {
+      "seed": 42,
+      "data": {
+        "raw_path": "data/raw/vgchartz-2024.csv",
+        "snapshot_date": null,
+        "min_release_year": 1980,
+        "max_release_year": null,
+        "censoring_window_years": 2
+      },
+      "target": {
+        "column": "total_sales",
+        "transform": "log1p"
+      },
+      "split": {
+        "holdout_years": 3,
+        "cv_folds": 5,
+        "min_train_years": 10,
+        "gap_years": 0
+      },
+      "features": {
+        "categorical": [
+          "console",
+          "genre"
+        ],
+        "high_cardinality": [
+          "publisher",
+          "developer"
+        ],
+        "numeric": [
+          "release_year",
+          "release_month",
+          "release_quarter",
+          "holiday_season",
+          "platform_age_years",
+          "n_platforms",
+          "is_port",
+          "critic_score",
+          "critic_missing"
+        ],
+        "min_category_count": 5,
+        "target_encoding_smoothing": 20.0
+      },
+      "models": {
+        "evaluate": [
+          "global_median",
+          "group_median",
+          "ridge",
+          "xgboost",
+          "lightgbm",
+          "catboost",
+          "mlp"
+        ],
+        "train": "ridge",
+        "params": {
+          "group_median": {
+            "min_count": 5
+          },
+          "ridge": {
+            "alpha": 1.0
+          },
+          "xgboost": {
+            "n_estimators": 2000,
+            "learning_rate": 0.05,
+            "early_stopping_rounds": 100,
+            "validation_years": 2,
+            "max_depth": 6,
+            "min_child_weight": 5.0,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8
+          },
+          "lightgbm": {
+            "n_estimators": 2000,
+            "learning_rate": 0.05,
+            "early_stopping_rounds": 100,
+            "validation_years": 2,
+            "num_leaves": 31,
+            "min_child_samples": 20,
+            "min_data_per_group": 50
+          },
+          "catboost": {
+            "n_estimators": 2000,
+            "learning_rate": 0.05,
+            "early_stopping_rounds": 100,
+            "validation_years": 2,
+            "depth": 6,
+            "l2_leaf_reg": 3.0
+          },
+          "mlp": {
+            "hidden": [
+              128,
+              64
+            ],
+            "dropout": 0.1,
+            "learning_rate": 0.001,
+            "weight_decay": 1e-05,
+            "batch_size": 256,
+            "max_epochs": 200,
+            "patience": 20,
+            "validation_years": 2
+          }
+        }
+      },
+      "series": {
+        "by": [
+          "genre",
+          "platform_family"
+        ],
+        "start": "1995-01-01",
+        "min_titles": 50,
+        "horizon": 12,
+        "n_origins": 5,
+        "origin_step": 12,
+        "min_history": 60,
+        "season": 12,
+        "models": [
+          "seasonal_naive",
+          "ses",
+          "ets",
+          "gru"
+        ],
+        "reference": "seasonal_naive",
+        "params": {
+          "gru": {
+            "input_length": 24,
+            "hidden_size": 32,
+            "segment_dim": 4,
+            "dropout": 0.1,
+            "learning_rate": 0.001,
+            "weight_decay": 0.0001,
+            "batch_size": 128,
+            "max_epochs": 100,
+            "patience": 15,
+            "validation_months": 24
+          }
+        }
+      },
+      "tuning": {
+        "n_trials": 50,
+        "timeout": null,
+        "metric": "rmsle",
+        "n_startup_trials": 5,
+        "n_warmup_steps": 1
+      },
+      "intervals": {
+        "alpha": 0.1,
+        "methods": [
+          "quantile",
+          "conformal",
+          "cqr"
+        ],
+        "quantile_params": {
+          "n_estimators": 2000,
+          "learning_rate": 0.05,
+          "early_stopping_rounds": 100,
+          "validation_years": 2,
+          "num_leaves": 31,
+          "min_child_samples": 20,
+          "min_data_per_group": 50
+        },
+        "point_model": "lightgbm",
+        "calibration_years": 2
+      },
+      "explain": {
+        "models": [
+          "xgboost",
+          "lightgbm",
+          "catboost"
+        ],
+        "max_rows": 2000,
+        "top": 15,
+        "dependence": 4,
+        "titles": [],
+        "n_local": 3,
+        "n_repeats": 10
+      },
+      "drift": {
+        "n_bins": 10,
+        "max_categories": 20,
+        "smoothing": 0.5,
+        "min_expected": 5.0,
+        "alpha": 0.05,
+        "moderate": 0.1,
+        "major": 0.25
+      },
+      "tracking": {
+        "enabled": false,
+        "tracking_uri": "sqlite:///mlflow.db",
+        "experiment": "vgsales",
+        "artifact_location": null,
+        "registered_model": "vgsales"
+      },
+      "output": {
+        "model_dir": "models",
+        "report_dir": "reports",
+        "tuned_dir": "configs/tuned"
+      }
+    },
+    "dataset": {
+      "snapshot": "2024-06-30",
+      "n_rows": 1383,
+      "n_purged": 0,
+      "development": {
+        "n_rows": 1222,
+        "first_year": 1998,
+        "last_year": 2019,
+        "n_censored": 0
+      },
+      "holdout": {
+        "n_rows": 161,
+        "first_year": 2020,
+        "last_year": 2022,
+        "n_censored": 36
+      }
+    },
+    "bundle_path": "models/synthetic_ridge_bundle.joblib"
+  },
+  "summary": {
+    "reference": "development years 1998-2019",
+    "current": "holdout years 2020-2022",
+    "n_reference": 1222,
+    "n_current": 161,
+    "n_columns": 12,
+    "status_counts": {
+      "stable": 10,
+      "moderate": 0,
+      "major": 2
+    },
+    "flagged": [
+      "console",
+      "platform_age_years"
+    ],
+    "prediction": "moderate",
+    "settings": {
+      "n_bins": 10,
+      "max_categories": 20,
+      "smoothing": 0.5,
+      "min_expected": 5.0,
+      "alpha": 0.05,
+      "moderate": 0.1,
+      "major": 0.25
+    }
+  },
+  "columns": [
+    {
+      "column": "release_month",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 7.0,
+      "median_current": 7.0,
+      "largest_change": "",
+      "psi": 0.06726114378410411,
+      "psi_expected": 0.06326559656809425,
+      "bins": 10,
+      "test": "ks",
+      "statistic": 0.05976863099897334,
+      "dof": null,
+      "effect": 0.05976863099897334,
+      "p_value": 0.6646545002309828,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "release_quarter",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 3.0,
+      "median_current": 3.0,
+      "largest_change": "",
+      "psi": 0.025706070072045065,
+      "psi_expected": 0.02108853218936475,
+      "bins": 4,
+      "test": "chi2",
+      "statistic": 3.601919257212746,
+      "dof": 3.0,
+      "effect": 0.051033563716496866,
+      "p_value": 0.3077821148038567,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "holiday_season",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 0.0,
+      "median_current": 0.0,
+      "largest_change": "",
+      "psi": 0.005628152578331841,
+      "psi_expected": 0.00702951072978825,
+      "bins": 2,
+      "test": "chi2",
+      "statistic": 0.7478780236793114,
+      "dof": 1.0,
+      "effect": 0.023254354876818862,
+      "p_value": 0.3871488937343772,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "platform_age_years",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 4.402464065708418,
+      "median_current": 7.436002737850787,
+      "largest_change": "",
+      "psi": 0.2929337666481143,
+      "psi_expected": 0.06326559656809425,
+      "bins": 10,
+      "test": "ks",
+      "statistic": 0.28457065598601217,
+      "dof": null,
+      "effect": 0.28457065598601217,
+      "p_value": 1.1229058112731164e-10,
+      "p_holm": 1.235196392400428e-09,
+      "status": "major"
+    },
+    {
+      "column": "n_platforms",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 2.0,
+      "median_current": 2.0,
+      "largest_change": "",
+      "psi": 0.06037006146000082,
+      "psi_expected": 0.02108853218936475,
+      "bins": 4,
+      "test": "chi2",
+      "statistic": 0.4439400122926067,
+      "dof": 2.0,
+      "effect": 0.017916412578721404,
+      "p_value": 0.8009393872331882,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "is_port",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 0.0,
+      "median_current": 0.0,
+      "largest_change": "",
+      "psi": 0.0,
+      "psi_expected": 0.0,
+      "bins": 1,
+      "test": "chi2",
+      "statistic": 0.0,
+      "dof": 0.0,
+      "effect": 0.0,
+      "p_value": 1.0,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "critic_score",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.8494271685761048,
+      "missing_current": 0.8509316770186336,
+      "unseen_current": null,
+      "median_reference": 7.2,
+      "median_current": 7.55,
+      "largest_change": "",
+      "psi": 0.058742775820723916,
+      "psi_expected": 0.07029510729788249,
+      "bins": 11,
+      "test": "ks",
+      "statistic": 0.1594202898550725,
+      "dof": null,
+      "effect": 0.1594202898550725,
+      "p_value": 0.5983155456529461,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "critic_missing",
+      "kind": "numeric",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 1.0,
+      "median_current": 1.0,
+      "largest_change": "",
+      "psi": 1.102643423040013e-06,
+      "psi_expected": 0.00702951072978825,
+      "bins": 2,
+      "test": "chi2",
+      "statistic": 0.0025200393293826435,
+      "dof": 1.0,
+      "effect": 0.0013498719388077185,
+      "p_value": 0.9599630168782889,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "console",
+      "kind": "categorical",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": 0.21739130434782608,
+      "median_reference": null,
+      "median_current": null,
+      "largest_change": "other: 0.000 to 0.217",
+      "psi": 3.9983905726104787,
+      "psi_expected": 0.09138363948724725,
+      "bins": 14,
+      "test": "chi2",
+      "statistic": 325.44012701448906,
+      "dof": 12.0,
+      "effect": 0.4850923885842703,
+      "p_value": 2.1041010839907382e-62,
+      "p_holm": 2.524921300788886e-61,
+      "status": "major"
+    },
+    {
+      "column": "genre",
+      "kind": "categorical",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": 0.0,
+      "median_reference": null,
+      "median_current": null,
+      "largest_change": "Adventure: 0.098 to 0.062",
+      "psi": 0.06509437065479869,
+      "psi_expected": 0.07732461802767075,
+      "bins": 12,
+      "test": "chi2",
+      "statistic": 9.349420653696516,
+      "dof": 11.0,
+      "effect": 0.08222071706715559,
+      "p_value": 0.5896733721920442,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "publisher",
+      "kind": "categorical",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": 0.0,
+      "median_reference": null,
+      "median_current": null,
+      "largest_change": "Publisher 00: 0.237 to 0.280",
+      "psi": 0.10953808917479628,
+      "psi_expected": 0.14059021459576498,
+      "bins": 21,
+      "test": "chi2",
+      "statistic": 10.490264218969507,
+      "dof": 13.0,
+      "effect": 0.08709277397741647,
+      "p_value": 0.6534359352995288,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "developer",
+      "kind": "categorical",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.00900163666121113,
+      "missing_current": 0.018633540372670808,
+      "unseen_current": 0.0,
+      "median_reference": null,
+      "median_current": null,
+      "largest_change": "Studio 043: 0.100 to 0.137",
+      "psi": 0.19508658478284968,
+      "psi_expected": 0.14761972532555326,
+      "bins": 22,
+      "test": "chi2",
+      "statistic": 11.570332588772674,
+      "dof": 12.0,
+      "effect": 0.09146645165225568,
+      "p_value": 0.4807735957035367,
+      "p_holm": 1.0,
+      "status": "stable"
+    },
+    {
+      "column": "prediction",
+      "kind": "prediction",
+      "n_reference": 1222,
+      "n_current": 161,
+      "missing_reference": 0.0,
+      "missing_current": 0.0,
+      "unseen_current": null,
+      "median_reference": 0.09369257785376407,
+      "median_current": 0.0933511476521471,
+      "largest_change": "",
+      "psi": 0.21126378463059178,
+      "psi_expected": 0.06326559656809425,
+      "bins": 10,
+      "test": "ks",
+      "statistic": 0.12510800947433692,
+      "dof": null,
+      "effect": 0.12510800947433692,
+      "p_value": 0.021072416784143778,
+      "p_holm": 0.021072416784143778,
+      "status": "moderate"
+    }
+  ]
+}
