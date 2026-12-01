@@ -16,6 +16,7 @@ from vgsales.config import DEFAULT_CONFIG_PATH, config_from_dict, load_config
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.models.registry import is_available
+from vgsales.models.target import SmearedTargetRegressor
 from vgsales.tuning.store import load_tuned, read_tuned
 
 ROOT = DEFAULT_CONFIG_PATH.parents[1]
@@ -55,6 +56,43 @@ def test_evaluate_model_subset_and_custom_config(
     assert "group_median" not in out
     folds = out.split("folds:")[1].split("cross-validation scores")[0]
     assert len(folds.strip().splitlines()) == 1 + 3
+
+
+def test_evaluate_with_smearing_scores_both_retransformations(
+    small_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["evaluate", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--models", "ridge", "--smearing"]) == 0
+    out = capsys.readouterr().out
+    assert "ridge+smearing" in out
+    assert "naive and smeared forecasts" in out
+    assert "total_ratio" in out
+
+
+def test_smearing_needs_the_log1p_transform(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "identity.yaml"
+    path.write_text("target:\n  transform: identity\n", encoding="utf-8")
+    argv = ["evaluate", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--models", "ridge", "--smearing"]) == 1
+    assert "smearing needs target.transform log1p" in capsys.readouterr().err
+
+
+def test_train_applies_the_configured_smearing(
+    small_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = small_config.read_text(encoding="utf-8")
+    small_config.write_text(
+        text + "target:\n  retransform: smearing\n", encoding="utf-8"
+    )
+    argv = ["train", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "smearing factor" in out
+    model = joblib.load(small_config.parent / "models" / "ridge.joblib")["model"]
+    assert isinstance(model, SmearedTargetRegressor)
+    assert model.smearing_factor_ > 0
 
 
 def test_train_saves_a_fitted_model(

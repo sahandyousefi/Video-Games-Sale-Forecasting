@@ -4,10 +4,13 @@
 cross-validation on the development years, all on the same folds. It is the
 model selection step and never reads the holdout. Configured models whose
 optional library is not installed are skipped with a note; models named with
-``--models`` must be available.
+``--models`` must be available. With ``--smearing``, or with
+``target.retransform: smearing``, every model is scored with both the naive
+and the smeared retransformation of its forecasts, from the same fits.
 
 ``vgsales train`` fits one model on all development years, scores it once on
-the holdout of the latest release years and saves the fitted estimator.
+the holdout of the latest release years and saves the fitted estimator. Its
+forecasts in units follow ``target.retransform``.
 
 ``vgsales bundle`` builds the serving bundle of one model: the point model
 fitted on the earlier development years, with split conformal intervals
@@ -120,6 +123,11 @@ from vgsales.evaluation.reports import (
     write_shap_report,
     write_tuning_report,
 )
+from vgsales.evaluation.retransform import (
+    compare_with_smearing,
+    model_name,
+    retransformation_table,
+)
 from vgsales.evaluation.rolling import (
     paired_origin_tests,
     rolling_origin_evaluation,
@@ -156,7 +164,11 @@ from vgsales.models.registry import (
     make_model,
     missing_dependency,
 )
-from vgsales.models.target import with_target_transform
+from vgsales.models.target import (
+    SmearedTargetRegressor,
+    with_target_transform,
+    wrap_target,
+)
 from vgsales.monitoring.report import (
     STATUSES,
     DriftReport,
@@ -313,8 +325,36 @@ def _print_run(run_id: str | None, config: Config) -> None:
         print(f"\nMLflow run {run_id} in experiment {experiment}")
 
 
+def _cross_validate(
+    models: Mapping[str, BaseEstimator],
+    X: pd.DataFrame,
+    y: np.ndarray,
+    config: Config,
+    smearing: bool,
+) -> dict[str, Any]:
+    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+    if not smearing:
+        return compare_models(
+            models, X, y, cv, target_transform=config.target.transform
+        )
+    if config.target.transform != "log1p":
+        raise ValueError("smearing needs target.transform log1p")
+    return compare_with_smearing(
+        models, X, y, cv, smearing_years=config.target.smearing_years
+    )
+
+
+def _print_retransformation(results: Mapping[str, Any]) -> None:
+    columns = ["rmsle_pooled", "rmse_pooled", "mean_error", "total_ratio"]
+    columns.append("smearing_factor_mean")
+    table = retransformation_table(results).loc[:, columns]
+    print("\nnaive and smeared forecasts (pooled, sales in millions of units):")
+    print(table.to_string(float_format="{:.4f}".format))
+
+
 def _evaluate(args: argparse.Namespace, config: Config) -> int:
     models, skipped, tuned = _models_to_evaluate(args, config)
+    smearing = args.smearing or config.target.retransform == "smearing"
     tracker = make_tracker(config.tracking)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
@@ -322,10 +362,7 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
         run_id = tracker.run_id
         _log_inputs(tracker, config, dataset)
         X, y = dataset.development()
-        cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
-        results = compare_models(
-            models, X, y, cv, target_transform=config.target.transform
-        )
+        results = _cross_validate(models, X, y, config, smearing)
         folds = next(iter(results.values())).per_fold
         print("\nfolds:")
         print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
@@ -334,9 +371,12 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
         table = comparison_table(results).loc[:, columns]
         print("\ncross-validation scores (sales in millions of units):")
         print(table.to_string(float_format="{:.4f}".format))
-        for name, result in results.items():
-            tags = _run_tags("evaluate", source, name)
-            with tracker.run(f"cv {name}", tags=tags, nested=True):
+        if smearing:
+            _print_retransformation(results)
+        for label, result in results.items():
+            name = model_name(label)
+            tags = _run_tags("evaluate", source, label)
+            with tracker.run(f"cv {label}", tags=tags, nested=True):
                 params = _model_params(config, name, tuned.get(name))
                 tracker.log_params(params, prefix="model")
                 log_cv_result(tracker, result)
@@ -378,9 +418,7 @@ def _holdout_scores(
 def _train(args: argparse.Namespace, config: Config) -> int:
     name = args.model or config.models.train
     tuned = _tuned_params(args, config, [name])
-    model = with_target_transform(
-        build_model(name, config, tuned.get(name)), config.target.transform
-    )
+    model = wrap_target(build_model(name, config, tuned.get(name)), config.target)
     tracker = make_tracker(config.tracking)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
@@ -390,6 +428,12 @@ def _train(args: argparse.Namespace, config: Config) -> int:
         tracker.log_params(_model_params(config, name, tuned.get(name)), "model")
         X_dev, y_dev = dataset.development()
         model.fit(X_dev, y_dev)
+        if isinstance(model, SmearedTargetRegressor):
+            tracker.log_metrics({"smearing_factor": model.smearing_factor_})
+            print(
+                f"\nsmearing factor {model.smearing_factor_:.4f} from "
+                f"{model.n_smearing_} residuals"
+            )
         X_test, y_test = dataset.holdout()
         y_pred = model.predict(X_test)
         scores = _holdout_scores(y_test, y_pred, dataset.censored[dataset.test_idx])
@@ -1132,6 +1176,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--models", nargs="+", help="models to compare")
     evaluate.add_argument("--tuned", action="store_true", help=tuned_help)
+    evaluate.add_argument(
+        "--smearing",
+        action="store_true",
+        help="also score smeared forecasts of every model (default when "
+        "target.retransform is smearing)",
+    )
     evaluate.set_defaults(handler=_evaluate)
 
     train = commands.add_parser(

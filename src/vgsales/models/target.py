@@ -24,7 +24,7 @@ shift together with the retransformation bias.
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -33,10 +33,16 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.utils.validation import check_is_fitted
 
-from vgsales.config import TARGET_TRANSFORMS
+from vgsales.config import RETRANSFORMS, TARGET_TRANSFORMS, TargetConfig
 from vgsales.models.conformal import calibration_split
 
-RETRANSFORMS: Final = ("naive", "smearing")
+__all__ = [
+    "RETRANSFORMS",
+    "SmearedTargetRegressor",
+    "smearing_factor",
+    "with_target_transform",
+    "wrap_target",
+]
 
 
 def smearing_factor(residuals: ArrayLike) -> float:
@@ -216,4 +222,27 @@ def with_target_transform(
         return SmearedTargetRegressor(estimator, validation_years=smearing_years)
     return TransformedTargetRegressor(
         regressor=estimator, func=np.log1p, inverse_func=np.expm1
+    )
+
+
+def wrap_target(estimator: BaseEstimator, target: TargetConfig) -> BaseEstimator:
+    """Wrap ``estimator`` with the transform and retransform of ``target``.
+
+    Parameters
+    ----------
+    estimator : estimator
+        Unfitted scikit-learn regressor or pipeline.
+    target : TargetConfig
+        The ``target`` section of the configuration.
+
+    Returns
+    -------
+    estimator
+        See :func:`with_target_transform`.
+    """
+    return with_target_transform(
+        estimator,
+        target.transform,
+        retransform=target.retransform,
+        smearing_years=target.smearing_years,
     )

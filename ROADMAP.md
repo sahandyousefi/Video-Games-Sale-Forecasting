@@ -137,7 +137,6 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.1b Add `target.retransform` to the configuration, apply it in `vgsales train`, and add `vgsales evaluate --smearing` to report both retransformations of every model.
 - [ ] 13.2 Add recency weights that decay exponentially with release age (configurable half-life) for the models that accept sample weights, and select the half-life on the folds.
 - [ ] 13.3 Add Mondrian conformal intervals calibrated within groups (genre, console generation) with a minimum group size and a fallback to the pooled quantile.
 - [ ] 13.4 Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
@@ -219,3 +218,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-01: 12.3 Add `notebooks/02_modeling.ipynb`, an end-to-end walkthrough built on the package.
 - [x] 2026-12-01: 12.4 Rewrite the README: motivation, results from full runs, reproduction steps, project layout.
 - [x] 2026-12-01: 13.1a Add the smearing retransformation of Duan (1983), with the factor estimated from out-of-sample residuals of the latest training years, and a paired comparison of naive and smeared forecasts on the folds.
+- [x] 2026-12-01: 13.1b Add `target.retransform` to the configuration, apply it in `vgsales train`, and add `vgsales evaluate --smearing` to report both retransformations of every model.

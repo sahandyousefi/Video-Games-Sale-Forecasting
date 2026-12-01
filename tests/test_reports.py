@@ -40,6 +40,7 @@ from vgsales.evaluation.reports import (
     write_series_report,
     write_shap_report,
 )
+from vgsales.evaluation.retransform import compare_with_smearing
 from vgsales.evaluation.rolling import rolling_origin_evaluation, rolling_origins
 from vgsales.explain.local import LocalExplanation
 from vgsales.explain.permutation import PermutationResult
@@ -140,6 +141,29 @@ def test_cv_markdown_content(setup: tuple[dict[str, CVResult], dict]) -> None:
     assert "smallest attainable p-value is 0.2500" in text
     with pytest.raises(ValueError, match="empty"):
         cv_markdown({})
+
+
+def test_cv_report_with_smearing_adds_a_retransformation_section(
+    setup: tuple[dict[str, CVResult], dict],
+) -> None:
+    _, metadata = setup
+    config = load_config()
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), config
+    )
+    X, y = dataset.development()
+    cv = ExpandingWindowSplit(n_splits=3, min_train_years=5)
+    ridge = make_pipeline(make_preprocessor(scale=True), Ridge())
+    results = compare_with_smearing({"ridge": ridge}, X, y, cv)
+    assert list(results) == ["ridge", "ridge+smearing"]
+    text = cv_markdown(results, metadata)
+    assert "## Retransformation" in text
+    section = text.split("## Retransformation")[1]
+    assert "| ridge+smearing |" in section
+    record = cv_record(results, metadata)
+    assert set(record["retransformation"]) == {"ridge", "ridge+smearing"}
+    assert record["retransformation"]["ridge"]["smearing_factor_mean"] == 1.0
+    assert "## Retransformation" not in cv_markdown(setup[0], metadata)
 
 
 def test_real_source_has_no_synthetic_note(

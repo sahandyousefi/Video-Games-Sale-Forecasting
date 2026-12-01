@@ -41,6 +41,7 @@ from vgsales.evaluation.coverage import METHOD_COLUMN
 from vgsales.evaluation.cv import CVResult, comparison_table
 from vgsales.evaluation.interval_cv import IntervalCVResult, interval_comparison_table
 from vgsales.evaluation.metrics import GREATER_IS_BETTER, PRIMARY_METRIC
+from vgsales.evaluation.retransform import has_smearing, retransformation_table
 from vgsales.evaluation.rolling import RollingResult, paired_origin_tests
 from vgsales.evaluation.significance import paired_comparison
 from vgsales.explain.permutation import (
@@ -299,7 +300,29 @@ def cv_markdown(
     paired = paired_tests(results)
     if paired is not None:
         sections += _paired_section(paired)
+    if has_smearing(results):
+        sections += _retransformation_section(results)
     return "\n\n".join(sections) + "\n"
+
+
+def _retransformation_section(results: Mapping[str, CVResult]) -> list[str]:
+    table = retransformation_table(results)
+    out = pd.DataFrame(index=table.index.rename("model"))
+    out["RMSLE pooled"] = table["rmsle_pooled"]
+    out["RMSE pooled"] = table["rmse_pooled"]
+    out["Mean error"] = table["mean_error"]
+    out["Forecast / observed units"] = table["total_ratio"]
+    out["Smearing factor (fold mean)"] = table["smearing_factor_mean"]
+    return [
+        "## Retransformation",
+        "Rows marked +smearing multiply 1 + y by the smearing factor of Duan "
+        "(1983), estimated in each fold from out-of-sample residuals of the "
+        "latest training years; the other rows use exp(z) - 1. Both come from "
+        "the same fitted models. Mean error and the ratio of forecast to "
+        "observed units are computed on the pooled out-of-fold predictions, "
+        "in millions of units.",
+        markdown_table(out),
+    ]
 
 
 def cv_record(
@@ -321,6 +344,10 @@ def cv_record(
             "test": "wilcoxon_signed_rank",
             "tests": paired.to_dict(orient="index"),
         }
+    if has_smearing(results):
+        record["retransformation"] = retransformation_table(results).to_dict(
+            orient="index"
+        )
     return to_jsonable(record)
 
 

@@ -18,6 +18,15 @@ def test_default_file_matches_dataclass_defaults() -> None:
     assert load_config() == Config()
 
 
+def test_smearing_settings() -> None:
+    assert load_config().target.retransform == "naive"
+    cfg = config_from_dict(
+        {"target": {"retransform": "smearing", "smearing_years": None}}
+    )
+    assert cfg.target.retransform == "smearing"
+    assert cfg.target.smearing_years is None
+
+
 def test_partial_mapping_uses_defaults() -> None:
     cfg = config_from_dict({"split": {"cv_folds": 3}})
     assert cfg.split.cv_folds == 3
@@ -43,6 +52,9 @@ def test_round_trip_through_dict() -> None:
         {"split": {"cv_folds": 1}},
         {"split": {"holdout_years": 0}},
         {"target": {"transform": "sqrt"}},
+        {"target": {"retransform": "mean"}},
+        {"target": {"transform": "identity", "retransform": "smearing"}},
+        {"target": {"smearing_years": 0}},
         {"data": {"min_release_year": 2000, "max_release_year": 1990}},
         {"data": {"snapshot_date": "2024-13-01"}},
         {"features": {"categorical": ["genre"], "numeric": ["genre"]}},
@@ -60,6 +72,7 @@ def test_invalid_values_raise_value_error(raw: dict) -> None:
         {"seed": "42"},
         {"split": {"cv_folds": 5.0}},
         {"split": {"gap_years": True}},
+        {"target": {"smearing_years": 1.5}},
         {"data": []},
     ],
 )

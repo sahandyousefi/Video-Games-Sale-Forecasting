@@ -39,6 +39,7 @@ from vgsales.models.target import SmearedTargetRegressor
 NAIVE: Final = "naive"
 SMEARING: Final = "smearing"
 FACTOR_COLUMN: Final = "smearing_factor"
+SMEARED_SUFFIX: Final = "+smearing"
 TABLE_COLUMNS: Final = (
     "rmsle_mean",
     "rmsle_pooled",
@@ -124,6 +125,63 @@ def compare_retransformations(
         )
         for name in (NAIVE, SMEARING)
     }
+
+
+def compare_with_smearing(
+    estimators: Mapping[str, BaseEstimator],
+    X: pd.DataFrame,
+    y: ArrayLike,
+    cv: ExpandingWindowSplit | Sequence[Fold],
+    *,
+    groups: ArrayLike | None = None,
+    smearing_years: int | None = 2,
+    metrics: tuple[str, ...] = METRIC_NAMES,
+) -> dict[str, CVResult]:
+    """Cross-validate several estimators with both retransformations.
+
+    The folds are computed once, so every result is paired with every other.
+
+    Parameters
+    ----------
+    estimators : mapping of str to estimator
+        Unfitted estimators keyed by model name.
+    X, y, cv, groups, smearing_years, metrics
+        As in :func:`compare_retransformations`.
+
+    Returns
+    -------
+    dict of str to CVResult
+        For each model, its naive result under its own name followed by its
+        smeared result under the name with :data:`SMEARED_SUFFIX`.
+
+    Raises
+    ------
+    ValueError
+        If ``estimators`` is empty.
+    """
+    if not estimators:
+        raise ValueError("estimators must not be empty")
+    if not isinstance(X, pd.DataFrame):
+        raise TypeError("X must be a pandas DataFrame")
+    folds = resolve_folds(cv, X, groups)
+    results = {}
+    for name, estimator in estimators.items():
+        pair = compare_retransformations(
+            estimator, X, y, folds, smearing_years=smearing_years, metrics=metrics
+        )
+        results[name] = pair[NAIVE]
+        results[f"{name}{SMEARED_SUFFIX}"] = pair[SMEARING]
+    return results
+
+
+def model_name(label: str) -> str:
+    """Return the model name of a result label of :func:`compare_with_smearing`."""
+    return label.removesuffix(SMEARED_SUFFIX)
+
+
+def has_smearing(results: Mapping[str, CVResult]) -> bool:
+    """Return whether any result holds smeared forecasts."""
+    return any(FACTOR_COLUMN in result.per_fold for result in results.values())
 
 
 def _fold_rmsle(predictions: pd.DataFrame) -> list[float]:

@@ -17,6 +17,7 @@ from vgsales.models.forecasting import FORECASTER_NAMES
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
 
 TARGET_TRANSFORMS = ("log1p", "identity")
+RETRANSFORMS = ("naive", "smearing")
 
 
 def _require_int(name: str, value: Any, minimum: int | None = None) -> None:
@@ -54,10 +55,19 @@ class DataConfig:
 
 @dataclass(frozen=True)
 class TargetConfig:
-    """Target column and the variance-stabilising transform applied to it."""
+    r"""Target column, its variance-stabilising transform and the way back.
+
+    ``retransform`` selects how ``log1p`` forecasts return to units:
+    ``naive`` applies :math:`e^{\hat z} - 1`, ``smearing`` multiplies
+    :math:`1 + \hat y` by the smearing factor estimated on the latest
+    ``smearing_years`` of the training rows, or on in-sample residuals when
+    ``smearing_years`` is None (:mod:`vgsales.models.target`).
+    """
 
     column: str = "total_sales"
     transform: str = "log1p"
+    retransform: str = "naive"
+    smearing_years: int | None = 2
 
     def __post_init__(self) -> None:
         if self.transform not in TARGET_TRANSFORMS:
@@ -65,6 +75,15 @@ class TargetConfig:
                 f"target.transform must be one of {TARGET_TRANSFORMS}, "
                 f"got {self.transform!r}"
             )
+        if self.retransform not in RETRANSFORMS:
+            raise ValueError(
+                f"target.retransform must be one of {RETRANSFORMS}, "
+                f"got {self.retransform!r}"
+            )
+        if self.retransform == "smearing" and self.transform != "log1p":
+            raise ValueError("target.retransform smearing needs the log1p transform")
+        if self.smearing_years is not None:
+            _require_int("target.smearing_years", self.smearing_years, 1)
 
 
 @dataclass(frozen=True)

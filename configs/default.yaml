@@ -13,6 +13,15 @@ data:
 target:
   column: total_sales
   transform: log1p
+  # Back-transformation of log1p forecasts to units, used by `vgsales train`.
+  # naive returns exp(z) - 1, which estimates a geometric mean and lies below
+  # the conditional mean; smearing multiplies 1 + y by the mean of exp(residual)
+  # over the latest smearing_years of the training rows (Duan, 1983), or over
+  # in-sample residuals when null. `vgsales evaluate --smearing` scores both.
+  # Interval methods and the serving bundle keep the naive point forecast,
+  # which lies at the centre of their intervals on the log scale.
+  retransform: naive
+  smearing_years: 2
 
 split:
   # The last release years with observed sales form the untouched test set.
