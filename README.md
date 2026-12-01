@@ -1,324 +1,322 @@
-# Video Game Sales Forecasting Using Machine Learning and Cross-Validation
+# Pre-release Forecasting of Video Game Sales
 
-A machine learning project that builds and compares multiple regression models to predict video game sales using the VGChartz 2024 dataset. The pipeline covers data preprocessing, cardinality-aware categorical encoding, domain-driven feature engineering, multi-model training and comparison (Random Forest, XGBoost, LightGBM), three cross-validation strategies, hyperparameter tuning, and model serialization for deployment.
+[![CI](https://github.com/sahandyousefi/Video-Games-Sale-Forecasting/actions/workflows/ci.yml/badge.svg)](https://github.com/sahandyousefi/Video-Games-Sale-Forecasting/actions/workflows/ci.yml)
 
----
+This repository forecasts the lifetime global unit sales of a video game
+release from information available before launch, using the VGChartz 2024
+extract published on Kaggle. Models are selected and scored on release years
+they have not seen, forecasts carry conformal prediction intervals, and the
+selected model is served over HTTP with input and prediction drift
+monitoring. The code is a tested Python package, `vgsales`, with a
+command-line interface. The methods are specified in
+[`docs/methodology.md`](docs/methodology.md) and the served model is
+described in [`docs/model_card.md`](docs/model_card.md).
 
-## Overview
+## Motivation
 
-Accurately forecasting video game sales before or at launch is a high-value capability for publishers, developers, and investors. This project constructs a robust sales prediction system by analyzing game attributes such as platform, publisher, developer, critic scores, genre, and regional sales data. Three gradient boosting and ensemble models are trained and evaluated side by side, with the best-performing model selected for deployment.
+Publishers, platform holders and investors commit production and marketing
+budgets before a title is released, when its sales can only be estimated
+from its attributes and from the history of comparable releases. Three
+properties of the data make this estimate hard and make naive validation
+misleading:
 
-The dataset is sourced from the VGChartz 2024 dataset on Kaggle.
+1. Unit sales have a heavy right tail. A few titles account for a large
+   share of all units, so squared error in units is dominated by them.
+2. The market is not stationary. Console generations, the shift to digital
+   distribution and changes in which titles are tracked alter the sales
+   distribution over time, so a random split overstates accuracy on future
+   releases.
+3. Tracking is selective. Sales are recorded for 29.6% of the 64,016 rows,
+   and a missing value means that the title was not tracked, not that it
+   sold nothing.
 
----
+The project started as a Kaggle notebook, kept unchanged as
+[`notebooks/00_original_exploration.ipynb`](notebooks/00_original_exploration.ipynb).
+An audit of that notebook, recorded under Known issues in
+[`ROADMAP.md`](ROADMAP.md), found that its reported scores could not be
+trusted: the regional sales columns, whose sum is the target, were used as
+features; rows without recorded sales were set to zero; an integer cast
+truncated the target to whole millions and the frequency encodings to zero;
+and shuffled splits let later releases inform predictions of earlier ones.
+The present version redefines the task so that each of these errors is
+excluded by construction and covered by tests.
 
-## Dataset
+## Problem definition
 
-The dataset (`vgchartz-2024.csv`) contains historical video game sales records across platforms, regions, and genres.
-
-| Feature | Description |
+| Element | Definition |
 |---|---|
-| `title` | Name of the video game (dropped — not used as a predictor) |
-| `console` | Gaming platform (e.g., PS5, Xbox, PC) — high cardinality |
-| `genre` | Game genre (e.g., Action, Sports, RPG) — low cardinality |
-| `publisher` | Publishing company — high cardinality |
-| `developer` | Development studio — high cardinality |
-| `critic_score` | Aggregated critic review score |
-| `total_sales` | Total global sales in millions — primary target variable |
-| `na_sales` | North America regional sales |
-| `jp_sales` | Japan regional sales |
-| `pal_sales` | Europe and PAL territories sales |
-| `other_sales` | Rest of world sales |
-| `release_date` | Original release date |
-| `last_update` | Date of last sales data update |
-| `img` | Image URL — dropped as irrelevant |
+| Unit of observation | One release of a title on one console |
+| Target | Lifetime global sales $y$ in millions of units (`total_sales`), modelled as $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$ |
+| Sample | Rows with observed sales only; every forecast is conditional on the title being tracked |
+| Inputs | Console, genre, publisher, developer, release date, the release footprint of the title across consoles, and the critic score with a missingness indicator |
+| Excluded | Regional sales (components of the target) and `last_update` (post-release); a guard at the start of every model pipeline rejects them |
+| Holdout | The latest 3 release years with observed sales, read once to score the selected model |
+| Model selection | Expanding-window cross-validation over the 5 preceding release years, with titles purged across every time boundary and all encoders fitted inside the training folds |
+| Primary metric | RMSLE, the root mean squared error of $\hat z$; errors in units are reported alongside |
 
-**Target Variable:** `total_sales` — global sales in millions of units.
+## Methods
 
----
-
-## Methodology
-
-### 1. Data Preprocessing
-
-- Dropped rows with missing `release_date` or `developer`, as these are critical structural fields with no reliable imputation strategy
-- Filled missing values in all five sales columns (`total_sales`, `na_sales`, `jp_sales`, `pal_sales`, `other_sales`) with 0, representing games with no recorded sales in that region
-- Filled missing `last_update` with `release_date` where absent
-- Imputed missing `critic_score` values with the column mean to preserve rows without sacrificing data
-- Confirmed zero duplicate records in the cleaned dataset
-- Converted `release_date` and `last_update` to proper `datetime` format using `pd.to_datetime`
-- Dropped the `img` column as it carries no predictive information
-
----
-
-### 2. Categorical Encoding
-
-Categorical variables were encoded using two distinct strategies based on cardinality — the number of unique values per column:
-
-**Frequency Encoding (High Cardinality)**
-
-Applied to `console`, `publisher`, and `developer`. Each category was replaced with its relative frequency in the dataset (proportion of total rows). This preserves information about how common each category is without creating thousands of binary columns.
-
-    freq_map = df[col].value_counts(normalize=True)
-    df[col] = df[col].map(freq_map)
-
-**One-Hot Encoding (Low Cardinality)**
-
-Applied to `genre` using `pd.get_dummies` with `drop_first=True` to avoid multicollinearity. Each genre became a separate binary column.
-
----
-
-### 3. Exploratory Data Analysis and Visualization
-
-- **Sales Distribution Histogram:** Total sales are heavily right-skewed — the vast majority of games sell below 2.5 million copies, while a small number of blockbuster titles drive the upper tail. This skewness informed the log transformation applied later.
-- **Correlation Heatmap:** Regional sales (`na_sales`, `jp_sales`, `pal_sales`, `other_sales`) are strongly correlated with `total_sales` — as expected, since total is the sum of regional sales. To prevent data leakage, `total_sales` was excluded from the feature set during model training.
-- **Critic Score Correlation:** `critic_score` showed only weak positive correlation (~0.1 to 0.3) with sales, suggesting that commercial success is driven more by marketing, platform presence, and franchise recognition than review scores.
-- **Average Sales by Genre:** Bar chart visualizing which genres generate the highest average sales across the dataset.
-
----
-
-### 4. Feature Engineering
-
-The following engineered features were added to improve model signal:
-
-| Feature | Description |
-|---|---|
-| `publisher_avg_sales` | Mean historical total sales per publisher — proxy for publisher market strength |
-| `developer_avg_sales` | Mean historical total sales per developer — proxy for developer track record |
-| `critic_score_normalized` | Critic score divided by the maximum score on that console — makes scores comparable across platforms |
-| `console_{genre}` interaction terms | Product of console frequency encoding and each genre flag — captures platform-genre affinity |
-| `total_sales_log` | Log-transformed target (`log1p`) — computed for analysis but excluded from features to prevent leakage |
-
----
-
-### 5. Machine Learning Models
-
-All models were trained on an 80/20 train-test split with `random_state=42`. `total_sales` and `total_sales_log` were excluded from the feature matrix to prevent leakage. `nameOrig`, `nameDest`, and `title` were dropped prior to training.
-
----
-
-#### 5.1 Random Forest Regressor
-
-A Random Forest with 200 estimators was trained as the baseline ensemble model.
-
-**Configuration:**
-
-| Parameter | Value |
-|---|---|
-| `n_estimators` | 200 |
-| `random_state` | 42 |
-
-**Results:**
-
-| Metric | Value |
-|---|---|
-| MAE | 0.0341 |
-| RMSE | 0.1552 |
-| R² Score | 0.8452 |
-
-**Interpretation:** The Random Forest explains 84.52% of the variance in sales, with low average prediction error. It serves as a strong baseline but leaves room for improvement with gradient boosting methods.
-
----
-
-#### 5.2 XGBoost Regressor — Baseline
-
-XGBoost was trained with default-tuned parameters and compared directly against Random Forest.
-
-**Configuration:**
-
-| Parameter | Value |
-|---|---|
-| `n_estimators` | 200 |
-| `learning_rate` | 0.1 |
-| `max_depth` | 8 |
-| `random_state` | 42 |
-
-**Results:**
-
-| Metric | Value |
-|---|---|
-| MAE | 0.0341 |
-| RMSE | 0.1430 |
-| R² Score | 0.8686 |
-
-**Interpretation:** XGBoost outperforms Random Forest with a lower RMSE and higher R², explaining 86.86% of variance. The lower RMSE indicates fewer large prediction errors.
-
----
-
-#### 5.3 XGBoost Regressor — Hyperparameter Tuned
-
-The XGBoost model was refined with additional regularization and subsampling parameters to reduce overfitting and improve generalization.
-
-**Tuned Configuration:**
-
-| Parameter | Value | Rationale |
+| Component | Implementation | Reference |
 |---|---|---|
-| `n_estimators` | 300 | More trees for better learning |
-| `learning_rate` | 0.05 | Slower, more stable updates |
-| `max_depth` | 10 | Deeper trees to capture complex patterns |
-| `subsample` | 0.8 | 80% of rows per tree — reduces overfitting |
-| `colsample_bytree` | 0.8 | 80% of features per tree — reduces overfitting |
-| `random_state` | 42 | Reproducibility |
+| Baselines | Global median, genre-by-console median, ridge regression | |
+| Encoders | Frequency encoding and a temporal target encoder that uses strictly earlier release years with shrinkage | |
+| Gradient boosting | XGBoost, LightGBM with native categorical splits, CatBoost with ordered target statistics in release order; rounds chosen by early stopping on an inner temporal fold | Chen and Guestrin (2016); Ke et al. (2017); Prokhorenkova et al. (2018) |
+| Neural network | Entity-embedding MLP in PyTorch with AdamW, dropout, learning-rate scheduling and seeded training | Guo and Berkhahn (2016) |
+| Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment | Wilcoxon (1945); Holm (1979) |
+| Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
+| Prediction intervals | LightGBM quantile regression, split conformal intervals, conformalized quantile regression; coverage by release year and genre with Wilson intervals; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Gneiting and Raftery (2007) |
+| Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
+| Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
+| Serving | Bundle of the fitted model, its conformal quantile and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
+| Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions | |
+| Tracking | Optional MLflow runs and model registry | |
 
-**Results:**
+## Results
 
-| Metric | Value |
-|---|---|
-| MAE | 0.0340 |
-| RMSE | 0.1427 |
-| R² Score | 0.8692 |
+Results to be filled from full runs on the VGChartz extract. The extract is
+not redistributed with this repository, and the environments in which the
+pipeline was developed and tested use the seeded synthetic generator, whose
+numbers describe the generator rather than the market. The tables below
+list what a full run reports and where.
 
-**Interpretation:** Tuning improved both RMSE and R² marginally, confirming the parameter choices reduce overfitting and improve stability. This is the final selected model.
+### Cross-validated comparison on the development years
 
----
+| Model | RMSLE, fold mean (sd) | RMSLE, pooled | RMSE, pooled (millions) | Holm-adjusted p vs best |
+|---|---|---|---|---|
+| Results to be filled from a full run | | | | |
 
-#### 5.4 LightGBM Regressor
+Source: `vgsales evaluate`, written to `reports/cv_comparison.md`.
 
-LightGBM was evaluated as a fast alternative to XGBoost, trained with matching hyperparameters for a fair comparison.
+### Holdout performance of the selected model
 
-**Configuration:** Identical to Tuned XGBoost (`n_estimators=300`, `learning_rate=0.05`, `max_depth=10`, `subsample=0.8`, `colsample_bytree=0.8`)
+| Holdout rows | RMSLE | RMSE (millions) | Interval coverage (nominal 90%) | Mean interval width (log scale) |
+|---|---|---|---|---|
+| All | Results to be filled from a full run | | | |
+| Uncensored | | | | |
 
-**Results:**
+Source: `vgsales bundle --model <name>`, written to
+`reports/bundle_<name>.md` with the coverage by release year.
 
-| Metric | Value |
-|---|---|
-| MAE | 0.0399 |
-| RMSE | 0.1447 |
-| R² Score | 0.8655 |
+### Further analyses
 
-**Interpretation:** LightGBM performs competitively but does not surpass the tuned XGBoost model. Higher MAE and RMSE, combined with warnings about features yielding no positive gain splits, suggest that further feature selection could benefit LightGBM specifically.
+| Analysis | Command | Report |
+|---|---|---|
+| Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
+| Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
+| SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
+| Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
+| Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
 
----
+Example reports generated from synthetic data, which show the format of each
+report, are in [`reports/examples/`](reports/examples/).
 
-### 6. Model Comparison Summary
+## Reproducing the analysis
 
-| Model | MAE | RMSE | R² Score |
-|---|---|---|---|
-| Random Forest | 0.0341 | 0.1552 | 0.8452 |
-| XGBoost (Baseline) | 0.0341 | 0.1430 | 0.8686 |
-| XGBoost (Tuned) | 0.0340 | 0.1427 | 0.8692 |
-| LightGBM | 0.0399 | 0.1447 | 0.8655 |
+### Installation
 
-**Winner: Tuned XGBoost** — lowest RMSE, highest R², and most consistent generalization across validation strategies.
+Python 3.10 or later is required.
 
----
+```bash
+git clone https://github.com/sahandyousefi/Video-Games-Sale-Forecasting.git
+cd Video-Games-Sale-Forecasting
+python -m pip install -e ".[dev]"      # core package, tests and linting
+python -m pip install -e ".[dev,all]"  # all optional dependencies
+```
 
-### 7. Cross-Validation
+Heavy libraries are optional extras, and models or commands whose library is
+missing are skipped with a note:
 
-Three cross-validation strategies were applied to the tuned XGBoost model to assess generalization robustness.
+| Extra | Installs | Needed for |
+|---|---|---|
+| `gbm` | XGBoost, LightGBM, CatBoost | Boosting models, quantile regression, conformalized quantile regression |
+| `dl` | PyTorch | Entity-embedding MLP, GRU series model |
+| `tune` | Optuna | `vgsales tune` |
+| `explain` | SHAP, matplotlib | `vgsales explain` |
+| `track` | MLflow | Experiment tracking and model registry |
+| `serve` | FastAPI, uvicorn, pydantic | `vgsales serve` |
+| `viz` | matplotlib, seaborn | Figures and notebooks |
 
-**7.1 Standard 5-Fold Cross-Validation**
+### Data
 
-| Metric | Value |
-|---|---|
-| RMSE per fold | [0.9652, 0.0432, 0.0669, 0.0707, 0.0833] |
-| Mean RMSE | 0.2470 |
-| Std Dev | 0.3593 |
+With the Kaggle CLI configured:
 
-One fold produced an anomalously high RMSE of 0.9652, inflating the mean and standard deviation. This indicates sensitivity to data distribution within folds, motivating the switch to stratified splitting.
+```bash
+kaggle datasets download -d asaniczka/video-game-sales-2024 -p data/raw --unzip
+```
 
----
+The pipeline reads `data/raw/vgchartz-2024.csv`. Source, schema, coverage
+and limitations are documented in [`data/README.md`](data/README.md).
 
-**7.2 Stratified K-Fold Cross-Validation (5 Folds)**
+### Pipeline
 
-Stratified K-Fold ensures that each fold preserves the distribution of the target variable, producing more balanced and representative splits.
+All settings are in [`configs/default.yaml`](configs/default.yaml). A full
+run, with LightGBM as an example of the selected model:
 
-| Metric | Value |
-|---|---|
-| Mean RMSE | 0.1379 |
-| Std Dev | 0.0024 |
+```bash
+vgsales evaluate                         # compare all models on the folds
+vgsales tune --model lightgbm            # Optuna search, saved to configs/tuned/
+vgsales evaluate --tuned                 # compare again with tuned parameters
+vgsales train --model lightgbm --tuned   # refit on development years, score holdout
+vgsales intervals                        # compare interval methods on the folds
+vgsales bundle --model lightgbm --tuned  # serving bundle with holdout coverage
+vgsales explain --holdout                # SHAP and permutation importance
+vgsales series                           # monthly segment forecasters
+vgsales drift                            # drift of the holdout years
+```
 
-The dramatic reduction in standard deviation (from 0.3593 to 0.0024) confirms that the high variance in standard K-Fold was caused by imbalanced target distribution across folds. Stratified splitting resolves this and reveals the model's true generalization performance.
+Cross-validation scores of tuned models are optimistic, because the folds
+that select the parameters are the folds that score them; the holdout score
+is not. Every command also runs on the synthetic generator with
+`--synthetic N_TITLES`. Such runs print their scores, labelled as synthetic,
+and write reports only to an explicit `--report-dir`:
 
----
+```bash
+vgsales evaluate --synthetic 3000 --models global_median group_median ridge
+```
 
-**7.3 ShuffleSplit Cross-Validation (5 Splits, 20% Test)**
+### Serving
 
-ShuffleSplit randomly resamples train/test splits without regard to class stratification, providing an independent generalization estimate.
+```bash
+vgsales bundle --model ridge
+vgsales serve --bundle models/ridge_bundle.joblib
+curl -X POST http://127.0.0.1:8000/predict \
+    -H "Content-Type: application/json" \
+    -d '{"title": "Orbit Harvest", "console": "PS4", "genre": "Action",
+         "publisher": "Ubisoft", "release_date": "2023-11-14"}'
+```
 
-| Metric | Value |
-|---|---|
-| RMSE per split | [0.1427, 0.1355, 0.1433, 0.1339, 0.1527] |
-| Mean RMSE | 0.1416 |
-| Std Dev | 0.0067 |
+The response holds the point forecast `prediction` and the interval bounds
+`lower` and `upper` in millions of units, the nominal coverage, and the
+categories of the request that were not seen in fitting. `POST
+/predict/batch` forecasts up to 1,000 releases together, so that the
+releases of one title on several consoles count each other in the platform
+features, and `GET /health` reports the model, the fitting years and the
+calibration years. Invalid requests are answered with status 422 and one
+entry per failed check.
 
-Consistent RMSE values across all five randomized splits confirm stable model behavior. The low standard deviation (0.0067) validates that the model generalizes reliably to unseen data regardless of the specific split.
+The Docker image fits and serves the bundle with the same library versions:
 
----
+```bash
+make docker-build EXTRAS=serve,gbm
+make docker-bundle BUNDLE=models/lightgbm_bundle.joblib BUNDLE_ARGS="--model lightgbm"
+make docker-run BUNDLE=models/lightgbm_bundle.joblib
+```
 
-### 8. Feature Importance
+### Notebooks and tests
 
-XGBoost's built-in feature importance scores were plotted for the top 10 most influential features. Key findings:
+[`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb) describes the target,
+coverage by release year, missingness and right-censoring.
+[`notebooks/02_modeling.ipynb`](notebooks/02_modeling.ipynb) runs the
+pipeline end to end, from the folds to a forecast for a planned release.
+Both fall back to the synthetic generator when the extract is absent.
 
-- Regional sales features (`na_sales`, `pal_sales`, `jp_sales`, `other_sales`) dominate importance rankings, confirming they are the strongest predictors of total global sales
-- `publisher_avg_sales` and `developer_avg_sales` (engineered features) ranked highly, validating the value of historical performance proxies
-- `critic_score` and `critic_score_normalized` contributed but were not among the top predictors
-- Genre and platform interaction terms provided marginal but measurable signal
+```bash
+make check   # ruff check, ruff format --check and pytest
+```
 
----
+The tests run on synthetic data. Continuous integration runs the core suite
+on Python 3.10 and 3.12, separate jobs with the boosting, tuning, tracking,
+serving and deep learning extras, and a job that builds the image, fits a
+bundle inside it and queries the service.
 
-### 9. Deployment Preparation
+## Repository layout
 
-The final tuned XGBoost model was serialized using `joblib` for deployment:
+```
+.
+|-- .github/workflows/ci.yml   lint, tests and container build
+|-- configs/                   YAML configuration; tuned/ holds tuned parameters
+|-- data/README.md             source, license, schema, acquisition
+|-- docs/                      methodology and model card
+|-- notebooks/                 original notebook, EDA and modelling walkthrough
+|-- reports/                   generated reports; examples/ from synthetic data
+|-- src/vgsales/
+|   |-- cli.py                 command-line entry point
+|   |-- config.py              typed configuration loader
+|   |-- dataset.py             raw extract to features, target and holdout
+|   |-- tracking.py            optional MLflow tracking
+|   |-- data/                  schema, loading, cleaning, splits, series, synthetic data
+|   |-- features/              leakage-safe encoders, pre-release features, windows
+|   |-- models/                baselines, boosting, quantile and conformal models, neural/
+|   |-- tuning/                search spaces and Optuna search
+|   |-- evaluation/            metrics, cross-validation, intervals, coverage, reports
+|   |-- explain/               TreeSHAP, local explanations, permutation importance
+|   |-- monitoring/            drift statistics and reports
+|   `-- serving/               model bundle and FastAPI service
+|-- tests/                     unit and integration tests on synthetic data
+|-- Dockerfile
+|-- Makefile
+`-- pyproject.toml
+```
 
-    joblib.dump(xgb_model, "sales_forecasting_xgb.pkl")
+## Limitations
 
-A `predict_sales` inference function was defined to accept new input data and return sales predictions using the loaded model. An actual vs. predicted sales scatter plot was generated as a final visual validation, confirming that most predictions cluster tightly around the perfect prediction line, with slight deviations at higher sales values where data is sparser.
+The forecasts apply to titles that VGChartz would track, and the sales are
+third-party estimates. Releases close to the data snapshot are
+right-censored; they are flagged and scored separately but not corrected.
+The critic score and the multi-platform footprint are only partly known
+before release. Temporal validation measures accuracy under the drift that
+occurred in the past, and conformal coverage holds only when the
+calibration years and the forecast years are exchangeable. Section 13 of the
+methodology discusses each point.
 
----
+## References
 
-## Key Findings
+Akiba, T., Sano, S., Yanase, T., Ohta, T., and Koyama, M. (2019). Optuna: A
+next-generation hyperparameter optimization framework. KDD 2019.
 
-- XGBoost with tuned hyperparameters is the best-performing model, achieving R² of 0.8692 — explaining nearly 87% of variance in global video game sales.
-- Standard K-Fold cross-validation produced misleading results (Mean RMSE: 0.2470) due to imbalanced target distribution across folds. Stratified K-Fold resolved this, reducing Mean RMSE to 0.1379 with a standard deviation of 0.0024.
-- ShuffleSplit independently confirmed generalization stability with Mean RMSE of 0.1416 and Std Dev of 0.0067.
-- Engineered features — particularly `publisher_avg_sales` and `developer_avg_sales` — significantly improved model signal by encoding historical market performance.
-- `critic_score` is a weak predictor of commercial success, suggesting that factors outside critical reception (marketing, franchise power, platform exclusivity) are dominant sales drivers.
-- Total sales was intentionally excluded from the feature set to prevent data leakage, as it is a linear combination of the regional sales columns.
+Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
----
+Chen, T. and Guestrin, C. (2016). XGBoost: A scalable tree boosting system.
+KDD 2016.
 
-## Project Structure
+Cho, K., van Merriënboer, B., Gulcehre, C., Bahdanau, D., Bougares, F.,
+Schwenk, H., and Bengio, Y. (2014). Learning phrase representations using RNN
+encoder-decoder for statistical machine translation. EMNLP 2014.
 
-    Video-Game-Sales-Forecasting/
-    |-- notebooks/00_original_exploration.ipynb # Full pipeline: preprocessing, EDA, modeling, cross-validation, deployment
-    |-- sales_forecasting_xgb.pkl               # Serialized trained XGBoost model
-    |-- README.md
+Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
+prediction, and estimation. Journal of the American Statistical Association,
+102(477), 359-378.
 
----
+Guo, C. and Berkhahn, F. (2016). Entity embeddings of categorical variables.
+arXiv:1604.06737.
 
-## Technologies Used
+Holm, S. (1979). A simple sequentially rejective multiple test procedure.
+Scandinavian Journal of Statistics, 6(2), 65-70.
 
-- Python 3
-- Pandas, NumPy — data manipulation, feature engineering, log transformation
-- Matplotlib, Seaborn — sales distribution, correlation heatmap, feature importance, actual vs. predicted plots
-- Scikit-learn — train-test split, Label Encoding, RandomForestRegressor, cross-validation (KFold, StratifiedKFold, ShuffleSplit), regression metrics
-- XGBoost — gradient boosted regression, feature importance ranking
-- LightGBM — lightweight gradient boosted regression for comparison
-- Joblib — model serialization for deployment
-- Jupyter Notebook — interactive development and documentation
-- Kaggle — dataset source (VGChartz 2024) and execution environment
+Hyndman, R. J. and Koehler, A. B. (2006). Another look at measures of forecast
+accuracy. International Journal of Forecasting, 22(4), 679-688.
 
----
+Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., and Liu,
+T.-Y. (2017). LightGBM: A highly efficient gradient boosting decision tree.
+NeurIPS 2017.
 
-## Getting Started
+Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
+46(1), 33-50.
 
-1. Clone the repository:
+Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
+Distribution-free predictive inference for regression. Journal of the
+American Statistical Association, 113(523), 1094-1111.
 
-       git clone https://github.com/sahandyousefi/Video-Game-Sales-Forecasting.git
-       cd Video-Game-Sales-Forecasting
+Lundberg, S. M. and Lee, S.-I. (2017). A unified approach to interpreting
+model predictions. NeurIPS 2017.
 
-2. Install dependencies:
+Prokhorenkova, L., Gusev, G., Vorobev, A., Dorogush, A. V., and Gulin, A.
+(2018). CatBoost: Unbiased boosting with categorical features. NeurIPS 2018.
 
-       pip install pandas numpy matplotlib seaborn scikit-learn xgboost lightgbm joblib jupyter
+Romano, Y., Patterson, E., and Candès, E. (2019). Conformalized quantile
+regression. NeurIPS 2019.
 
-3. Download the VGChartz 2024 dataset from Kaggle and place `vgchartz-2024.csv` in the input directory, or update the file path in the notebook to match your local setup.
+Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
+Random World. Springer.
 
-4. Launch the notebook:
+Wilcoxon, F. (1945). Individual comparisons by ranking methods. Biometrics
+Bulletin, 1(6), 80-83.
 
-       jupyter notebook notebooks/00_original_exploration.ipynb
+## License
 
----
+The code is released under the MIT License (see [`LICENSE`](LICENSE)). The
+data are not redistributed; their use is subject to the terms of the Kaggle
+dataset page.
 
 ## Author
 
