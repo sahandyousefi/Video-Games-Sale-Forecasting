@@ -28,7 +28,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, baselines, gradient boosting, quantile regression, conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, cross-validation runners, coverage diagnostics, rolling-origin evaluation, reports
+|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, coverage diagnostics, rolling-origin evaluation, reports
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -137,7 +137,7 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.1 Add the smearing retransformation of Duan (1983) to the target transform, so that forecasts in units estimate the conditional mean, and compare both retransformations on the folds.
+- [ ] 13.1b Add `target.retransform` to the configuration, apply it in `vgsales train`, and add `vgsales evaluate --smearing` to report both retransformations of every model.
 - [ ] 13.2 Add recency weights that decay exponentially with release age (configurable half-life) for the models that accept sample weights, and select the half-life on the folds.
 - [ ] 13.3 Add Mondrian conformal intervals calibrated within groups (genre, console generation) with a minimum group size and a fallback to the pooled quantile.
 - [ ] 13.4 Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
@@ -218,3 +218,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-01: 12.2 Write `docs/model_card.md` following Mitchell et al. (2019).
 - [x] 2026-12-01: 12.3 Add `notebooks/02_modeling.ipynb`, an end-to-end walkthrough built on the package.
 - [x] 2026-12-01: 12.4 Rewrite the README: motivation, results from full runs, reproduction steps, project layout.
+- [x] 2026-12-01: 13.1a Add the smearing retransformation of Duan (1983), with the factor estimated from out-of-sample residuals of the latest training years, and a paired comparison of naive and smeared forecasts on the folds.
