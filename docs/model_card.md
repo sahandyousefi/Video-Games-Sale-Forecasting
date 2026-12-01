@@ -1,0 +1,221 @@
+# Model card: pre-release forecast of lifetime unit sales
+
+This card follows the structure proposed by Mitchell et al. (2019). It
+describes the model served by `vgsales serve`, that is the bundle written by
+`vgsales bundle`, and the evidence on which its use rests. The methods are
+specified in `docs/methodology.md`; section numbers below refer to that
+document. Quantitative results are left as placeholders until the pipeline
+is run on the VGChartz extract, because numbers from the synthetic generator
+carry no information about the market.
+
+## 1. Model details
+
+| Field | Value |
+|---|---|
+| Developer | Sahand Yousefi |
+| Package | `vgsales` 0.1.0, bundle format 1 |
+| Task | Regression of lifetime global unit sales of one (title, console) release, in millions of units |
+| Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
+| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network |
+| Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$ |
+| Interval method | Split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows (section 9.2) |
+| Inputs | Console, genre, publisher, developer, release date and critic score of the release, and the release dates of the title on other consoles; features as in section 5 |
+| Artifact | A joblib file holding the fitted pipeline, the conformal quantile, the categories seen in fitting, the release reference used for the platform features, and the configuration and data summary of the run |
+| License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
+| Questions | Issues on the GitHub repository |
+
+The point model is chosen by `vgsales evaluate`, which compares all
+candidates on the same expanding-window folds of the development years
+(section 4.2) with paired Wilcoxon tests (section 7.3). The default
+`models.train: ridge` is a placeholder for that choice and should be set to
+the selected model before a bundle is built for use.
+
+## 2. Intended use
+
+### 2.1 Primary uses
+
+- Estimating the commercial scale of a planned release before launch, for
+  portfolio planning, production volumes and marketing budgets, where a
+  range of plausible outcomes is more useful than a single number.
+- Comparing launch scenarios of one title that differ in inputs the model
+  sees (console set, release month), with the caveat on causal reading in
+  section 2.3.
+- Providing a reference forecast against which analyst forecasts and
+  post-launch sales can be compared.
+
+### 2.2 Primary users
+
+Analysts in publishing, platform or investment teams who read the forecast
+together with its interval and with domain information the model does not
+have (franchise history, marketing spend, competing releases).
+
+### 2.3 Out-of-scope uses
+
+- Decisions about a single title made on the forecast alone. Unit sales of
+  individual titles have a heavy right tail, and the interval is wide.
+- Titles that VGChartz would not track, such as small digital-only
+  releases. The model is fitted on tracked titles only (section 3) and its
+  error on untracked titles is not measured.
+- Forecasts after launch. The model uses no post-release information; once
+  early sales are known, a model of the sales curve is more accurate.
+- Regional forecasts or revenue. Regional sales are excluded as inputs and
+  are not modelled as outputs, and the target is units, not revenue.
+- Causal statements. Differences between forecasts for two scenarios
+  describe associations in past releases, for example between a November
+  release and sales, not the effect of moving a release date.
+
+## 3. Factors
+
+Performance is expected to vary with the following factors, which are
+recorded for every row and used to split the evaluation.
+
+| Factor | Reason | Evaluation |
+|---|---|---|
+| Release year | Console generations and the shift to digital distribution change the sales distribution | Per-fold scores, holdout coverage by year with Wilson intervals |
+| Right-censoring | Releases within `data.censoring_window_years` of the snapshot have incomplete sales | Holdout scores on all rows and on uncensored rows |
+| Genre | Genres differ in volume and in tail behaviour | Interval coverage by genre |
+| Unseen categories | New publishers, developers or consoles are encoded like rare categories and receive the prior of the target encoder | Reported per request by the service in `unseen_categories` |
+| Critic score availability | Missing for about 90% of rows and only partly known before release | Enters with a missingness indicator; not evaluated separately |
+
+## 4. Metrics
+
+| Metric | Scale | Role |
+|---|---|---|
+| RMSLE | $\log(1 + y)$ | Primary metric for selection and tuning (section 7.1) |
+| Mean and median absolute log error, $R^2$ | $\log(1 + y)$ | Error of a typical release |
+| RMSE, MAE, median absolute error, $R^2$ | millions of units | Error on the best-selling titles that dominate revenue |
+| Coverage, shares below and above | interval | Calibration of the interval against $1 - \alpha$ |
+| Mean width, interval score $S_\alpha$ | both | Sharpness and a proper score of the interval (Gneiting and Raftery, 2007) |
+
+Variation is reported as the fold mean and standard deviation, the pooled
+value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
+per-fold RMSLE between models, and Wilson score intervals for coverage by
+release year and by genre. With five folds the smallest attainable two-sided
+p-value is 0.0625, so the tests describe the consistency of a ranking across
+years rather than significance at conventional levels.
+
+The task has no decision threshold. Users who act on a threshold, for
+example a minimum expected volume, should evaluate the forecast at that
+threshold on the holdout before relying on it.
+
+## 5. Evaluation data
+
+- Cross-validation: the last `split.cv_folds` (5) development years, one
+  validation year per fold, each scored by a model trained on strictly
+  earlier years with titles purged across the boundary (sections 4.2 and
+  4.3).
+- Holdout: the latest `split.holdout_years` (3) release years with observed
+  sales. It is read once, by `vgsales train` and `vgsales bundle`, after the
+  model and its parameters have been fixed. With the default settings the
+  right-censored releases fall in the holdout years; they are scored
+  separately.
+
+The evaluation rows pass through the same cleaning, release scope and
+feature builder as the training rows. Encoders and target statistics are
+fitted on the training rows of each split only (section 4.5).
+
+## 6. Training data
+
+The VGChartz 2024 extract on Kaggle (`asaniczka/video-game-sales-2024`),
+64,016 rows with one row per (title, console) pair, of which 18,922 (29.6%)
+have an observed `total_sales`. Only those rows are used; a missing value
+means that the title was not tracked. Rows without a release date, outside
+the configured release years or released after the snapshot are removed.
+Regional sales and `last_update` are excluded as inputs (section 3). The
+bundle fits its point model on the development years before the calibration
+years and calibrates the interval on the latest calibration years. Details
+of the source, schema and coverage are in `data/README.md`.
+
+## 7. Quantitative analyses
+
+Results to be filled from a full run on the VGChartz extract. The tables
+below list the analyses and the commands that produce them.
+
+### 7.1 Model selection
+
+| Model | RMSLE (fold mean $\pm$ sd) | RMSLE pooled | RMSE pooled | Holm p vs best |
+|---|---|---|---|---|
+| Results to be filled from a full run | | | | |
+
+Source: `vgsales evaluate`, `reports/cv_comparison.md`.
+
+### 7.2 Holdout performance of the served model
+
+| Rows | RMSLE | MAE log | RMSE | Coverage | Mean width (log) | Interval score (log) |
+|---|---|---|---|---|---|---|
+| All holdout rows | Results to be filled from a full run | | | | | |
+| Uncensored rows | | | | | | |
+
+Source: `vgsales bundle --model <name>`, `reports/bundle_<name>.md`, which
+also lists the holdout coverage by release year.
+
+### 7.3 Disaggregated interval coverage
+
+Coverage of each interval method by release year and by genre on the
+cross-validation folds, with Wilson intervals and a reliability figure.
+Results to be filled from a full run. Source: `vgsales intervals`,
+`reports/interval_comparison.md`.
+
+### 7.4 Drivers of the forecast
+
+TreeSHAP importance by input column on the development rows, and
+permutation importance on the holdout with the rank correlation of the two
+rankings. Results to be filled from a full run. Source:
+`vgsales explain --holdout`, `reports/shap_importance.md`.
+
+## 8. Ethical considerations
+
+- Data. The rows describe products and companies, not people. The sales
+  figures are third-party estimates collected by web scraping; their use is
+  subject to the terms of the source.
+- Feedback. Forecasts that inform budgets can confirm themselves: titles
+  forecast to sell little receive less support and then sell little. New
+  publishers and developers receive the prior of the target encoder and the
+  embedding of rare categories, which tends to place them near the average
+  of earlier releases rather than reflect their own plans. Forecasts for
+  such releases should be read with this in mind and with the
+  `unseen_categories` field of the response.
+- Selection. Tracking favours commercially visible releases, so the model
+  describes the market as VGChartz records it. Using it to compare
+  established and small studios inherits this bias.
+
+## 9. Caveats and recommendations
+
+1. Read the interval, not only the point. On the original scale the point
+   forecast estimates the geometric mean of $1 + y$ minus one, which is
+   below the conditional mean (section 6), and errors are large for the
+   best-selling titles.
+2. Coverage is guaranteed only under exchangeability of the calibration
+   years and the forecast years. Check the holdout coverage by year in the
+   bundle report before use, and expect under-coverage after a market shift.
+3. Monitor inputs and predictions with `vgsales drift`, which flags a column
+   when its population stability index reaches 0.1 (moderate) or 0.25
+   (major) and its Holm-adjusted test rejects at the 5% level. Use
+   `--fail-on` in scheduled jobs, and rebuild the bundle when releases of a
+   new console generation or a major shift in the console mix appear.
+4. Rebuild the bundle on a newer extract rather than reuse an old one: the
+   platform features of a request are computed from the release reference
+   stored in the bundle, and consoles released after it have no history.
+5. Censored releases in the holdout understate lifetime sales, so holdout
+   errors on recent years mix model error with incomplete outcomes.
+6. Load bundles only from trusted locations and with the library versions
+   that wrote them, since joblib unpickles arbitrary objects. Build the
+   service image with `make docker-bundle`, which fits the bundle inside it.
+
+## References
+
+Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
+prediction, and estimation. Journal of the American Statistical Association,
+102(477), 359-378.
+
+Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
+Distribution-free predictive inference for regression. Journal of the
+American Statistical Association, 113(523), 1094-1111.
+
+Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B.,
+Spitzer, E., Raji, I. D., and Gebru, T. (2019). Model cards for model
+reporting. Proceedings of the Conference on Fairness, Accountability, and
+Transparency (FAT* '19), 220-229.
+
+Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
+Random World. Springer.
