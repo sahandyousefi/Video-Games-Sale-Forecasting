@@ -128,7 +128,6 @@ by one or more items below.
 
 ## Phase 12: Documentation
 
-- [ ] 12.3 Add `notebooks/02_modeling.ipynb`, an end-to-end walkthrough built on the package.
 - [ ] 12.4 Rewrite the README: motivation, results from full runs, reproduction steps, project layout.
 
 ## Completed
@@ -201,3 +200,4 @@ by one or more items below.
 - [x] 2026-11-30: 11.3 Add a `vgsales drift` command and an example report under `reports/`.
 - [x] 2026-11-30: 12.1 Write `docs/methodology.md`: problem statement, notation, validation design, models, intervals, references.
 - [x] 2026-12-01: 12.2 Write `docs/model_card.md` following Mitchell et al. (2019).
+- [x] 2026-12-01: 12.3 Add `notebooks/02_modeling.ipynb`, an end-to-end walkthrough built on the package.
