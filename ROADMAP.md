@@ -129,6 +129,23 @@ by one or more items below.
 ## Phase 12: Documentation
 
 
+## Phase 13: Retransformation, non-stationarity and model risk
+
+The methodology lists open issues that this phase addresses: forecasts in
+units estimate a geometric rather than an arithmetic mean, older release
+years weigh as much as recent ones, interval coverage is only guaranteed
+marginally and under exchangeability, and the comparison of a challenger
+with the served model rests on one holdout without an uncertainty estimate.
+
+- [ ] 13.1 Add the smearing retransformation of Duan (1983) to the target transform, so that forecasts in units estimate the conditional mean, and compare both retransformations on the folds.
+- [ ] 13.2 Add recency weights that decay exponentially with release age (configurable half-life) for the models that accept sample weights, and select the half-life on the folds.
+- [ ] 13.3 Add Mondrian conformal intervals calibrated within groups (genre, console generation) with a minimum group size and a fallback to the pooled quantile.
+- [ ] 13.4 Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
+- [ ] 13.5 Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
+- [ ] 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
+- [ ] 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
+- [ ] 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
