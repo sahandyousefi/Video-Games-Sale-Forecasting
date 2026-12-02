@@ -211,6 +211,13 @@ class SplitConformalRegressor(RegressorMixin, BaseEstimator):
         """Absolute residuals of the calibration rows."""
         return np.abs(z - self.estimator_.predict(X))
 
+    def _calibrate(self, X: pd.DataFrame) -> None:
+        """Estimate further calibration statistics from the calibration rows.
+
+        Called by :meth:`fit` after :attr:`scores_` and :attr:`quantile_`
+        are set; subclasses override it.
+        """
+
     def fit(self, X: pd.DataFrame, y: ArrayLike) -> SplitConformalRegressor:
         """Fit the model on the earlier years and calibrate on the latest ones.
 
@@ -236,6 +243,7 @@ class SplitConformalRegressor(RegressorMixin, BaseEstimator):
         scores = self._scores(X.iloc[cal_idx], z[cal_idx])
         self.scores_ = np.asarray(scores, dtype=np.float64)
         self.quantile_ = conformal_quantile(self.scores_, self.alpha)
+        self._calibrate(X.iloc[cal_idx])
         years = X[RELEASE_YEAR].to_numpy()[cal_idx]
         self.calibration_years_ = (int(years.min()), int(years.max()))
         self.n_train_ = int(train_idx.size)

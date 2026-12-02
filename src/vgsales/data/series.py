@@ -25,9 +25,10 @@ to the snapshot date have not accumulated their lifetime sales.
 outside the censoring window of :func:`vgsales.data.temporal.flag_censored`,
 and series meant for model fitting should end there.
 
-Consoles are grouped into manufacturer families by :data:`PLATFORM_FAMILIES`,
-so that a series spans console generations (PS2 to PS5, for example) rather
-than ending with each platform's lifecycle.
+Consoles are grouped into manufacturer families by
+:data:`vgsales.data.platforms.PLATFORM_FAMILIES`, so that a series spans
+console generations (PS2 to PS5, for example) rather than ending with each
+platform's lifecycle.
 """
 
 from __future__ import annotations
@@ -38,63 +39,31 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
+from vgsales.data.platforms import (
+    OTHER_FAMILY,
+    PLATFORM_FAMILIES,
+    PLATFORM_FAMILY,
+    platform_family,
+)
 from vgsales.data.schema import TARGET
 
-PLATFORM_FAMILY: Final = "platform_family"
+__all__ = [
+    "N_TITLES",
+    "OTHER_FAMILY",
+    "PERIOD",
+    "PLATFORM_FAMILIES",
+    "PLATFORM_FAMILY",
+    "SERIES_KEYS",
+    "aggregate_series",
+    "platform_family",
+    "release_month",
+    "to_wide",
+    "uncensored_end",
+]
+
 PERIOD: Final = "period"
 N_TITLES: Final = "n_titles"
-OTHER_FAMILY: Final = "other"
 SERIES_KEYS: Final = ("genre", PLATFORM_FAMILY)
-
-PLATFORM_FAMILIES: Final[dict[str, tuple[str, ...]]] = {
-    "playstation": ("PS", "PS2", "PS3", "PS4", "PS5", "PSP", "PSV", "PSN"),
-    "xbox": ("XB", "X360", "XOne", "XS", "XBL"),
-    "nintendo": (
-        "NES",
-        "SNES",
-        "N64",
-        "GC",
-        "Wii",
-        "WiiU",
-        "NS",
-        "GB",
-        "GBC",
-        "GBA",
-        "DS",
-        "DSi",
-        "DSiW",
-        "3DS",
-        "VB",
-    ),
-    "sega": ("SG", "MS", "GEN", "SCD", "32X", "SAT", "DC", "GG"),
-    "pc": ("PC", "OSX", "Linux"),
-}
-
-_FAMILY_OF: Final = {
-    console.lower(): family
-    for family, consoles in PLATFORM_FAMILIES.items()
-    for console in consoles
-}
-
-
-def platform_family(console: pd.Series) -> pd.Series:
-    """Map console codes to manufacturer families.
-
-    Parameters
-    ----------
-    console : pandas.Series
-        VGChartz console codes such as ``"PS4"`` or ``"X360"``. Matching
-        ignores case and surrounding whitespace.
-
-    Returns
-    -------
-    pandas.Series
-        Family names from :data:`PLATFORM_FAMILIES`, and
-        :data:`OTHER_FAMILY` for unlisted or missing consoles.
-    """
-    keys = console.astype(object).where(console.notna(), "").astype(str)
-    families = keys.str.strip().str.lower().map(_FAMILY_OF)
-    return families.fillna(OTHER_FAMILY).astype(object).rename(PLATFORM_FAMILY)
 
 
 def release_month(release_date: pd.Series) -> pd.Series:
