@@ -36,9 +36,12 @@ class RecordingBooster:
         self.best = best
         self.calls: list[dict[str, Any]] = []
 
-    def fit(self, X: np.ndarray, y: np.ndarray, eval_set: Any) -> None:
+    def fit(
+        self, X: np.ndarray, y: np.ndarray, eval_set: Any, sample_weight: Any = None
+    ) -> None:
         self.calls.append({"n_train": len(X), "eval_set": eval_set})
-        self.mean_ = float(np.mean(y))
+        self.sample_weight_ = sample_weight
+        self.mean_ = float(np.average(y, weights=sample_weight))
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         return np.full(len(X), self.mean_)
@@ -54,8 +57,10 @@ class RecordingRegressor(TemporalBoostingRegressor):
         self._booster_params({"n_estimators": n_estimators})
         return RecordingBooster(n_estimators, min(self.best, n_estimators))
 
-    def _fit_booster(self, booster: Any, X: Any, y: Any, eval_set: Any) -> None:
-        booster.fit(X, y, eval_set)
+    def _fit_booster(
+        self, booster: Any, X: Any, y: Any, eval_set: Any, sample_weight: Any = None
+    ) -> None:
+        booster.fit(X, y, eval_set, sample_weight)
 
     def _best_n_estimators(self, booster: Any) -> int:
         return booster.best
@@ -118,6 +123,54 @@ def test_too_few_years_falls_back_with_a_warning(
     with pytest.warns(UserWarning, match="early stopping is skipped"):
         model = RecordingRegressor(validation_years=2).fit(X[recent], z[recent])
     assert model.early_stopping_years_ is None
+
+
+def test_sample_weights_are_subset_and_rescaled_for_each_fit(
+    data: tuple[pd.DataFrame, np.ndarray],
+) -> None:
+    X, z = data
+    weights = np.linspace(1.0, 5.0, len(X))
+    model = RecordingRegressor(validation_years=3, refit=False)
+    model.fit(X, z, sample_weight=weights)
+    train_idx, _ = holdout_split(X["release_year"], 3, X[GROUP_COLUMN])
+    inner = model.booster_.sample_weight_
+    assert inner.mean() == pytest.approx(1.0)
+    np.testing.assert_allclose(inner, weights[train_idx] / weights[train_idx].mean())
+
+    refitted = RecordingRegressor(validation_years=3).fit(X, z, sample_weight=weights)
+    np.testing.assert_allclose(refitted.booster_.sample_weight_, weights / 3.0)
+    np.testing.assert_allclose(refitted.predict(X), np.average(z, weights=weights))
+    unweighted = RecordingRegressor().fit(X, z)
+    assert unweighted.booster_.sample_weight_ is None
+
+
+def test_invalid_sample_weights_are_rejected(
+    data: tuple[pd.DataFrame, np.ndarray],
+) -> None:
+    X, z = data
+    with pytest.raises(ValueError, match="must hold"):
+        RecordingRegressor().fit(X, z, sample_weight=np.ones(3))
+    with pytest.raises(ValueError, match="non-negative"):
+        RecordingRegressor().fit(X, z, sample_weight=-np.ones(len(X)))
+    with pytest.raises(ValueError, match="positive sum"):
+        RecordingRegressor(validation_years=0).fit(X, z, sample_weight=np.zeros(len(X)))
+
+
+@pytest.mark.parametrize("name", BOOSTING_NAMES)
+def test_libraries_take_rescaled_sample_weights(
+    name: str, data: tuple[pd.DataFrame, np.ndarray]
+) -> None:
+    pytest.importorskip(name)
+    X, z = data
+    params = {"n_estimators": 60, "early_stopping_rounds": 10, "random_state": 2}
+    plain = make_boosting(name, **params).fit(X, z)
+    constant = make_boosting(name, **params).fit(
+        X, z, sample_weight=np.full(len(X), 4.0)
+    )
+    np.testing.assert_allclose(constant.predict(X), plain.predict(X), rtol=1e-6)
+    recent = np.where(X["release_year"] >= X["release_year"].max() - 3, 10.0, 0.1)
+    weighted = make_boosting(name, **params).fit(X, z, sample_weight=recent)
+    assert not np.allclose(weighted.predict(X), plain.predict(X))
 
 
 def test_invalid_arguments_are_rejected(

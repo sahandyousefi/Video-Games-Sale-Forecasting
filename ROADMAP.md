@@ -25,10 +25,10 @@ release years that the model has not seen.
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
-|   |-- models/                target transform, baselines, gradient boosting, quantile regression, conformal intervals, registries, series baselines
+|   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, coverage diagnostics, rolling-origin evaluation, reports
+|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, reports
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -137,7 +137,7 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.2 Add recency weights that decay exponentially with release age (configurable half-life) for the models that accept sample weights, and select the half-life on the folds.
+- [ ] 13.2b Add a `half_life` model parameter applied by the model registry, a `recency` configuration section, and a `vgsales recency` command that selects the half-life of each configured model on the folds and writes a report.
 - [ ] 13.3 Add Mondrian conformal intervals calibrated within groups (genre, console generation) with a minimum group size and a fallback to the pooled quantile.
 - [ ] 13.4 Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
 - [ ] 13.5 Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
@@ -219,3 +219,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-01: 12.4 Rewrite the README: motivation, results from full runs, reproduction steps, project layout.
 - [x] 2026-12-01: 13.1a Add the smearing retransformation of Duan (1983), with the factor estimated from out-of-sample residuals of the latest training years, and a paired comparison of naive and smeared forecasts on the folds.
 - [x] 2026-12-01: 13.1b Add `target.retransform` to the configuration, apply it in `vgsales train`, and add `vgsales evaluate --smearing` to report both retransformations of every model.
+- [x] 2026-12-02: 13.2a Add recency weights that decay exponentially with release age (configurable half-life, mean one, Kish effective sample size), sample weights in the boosting models, and selection of the half-life on the expanding-window folds.

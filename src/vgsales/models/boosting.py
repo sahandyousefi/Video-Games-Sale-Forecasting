@@ -17,6 +17,13 @@ rounds :math:`M^*` is the one with the lowest validation RMSE. With
 ``refit=True`` the preprocessing and a booster with exactly :math:`M^*`
 rounds are then refitted on all training rows.
 
+Sample weights, such as the recency weights of
+:mod:`vgsales.models.weighting`, are passed to the booster in both fits and
+rescaled to mean one on the rows of each fit, so that parameters expressed
+in sums of hessians keep their scale. The early-stopping criterion stays the
+unweighted validation RMSE, since every validation row is a release of the
+latest years.
+
 Under cross-validation the estimator is fitted on the training rows of each
 outer fold, so the inner validation fold lies inside the outer training
 window and the outer validation years never influence :math:`M^*`. Under the
@@ -77,6 +84,30 @@ def _require(module: str) -> ModuleType:
 
 def _rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     return float(np.sqrt(np.mean((y_pred - y_true) ** 2)))
+
+
+def _check_weights(sample_weight: ArrayLike | None, n: int) -> np.ndarray | None:
+    if sample_weight is None:
+        return None
+    weights = np.asarray(sample_weight, dtype=np.float64)
+    if weights.shape != (n,):
+        raise ValueError(f"sample_weight must hold {n} values")
+    if not np.isfinite(weights).all() or (weights < 0).any():
+        raise ValueError("sample_weight must be finite and non-negative")
+    return weights
+
+
+def _weight_kwargs(
+    weights: np.ndarray | None, idx: np.ndarray | None = None
+) -> dict[str, np.ndarray]:
+    """Return the weights of the rows ``idx`` scaled to mean one, as a keyword."""
+    if weights is None:
+        return {}
+    subset = weights if idx is None else weights[idx]
+    total = subset.sum()
+    if total <= 0:
+        raise ValueError("sample_weight must have a positive sum on every fit")
+    return {"sample_weight": subset * (subset.size / total)}
 
 
 def chronological_order(X: pd.DataFrame) -> np.ndarray:
@@ -178,6 +209,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         X: Any,
         y: np.ndarray,
         eval_set: tuple[Any, np.ndarray] | None,
+        sample_weight: np.ndarray | None = None,
     ) -> None:
         raise NotImplementedError
 
@@ -220,13 +252,24 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
             )
             return None
 
-    def _fit_full(self, X: pd.DataFrame, z: np.ndarray, n_estimators: int) -> None:
+    def _fit_full(
+        self,
+        X: pd.DataFrame,
+        z: np.ndarray,
+        n_estimators: int,
+        weights: np.ndarray | None,
+    ) -> None:
         self.preprocessor_ = self._make_preprocessor()
         features = self.preprocessor_.fit_transform(X, z)
         self.booster_ = self._make_booster(n_estimators, early_stopping=False)
-        self._fit_booster(self.booster_, features, z, None)
+        self._fit_booster(self.booster_, features, z, None, **_weight_kwargs(weights))
 
-    def fit(self, X: pd.DataFrame, y: ArrayLike) -> TemporalBoostingRegressor:
+    def fit(
+        self,
+        X: pd.DataFrame,
+        y: ArrayLike,
+        sample_weight: ArrayLike | None = None,
+    ) -> TemporalBoostingRegressor:
         """Select the number of rounds on the latest years and fit the model.
 
         Parameters
@@ -236,6 +279,9 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
             for purging, the ``title_key`` column.
         y : array-like of float
             Target on the modelling scale.
+        sample_weight : array-like of float, optional
+            Non-negative weight of each row. The weights of the rows of each
+            fit are rescaled to mean one.
 
         Returns
         -------
@@ -248,20 +294,27 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         z = np.asarray(y, dtype=np.float64)
         if z.shape != (len(X),) or not np.isfinite(z).all():
             raise ValueError(f"y must hold {len(X)} finite values")
+        weights = _check_weights(sample_weight, len(X))
 
         inner = self._inner_split(X)
         if inner is None:
             self.early_stopping_years_ = None
             self.validation_rmse_ = float("nan")
             self.n_estimators_ = int(self.n_estimators)
-            self._fit_full(X, z, self.n_estimators_)
+            self._fit_full(X, z, self.n_estimators_, weights)
         else:
             train_idx, val_idx = inner
             preprocessor = self._make_preprocessor()
             X_train = preprocessor.fit_transform(X.iloc[train_idx], z[train_idx])
             X_val = preprocessor.transform(X.iloc[val_idx])
             booster = self._make_booster(self.n_estimators, early_stopping=True)
-            self._fit_booster(booster, X_train, z[train_idx], (X_val, z[val_idx]))
+            self._fit_booster(
+                booster,
+                X_train,
+                z[train_idx],
+                (X_val, z[val_idx]),
+                **_weight_kwargs(weights, train_idx),
+            )
             years = X[RELEASE_YEAR].to_numpy()[val_idx]
             self.early_stopping_years_ = (int(years.min()), int(years.max()))
             self.n_estimators_ = self._best_n_estimators(booster)
@@ -269,7 +322,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
                 z[val_idx], np.asarray(booster.predict(X_val), dtype=np.float64)
             )
             if self.refit:
-                self._fit_full(X, z, self.n_estimators_)
+                self._fit_full(X, z, self.n_estimators_, weights)
             else:
                 self.preprocessor_, self.booster_ = preprocessor, booster
 
@@ -326,11 +379,10 @@ class XGBoostRegressor(TemporalBoostingRegressor):
         X: Any,
         y: np.ndarray,
         eval_set: tuple[Any, np.ndarray] | None,
+        sample_weight: np.ndarray | None = None,
     ) -> None:
-        if eval_set is None:
-            booster.fit(X, y, verbose=False)
-        else:
-            booster.fit(X, y, eval_set=[eval_set], verbose=False)
+        kwargs = {} if eval_set is None else {"eval_set": [eval_set]}
+        booster.fit(X, y, sample_weight=sample_weight, verbose=False, **kwargs)
 
     def _best_n_estimators(self, booster: Any) -> int:
         return int(booster.best_iteration) + 1
@@ -392,8 +444,12 @@ class LightGBMRegressor(TemporalBoostingRegressor):
         X: Any,
         y: np.ndarray,
         eval_set: tuple[Any, np.ndarray] | None,
+        sample_weight: np.ndarray | None = None,
     ) -> None:
-        kwargs: dict[str, Any] = {"categorical_feature": self._categorical_features()}
+        kwargs: dict[str, Any] = {
+            "categorical_feature": self._categorical_features(),
+            "sample_weight": sample_weight,
+        }
         if eval_set is not None:
             lgb = _require("lightgbm")
             # LightGBM 4.7 replaced eval_set by eval_X and eval_y.
@@ -470,9 +526,12 @@ class CatBoostRegressor(TemporalBoostingRegressor):
         X: Any,
         y: np.ndarray,
         eval_set: tuple[Any, np.ndarray] | None,
+        sample_weight: np.ndarray | None = None,
     ) -> None:
         order = chronological_order(X)
-        kwargs = {} if eval_set is None else {"eval_set": eval_set}
+        kwargs: dict[str, Any] = {} if eval_set is None else {"eval_set": eval_set}
+        if sample_weight is not None:
+            kwargs["sample_weight"] = sample_weight[order]
         booster.fit(X.iloc[order], y[order], **kwargs)
 
     def _best_n_estimators(self, booster: Any) -> int:
