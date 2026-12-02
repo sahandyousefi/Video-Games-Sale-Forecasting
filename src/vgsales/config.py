@@ -185,9 +185,11 @@ class ModelConfig:
 
     ``evaluate`` lists the models compared under cross-validation and
     ``train`` names the model fitted on all development years. ``params``
-    maps a model name to keyword arguments of its estimator. When ``params``
-    is omitted, the default parameters of the listed models are used. Names
-    are checked against the model registry when the models are built.
+    maps a model name to keyword arguments of its estimator, and the key
+    ``half_life`` fits the model with recency weights of that half-life in
+    years (:mod:`vgsales.models.weighting`). When ``params`` is omitted, the
+    default parameters of the listed models are used. Names are checked
+    against the model registry when the models are built.
     """
 
     evaluate: tuple[str, ...] = (
@@ -353,6 +355,48 @@ class TuningConfig:
             )
         _require_int("tuning.n_startup_trials", self.n_startup_trials, 0)
         _require_int("tuning.n_warmup_steps", self.n_warmup_steps, 0)
+
+
+@dataclass(frozen=True)
+class RecencyConfig:
+    """Selection of the recency half-life by ``vgsales recency``.
+
+    Each model in ``models`` is cross-validated on the expanding-window folds
+    with recency weights at every half-life in ``candidates`` (years) and
+    with equal weights, and the half-life with the best fold mean of
+    ``metric`` is reported (:mod:`vgsales.evaluation.recency`). A selected
+    half-life is applied as ``models.params.<name>.half_life``.
+    """
+
+    models: tuple[str, ...] = ("ridge", "lightgbm")
+    candidates: tuple[float, ...] = (2.0, 4.0, 8.0, 16.0)
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "models", tuple(self.models))
+        object.__setattr__(self, "candidates", tuple(self.candidates))
+        if not self.models:
+            raise ValueError("recency.models must name at least one model")
+        if len(set(self.models)) != len(self.models):
+            raise ValueError(f"recency.models has duplicates: {self.models}")
+        if not self.candidates:
+            raise ValueError("recency.candidates must hold at least one half-life")
+        values = []
+        for value in self.candidates:
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"recency.candidates must be numbers, got {value!r}")
+            if not 0.0 < value < float("inf"):
+                raise ValueError(
+                    f"recency.candidates must be positive and finite, got {value}"
+                )
+            values.append(float(value))
+        if len(set(values)) != len(values):
+            raise ValueError(f"recency.candidates has duplicates: {self.candidates}")
+        object.__setattr__(self, "candidates", tuple(values))
+        if self.metric not in METRIC_NAMES:
+            raise ValueError(
+                f"recency.metric must be one of {METRIC_NAMES}, got {self.metric!r}"
+            )
 
 
 def _default_quantile_params() -> dict[str, Any]:
@@ -543,6 +587,7 @@ class Config:
     models: ModelConfig = field(default_factory=ModelConfig)
     series: SeriesConfig = field(default_factory=SeriesConfig)
     tuning: TuningConfig = TuningConfig()
+    recency: RecencyConfig = RecencyConfig()
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
@@ -562,6 +607,7 @@ _SECTIONS: dict[str, type] = {
     "models": ModelConfig,
     "series": SeriesConfig,
     "tuning": TuningConfig,
+    "recency": RecencyConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
@@ -589,8 +635,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     ----------
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
-        ``features``, ``models``, ``series``, ``tuning``, ``intervals``,
-        ``explain``, ``drift``, ``tracking`` and ``output``.
+        ``features``, ``models``, ``series``, ``tuning``, ``recency``,
+        ``intervals``, ``explain``, ``drift``, ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

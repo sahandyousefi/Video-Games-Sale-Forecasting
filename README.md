@@ -103,6 +103,7 @@ Source: `vgsales bundle --model <name>`, written to
 |---|---|---|
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
+| Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -156,6 +157,7 @@ run, with LightGBM as an example of the selected model:
 vgsales evaluate                         # compare all models on the folds
 vgsales tune --model lightgbm            # Optuna search, saved to configs/tuned/
 vgsales evaluate --tuned                 # compare again with tuned parameters
+vgsales recency --tuned                  # half-life of recency weights on the folds
 vgsales train --model lightgbm --tuned   # refit on development years, score holdout
 vgsales intervals                        # compare interval methods on the folds
 vgsales bundle --model lightgbm --tuned  # serving bundle with holdout coverage

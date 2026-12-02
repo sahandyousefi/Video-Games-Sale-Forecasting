@@ -47,6 +47,12 @@ rows whose features are computed by a serving bundle. With a bundle (from
 also compares the predicted sales. ``--fail-on`` turns a moderate or major
 shift into exit status 3, for scheduled monitoring jobs.
 
+``vgsales recency`` cross-validates the configured models with exponential
+recency weights at every candidate half-life and with equal weights, on the
+same expanding-window folds, and reports the half-life with the best fold
+mean of ``recency.metric``. It never reads the holdout. A selected half-life
+is applied by setting ``half_life`` in ``models.params`` of the model.
+
 ``vgsales tune`` searches the hyperparameters of one model with Optuna on the
 same expanding-window folds and saves the best configuration to
 ``output.tuned_dir``. ``evaluate`` and ``train`` apply the saved parameters
@@ -110,6 +116,7 @@ from vgsales.evaluation.cv import compare_models, comparison_table
 from vgsales.evaluation.interval_cv import compare_intervals, interval_comparison_table
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
+from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.reports import (
     SYNTHETIC,
     coverage_pivot,
@@ -119,6 +126,7 @@ from vgsales.evaluation.reports import (
     write_drift_report,
     write_holdout_report,
     write_interval_report,
+    write_recency_report,
     write_series_report,
     write_shap_report,
     write_tuning_report,
@@ -159,10 +167,12 @@ from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.forecasting import SeriesForecaster, make_forecaster
 from vgsales.models.intervals import interval_dependency, make_interval_model
 from vgsales.models.registry import (
+    HALF_LIFE,
     get_spec,
     is_available,
     make_model,
     missing_dependency,
+    supports_recency_weights,
 )
 from vgsales.models.target import (
     SmearedTargetRegressor,
@@ -1051,6 +1061,89 @@ def _explain(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _recency_models(
+    args: argparse.Namespace, config: Config
+) -> tuple[list[str], list[str]]:
+    if args.models:
+        names, skipped = list(args.models), []
+    else:
+        names = [n for n in config.recency.models if is_available(n)]
+        skipped = [n for n in config.recency.models if n not in names]
+        for name in skipped:
+            print(f"skipped {name}: {missing_dependency(name)}")
+        if not names:
+            raise ValueError("none of the configured models is available")
+    for name in names:
+        if not supports_recency_weights(name, config):
+            raise ValueError(f"model {name!r} does not accept sample weights")
+    return names, skipped
+
+
+def _print_recency(name: str, selection: HalfLifeSelection) -> None:
+    metric = selection.metric
+    table = selection.table.rename(index=lambda h: "equal" if np.isinf(h) else h)
+    print(f"\nrecency weights of {name} (fold mean {metric}; equal = no weights):")
+    print(table.to_string(float_format="{:.4f}".format))
+    chosen = selection.best_half_life
+    if chosen is None:
+        print("selected: equal weights")
+    else:
+        print(f"selected: half-life {chosen:g} years")
+
+
+def _recency(args: argparse.Namespace, config: Config) -> int:
+    names, skipped = _recency_models(args, config)
+    tuned = _tuned_params(args, config, names)
+    candidates = args.half_lives or config.recency.candidates
+    tracker = make_tracker(config.tracking)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    with tracker.run("recency", tags=_run_tags("recency", source)):
+        run_id = tracker.run_id
+        _log_inputs(tracker, config, dataset)
+        X, y = dataset.development()
+        cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+        selections = {}
+        for name in names:
+            # The search always starts from equal weights, whatever is configured.
+            params = {**tuned.get(name, {}), HALF_LIFE: None}
+            selection = select_half_life(
+                build_model(name, config, params),
+                X,
+                y,
+                cv,
+                candidates,
+                target_transform=config.target.transform,
+                metric=config.recency.metric,
+            )
+            selections[name] = selection
+            _print_recency(name, selection)
+            tracker.log_text(selection.table.to_csv(), f"recency_{name}.csv")
+        chosen = {
+            name: selection.best_half_life for name, selection in selections.items()
+        }
+        tracker.log_params(chosen, prefix=HALF_LIFE)
+        weighted = {name: h for name, h in chosen.items() if h is not None}
+        if weighted:
+            print("\nto apply, set in the configuration:")
+            for name, half_life in weighted.items():
+                print(f"  models.params.{name}.{HALF_LIFE}: {half_life:g}")
+        directory = _report_dir(args, config, source)
+        if directory is not None:
+            metadata = _metadata(config, dataset, source)
+            if skipped:
+                metadata["skipped_models"] = skipped
+            if tuned:
+                metadata["tuned_params"] = tuned
+            if run_id is not None:
+                metadata["mlflow_run_id"] = run_id
+            paths = write_recency_report(selections, directory, metadata)
+            _log_reports(tracker, paths)
+            print("\nwrote " + ", ".join(str(path) for path in paths))
+    _print_run(run_id, config)
+    return 0
+
+
 def _tuned_dir(args: argparse.Namespace, config: Config, source: str) -> Path | None:
     if args.output_dir is not None:
         return args.output_dir
@@ -1287,6 +1380,24 @@ def _parser() -> argparse.ArgumentParser:
         help="also compute permutation importance on the holdout",
     )
     explain.set_defaults(handler=_explain)
+
+    recency = commands.add_parser(
+        "recency",
+        parents=[common],
+        help="select the half-life of recency weights on the cross-validation folds",
+    )
+    recency.add_argument(
+        "--models", nargs="+", help="models to weight (default: recency.models)"
+    )
+    recency.add_argument(
+        "--half-lives",
+        nargs="+",
+        type=float,
+        metavar="YEARS",
+        help="candidate half-lives (default: recency.candidates)",
+    )
+    recency.add_argument("--tuned", action="store_true", help=tuned_help)
+    recency.set_defaults(handler=_recency)
 
     search = commands.add_parser(
         "tune",

@@ -137,6 +137,17 @@ def test_shap_values_add_up_to_the_prediction(name: str, data) -> None:
     assert sample.values.index.isin(X.index).all()
 
 
+def test_recency_weighted_models_are_explained(data) -> None:
+    pytest.importorskip("shap")
+    pytest.importorskip("lightgbm")
+    X, y = data
+    model = make_model("lightgbm", load_config(), half_life=4, **FAST)
+    model = with_target_transform(model, "log1p").fit(X, y)
+    explanation = explain_trees(model, X, max_rows=None)
+    z_hat = model.regressor_.predict(X)
+    assert np.allclose(explanation.predictions(), z_hat, atol=1e-4)
+
+
 def test_only_boosting_models_are_explained(data, monkeypatch) -> None:
     X, y = data
     ridge = make_baseline("ridge", load_config().features).fit(X, np.log1p(y))

@@ -7,6 +7,11 @@ by :func:`vgsales.evaluation.cv.compare_models`. Models whose library is an
 optional dependency name the module they need, and :func:`is_available`
 reports whether it can be imported. The PyTorch modules are imported only
 when a neural model is built, so the registry loads without ``torch``.
+
+Every model takes the parameter ``half_life``. When it is set, the model is
+fitted with the exponential recency weights of
+:mod:`vgsales.models.weighting`; models whose final estimator does not accept
+sample weights (``group_median`` and ``mlp``) reject it.
 """
 
 from __future__ import annotations
@@ -20,6 +25,11 @@ from sklearn.base import BaseEstimator
 from vgsales.config import Config
 from vgsales.models.baselines import make_baseline
 from vgsales.models.boosting import make_boosting
+from vgsales.models.weighting import (
+    RecencyWeightedRegressor,
+    accepts_sample_weight,
+    check_half_life,
+)
 
 
 @dataclass(frozen=True)
@@ -104,6 +114,8 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
 
 SEEDED_FAMILIES: Final = ("boosting", "neural")
 
+HALF_LIFE: Final = "half_life"
+
 MODEL_NAMES: Final = tuple(REGISTRY)
 
 
@@ -153,6 +165,17 @@ def model_params(name: str, config: Config, **overrides: Any) -> dict[str, Any]:
     return params
 
 
+def _build(name: str, config: Config, params: dict[str, Any]) -> BaseEstimator:
+    family = get_spec(name).family
+    if family == "boosting":
+        return make_boosting(name, config.features, **params)
+    if family == "neural":
+        from vgsales.models.neural.regressor import EmbeddingMLPRegressor
+
+        return EmbeddingMLPRegressor(config=config.features, **params)
+    return make_baseline(name, config.features, **params)
+
+
 def make_model(name: str, config: Config, **overrides: Any) -> BaseEstimator:
     """Build the unfitted model ``name`` with its configured parameters.
 
@@ -169,7 +192,37 @@ def make_model(name: str, config: Config, **overrides: Any) -> BaseEstimator:
     Returns
     -------
     estimator
-        Unfitted estimator that takes the pre-release feature frame.
+        Unfitted estimator that takes the pre-release feature frame. With a
+        ``half_life`` parameter it is a
+        :class:`vgsales.models.weighting.RecencyWeightedRegressor` around the
+        model.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not registered, or ``half_life`` is not positive or
+        is set for a model that does not accept sample weights.
+    ImportError
+        If the optional library of the model is not installed.
+    """
+    params = model_params(name, config, **overrides)
+    half_life = check_half_life(params.pop(HALF_LIFE, None))
+    hint = missing_dependency(name)
+    if hint is not None:
+        raise ImportError(f"model {name!r} is unavailable: {hint}")
+    estimator = _build(name, config, params)
+    if half_life is None:
+        return estimator
+    if not accepts_sample_weight(estimator):
+        raise ValueError(
+            f"model {name!r} does not accept sample weights; remove its "
+            f"{HALF_LIFE} parameter"
+        )
+    return RecencyWeightedRegressor(estimator, half_life)
+
+
+def supports_recency_weights(name: str, config: Config) -> bool:
+    """Return whether model ``name`` can be fitted with recency weights.
 
     Raises
     ------
@@ -178,15 +231,4 @@ def make_model(name: str, config: Config, **overrides: Any) -> BaseEstimator:
     ImportError
         If the optional library of the model is not installed.
     """
-    params = model_params(name, config, **overrides)
-    hint = missing_dependency(name)
-    if hint is not None:
-        raise ImportError(f"model {name!r} is unavailable: {hint}")
-    family = get_spec(name).family
-    if family == "boosting":
-        return make_boosting(name, config.features, **params)
-    if family == "neural":
-        from vgsales.models.neural.regressor import EmbeddingMLPRegressor
-
-        return EmbeddingMLPRegressor(config=config.features, **params)
-    return make_baseline(name, config.features, **params)
+    return accepts_sample_weight(make_model(name, config, **{HALF_LIFE: None}))

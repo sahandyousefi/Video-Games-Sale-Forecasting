@@ -17,6 +17,7 @@ from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.models.registry import is_available
 from vgsales.models.target import SmearedTargetRegressor
+from vgsales.models.weighting import RecencyWeightedRegressor
 from vgsales.tuning.store import load_tuned, read_tuned
 
 ROOT = DEFAULT_CONFIG_PATH.parents[1]
@@ -717,3 +718,56 @@ def test_drift_batch_needs_a_bundle(
     argv = ["drift", "--config", str(small_config), "--synthetic", N_TITLES]
     assert main([*argv, "--batch", str(batch)]) == 1
     assert "--batch needs a bundle" in capsys.readouterr().err
+
+
+def test_recency_selects_half_lives_and_writes_reports(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reports = tmp_path / "recency"
+    argv = ["recency", "--config", str(small_config), "--synthetic", N_TITLES]
+    argv += [
+        "--models",
+        "ridge",
+        "--half-lives",
+        "2",
+        "6",
+        "--report-dir",
+        str(reports),
+    ]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "recency weights of ridge" in out
+    assert "ess_share" in out
+    assert "selected:" in out
+    record = json.loads((reports / "recency_selection.json").read_text("utf-8"))
+    rows = record["models"]["ridge"]["candidates"]
+    assert [row["half_life"] for row in rows] == [None, 2.0, 6.0]
+    assert record["metadata"]["source"] == "synthetic"
+    assert (reports / "recency_selection.md").exists()
+
+
+def test_recency_rejects_models_without_sample_weights(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = ["recency", "--synthetic", N_TITLES, "--models", "group_median"]
+    assert main(argv) == 1
+    assert "does not accept sample weights" in capsys.readouterr().err
+
+
+def test_configured_half_life_is_applied_by_train(tmp_path: Path) -> None:
+    path = tmp_path / "weighted.yaml"
+    path.write_text(
+        "split:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "models:\n  evaluate: [ridge]\n  train: ridge\n"
+        "  params:\n    ridge:\n      alpha: 1.0\n      half_life: 4\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "ridge.joblib"
+    argv = ["train", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--output", str(output)]) == 0
+    artifact = joblib.load(output)
+    weighted = artifact["model"].regressor_
+    assert isinstance(weighted, RecencyWeightedRegressor)
+    assert weighted.half_life == 4.0
+    assert weighted.effective_size_ < artifact["dataset"]["development"]["n_rows"]
+    assert main(["evaluate", "--config", str(path), "--synthetic", N_TITLES]) == 0

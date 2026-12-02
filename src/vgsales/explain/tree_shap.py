@@ -48,6 +48,7 @@ from sklearn.utils.validation import check_is_fitted
 from vgsales.config import FeatureConfig
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.models.boosting import TemporalBoostingRegressor
+from vgsales.models.weighting import RecencyWeightedRegressor
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -156,6 +157,9 @@ def _boosting_model(model: BaseEstimator) -> TemporalBoostingRegressor:
     if isinstance(model, TransformedTargetRegressor):
         check_is_fitted(model, "regressor_")
         inner = model.regressor_
+    if isinstance(inner, RecencyWeightedRegressor):
+        check_is_fitted(inner, "regressor_")
+        inner = inner.regressor_
     if not isinstance(inner, TemporalBoostingRegressor):
         raise TypeError(
             "TreeSHAP explains the gradient-boosting models, got "

@@ -15,7 +15,9 @@ from vgsales.models.registry import (
     make_model,
     missing_dependency,
     model_params,
+    supports_recency_weights,
 )
+from vgsales.models.weighting import RecencyWeightedRegressor
 
 
 @pytest.fixture
@@ -98,3 +100,28 @@ def test_mlp_is_built_from_the_config() -> None:
     assert list(model.hidden) == [128, 64]
     assert model.max_epochs == 5
     assert model.random_state == config.seed
+
+
+def test_half_life_wraps_the_model_in_recency_weights() -> None:
+    config = load_config()
+    weighted = make_model("ridge", config, half_life=6)
+    assert isinstance(weighted, RecencyWeightedRegressor)
+    assert weighted.half_life == 6.0
+    assert isinstance(weighted.regressor, Pipeline)
+    assert isinstance(make_model("ridge", config, half_life=None), Pipeline)
+    configured = config_from_dict(
+        {"models": {"evaluate": ["ridge"], "params": {"ridge": {"half_life": 3}}}}
+    )
+    assert make_model("ridge", configured).half_life == 3.0
+    assert isinstance(make_model("ridge", configured, half_life=None), Pipeline)
+
+
+def test_half_life_is_rejected_where_weights_are_not_accepted() -> None:
+    config = load_config()
+    assert supports_recency_weights("ridge", config)
+    assert supports_recency_weights("global_median", config)
+    assert not supports_recency_weights("group_median", config)
+    with pytest.raises(ValueError, match="does not accept sample weights"):
+        make_model("group_median", config, half_life=4)
+    with pytest.raises(ValueError, match="positive"):
+        make_model("ridge", config, half_life=0)

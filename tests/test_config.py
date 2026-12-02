@@ -222,6 +222,35 @@ def test_invalid_tuning_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_recency_section_defaults() -> None:
+    cfg = load_config()
+    assert cfg.recency.models == ("ridge", "lightgbm")
+    assert cfg.recency.candidates == (2.0, 4.0, 8.0, 16.0)
+    assert cfg.recency.metric == "rmsle"
+    custom = config_from_dict({"recency": {"models": ["xgboost"], "candidates": [3]}})
+    assert custom.recency.models == ("xgboost",)
+    assert custom.recency.candidates == (3.0,)
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"recency": {"models": []}}, ValueError),
+        ({"recency": {"models": ["ridge", "ridge"]}}, ValueError),
+        ({"recency": {"candidates": []}}, ValueError),
+        ({"recency": {"candidates": [0]}}, ValueError),
+        ({"recency": {"candidates": [float("inf")]}}, ValueError),
+        ({"recency": {"candidates": [4, 4.0]}}, ValueError),
+        ({"recency": {"candidates": [True]}}, TypeError),
+        ({"recency": {"candidates": ["8"]}}, TypeError),
+        ({"recency": {"metric": "mape"}}, ValueError),
+    ],
+)
+def test_invalid_recency_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict(raw)
+
+
 def test_interval_section_defaults() -> None:
     cfg = load_config()
     assert cfg.intervals.alpha == pytest.approx(0.1)

@@ -1,4 +1,6 @@
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -15,6 +17,12 @@ from vgsales.evaluation.recency import (
     candidate_half_lives,
     fold_effective_share,
     select_half_life,
+)
+from vgsales.evaluation.reports import (
+    RECENCY_JSON,
+    RECENCY_MARKDOWN,
+    SYNTHETIC,
+    write_recency_report,
 )
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.registry import make_model
@@ -119,3 +127,32 @@ def test_invalid_selections_are_rejected(development) -> None:
         select_half_life(make_model("group_median", config), X, y, cv, [2])
     with pytest.raises(ValueError, match="release_year"):
         select_half_life(Constant(), X.drop(columns="release_year"), y, cv, [2])
+
+
+def test_recency_report(development, tmp_path: Path) -> None:
+    X, y, cv = development
+    config = load_config()
+    selections = {
+        "ridge": select_half_life(make_model("ridge", config), X, y, cv, [1, 6]),
+        "constant": select_half_life(Constant(), X, y, cv, [4]),
+    }
+    metadata = {"source": SYNTHETIC, "version": "0.0.0", "config": config.to_dict()}
+    json_path, md_path = write_recency_report(selections, tmp_path, metadata)
+    assert (json_path.name, md_path.name) == (RECENCY_JSON, RECENCY_MARKDOWN)
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert len(record["folds"]) == 3
+    constant = record["models"]["constant"]
+    assert constant["selected_half_life"] is None
+    assert [row["half_life"] for row in constant["candidates"]] == [None, 4.0]
+    ridge = record["models"]["ridge"]
+    assert ridge["selected_half_life"] == selections["ridge"].best_half_life
+    assert set(ridge["per_fold"]) == {"equal weights", "1 years", "6 years"}
+    text = md_path.read_text(encoding="utf-8")
+    assert text.startswith("# Recency weights")
+    assert "The data are synthetic" in text
+    assert "## ridge" in text and "## constant" in text
+    assert "| equal weights |" in text
+    assert "Selected: equal weights (no change to the configuration)." in text
+    assert "optimistically biased" in text
+    with pytest.raises(ValueError, match="must not be empty"):
+        write_recency_report({}, tmp_path)

@@ -10,7 +10,7 @@ BUNDLE ?= models/ridge_bundle.joblib
 BUNDLE_ARGS ?=
 PORT ?= 8000
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift tune docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift recency tune docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -54,6 +54,9 @@ explain:
 
 drift:
 	$(PYTHON) -m vgsales drift
+
+recency:
+	$(PYTHON) -m vgsales recency
 
 tune:
 	$(PYTHON) -m vgsales tune --model $(MODEL)

@@ -59,7 +59,9 @@ models:
   # Keyword arguments of each model's estimator. For boosting models,
   # n_estimators is the maximum number of rounds, and for the MLP max_epochs
   # is the maximum number of epochs; the number used is chosen by early
-  # stopping on the last validation_years of each training window.
+  # stopping on the last validation_years of each training window. Any model
+  # except group_median and mlp also takes half_life, the half-life in years
+  # of exponential recency weights (see the recency section).
   params:
     group_median:
       min_count: 5
@@ -137,6 +139,17 @@ tuning:
   metric: rmsle
   n_startup_trials: 5
   n_warmup_steps: 1
+
+recency:
+  # `vgsales recency` cross-validates each model with exponential recency
+  # weights at every candidate half-life (years) and with equal weights, on
+  # the expanding-window folds of the development years, and reports the
+  # half-life with the best fold mean of metric. Ties and the absence of an
+  # improvement keep equal weights. A selected half-life is applied by
+  # setting half_life in models.params of that model.
+  models: [ridge, lightgbm]
+  candidates: [2, 4, 8, 16]
+  metric: rmsle
 
 intervals:
   # Central (1 - alpha) prediction intervals, scored on the expanding-window
