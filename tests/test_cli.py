@@ -446,6 +446,49 @@ def test_intervals_without_matplotlib_skip_the_figure(
     assert (reports / "interval_comparison.md").is_file()
 
 
+def test_intervals_compare_mondrian_and_pooled_conformal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "mondrian.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n"
+        "  mondrian_by: [platform_generation]\n  min_group_size: 10\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "mondrian", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    table = capsys.readouterr().out.split("intervals (sales")[1]
+    assert "mondrian" in table and "conformal" in table
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    assert list(record["methods"]) == ["conformal", "mondrian"]
+    generations = {
+        row["platform_generation"] for row in record["coverage_by_generation"]
+    }
+    assert generations <= {"gen6", "gen7", "gen8", "gen9", "other"}
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "categories: platform_generation" in markdown
+    assert "## Coverage by console generation" in markdown
+
+
+@pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
+def test_intervals_skip_the_figure_beyond_three_methods(
+    interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("matplotlib")
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(interval_config), "--synthetic", N_TITLES]
+    argv += ["--methods", "quantile", "conformal", "mondrian", "cqr"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    assert "it shows at most 3 methods, got 4" in capsys.readouterr().out
+    assert not (reports / "figures").exists()
+    assert "## Reliability figure" not in (
+        reports / "interval_comparison.md"
+    ).read_text("utf-8")
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_runs_every_default_method(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -137,7 +137,6 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.3b Register Mondrian intervals as the interval method `mondrian` with its grouping columns and minimum group size in the `intervals` configuration, and report the coverage of the interval methods by console generation.
 - [ ] 13.4 Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
 - [ ] 13.5 Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
 - [ ] 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
@@ -221,3 +220,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-02: 13.2a Add recency weights that decay exponentially with release age (configurable half-life, mean one, Kish effective sample size), sample weights in the boosting models, and selection of the half-life on the expanding-window folds.
 - [x] 2026-12-02: 13.2b Add a `half_life` model parameter applied by the model registry, a `recency` configuration section, and a `vgsales recency` command that selects the half-life of each configured model on the folds and writes a report.
 - [x] 2026-12-02: 13.3a Add Mondrian conformal intervals calibrated within groups (genre, console generation) with a minimum group size and a fallback to the pooled quantile, and a console generation taxonomy next to the manufacturer families.
+- [x] 2026-12-02: 13.3b Register Mondrian intervals as the interval method `mondrian` with its grouping columns and minimum group size in the `intervals` configuration, and report the coverage of the interval methods by console generation.

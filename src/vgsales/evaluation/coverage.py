@@ -60,6 +60,7 @@ METHOD_COLUMN: Final = "method"
 # that the methods stay distinguishable without colour.
 _COLORS: Final = ("#257de0", "#f47230", "#00b894")
 _MARKERS: Final = ("o", "s", "^")
+MAX_FIGURE_METHODS: Final = len(_COLORS)
 _TEXT: Final = "#191919"
 _MUTED: Final = "#666666"
 _GRID: Final = "#e6e6e6"

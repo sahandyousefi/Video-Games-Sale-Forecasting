@@ -156,9 +156,11 @@ intervals:
   # folds of the development years by coverage, width and interval score.
   alpha: 0.1
   # quantile: LightGBM quantile regression; conformal: split conformal
-  # intervals around point_model; cqr: conformalized quantile regression.
-  # Both conformal methods calibrate on the last calibration_years of each
-  # training window.
+  # intervals around point_model; mondrian: split conformal intervals with
+  # one quantile per category of mondrian_by; cqr: conformalized quantile
+  # regression. The conformal methods calibrate on the last
+  # calibration_years of each training window. The reliability figure shows
+  # at most three methods.
   methods: [quantile, conformal, cqr]
   # Keyword arguments of the LightGBM quantile models (gbm extras), one model
   # per quantile level alpha/2, 1/2 and 1 - alpha/2. Rounds are selected by
@@ -175,6 +177,12 @@ intervals:
   # Registered point model with its models.params.
   point_model: lightgbm
   calibration_years: 2
+  # Categories of the mondrian method: columns of the feature frame, or
+  # platform_family and platform_generation derived from the console. A
+  # category with fewer than min_group_size calibration rows, or absent from
+  # the calibration set, receives the pooled quantile.
+  mondrian_by: [genre]
+  min_group_size: 50
 
 explain:
   # Boosting models (gbm extras) fitted on all development years by

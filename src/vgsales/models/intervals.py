@@ -11,6 +11,9 @@ all methods can be cross-validated on identical folds by
   (:mod:`vgsales.models.quantile`).
 - ``conformal``: split conformal intervals around ``intervals.point_model``
   (:mod:`vgsales.models.conformal`).
+- ``mondrian``: split conformal intervals around the same point model with
+  one conformal quantile per category of ``intervals.mondrian_by``
+  (:mod:`vgsales.models.mondrian`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -27,15 +30,19 @@ from vgsales.models.conformal import (
     ConformalQuantileRegressor,
     SplitConformalRegressor,
 )
+from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.quantile import make_quantile_interval
 from vgsales.models.registry import make_model, missing_dependency
 
-INTERVAL_METHODS: Final = ("quantile", "conformal", "cqr")
+INTERVAL_METHODS: Final = ("quantile", "conformal", "mondrian", "cqr")
+POINT_MODEL_METHODS: Final = ("conformal", "mondrian")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
     "1 - alpha/2, fitted on all training years",
     "conformal": "split conformal interval of constant log width around the "
     "point model, calibrated on the latest training years",
+    "mondrian": "split conformal interval around the point model with one "
+    "conformal quantile per category, calibrated on the latest training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -57,7 +64,7 @@ def interval_dependency(method: str, config: Config) -> str | None:
         If ``method`` is unknown or the point model is not registered.
     """
     _check_method(method)
-    if method == "conformal":
+    if method in POINT_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model)
     return missing_dependency("lightgbm")
 
@@ -95,6 +102,14 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             make_model(settings.point_model, config),
             alpha=settings.alpha,
             calibration_years=settings.calibration_years,
+        )
+    if method == "mondrian":
+        return MondrianConformalRegressor(
+            make_model(settings.point_model, config),
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            by=settings.mondrian_by,
+            min_group_size=settings.min_group_size,
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     quantile = make_quantile_interval(settings.alpha, config.features, **params)

@@ -16,7 +16,7 @@ cross-validated scores of each candidate half-life of the recency weights and
 the selected half-life of each model (:mod:`vgsales.evaluation.recency`). The
 interval report holds the
 cross-validated interval scores of each method and their coverage by release
-year and by genre (:mod:`vgsales.evaluation.interval_cv`,
+year, by genre and by console generation (:mod:`vgsales.evaluation.interval_cv`,
 :mod:`vgsales.evaluation.coverage`). The SHAP report holds the global TreeSHAP
 importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
@@ -937,6 +937,13 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
         summary = METHOD_SUMMARIES.get(method, "")
         if method == "conformal" and settings.get("point_model"):
             summary += f" (point model: {settings['point_model']})"
+        if method == "mondrian" and settings.get("point_model"):
+            columns = ", ".join(settings.get("mondrian_by") or ())
+            summary += (
+                f" (point model: {settings['point_model']}; categories: {columns}; "
+                f"at least {settings.get('min_group_size')} calibration rows per "
+                "category, the pooled quantile otherwise)"
+            )
         lines.append(f"- {method}: {summary}" if summary else f"- {method}")
     if settings.get("calibration_years"):
         lines.append(
@@ -952,6 +959,7 @@ def interval_markdown(
     by_year: pd.DataFrame,
     by_genre: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
+    by_generation: pd.DataFrame | None = None,
 ) -> str:
     """Render the interval comparison as a markdown document.
 
@@ -965,6 +973,8 @@ def interval_markdown(
     metadata : mapping, optional
         Keys ``source``, ``version``, ``created``, ``config``, ``dataset``,
         ``skipped_models`` and ``figure`` as written by the command line.
+    by_generation : pandas.DataFrame, optional
+        Coverage table with ``platform_generation`` labels.
 
     Returns
     -------
@@ -1007,6 +1017,14 @@ def interval_markdown(
         "intervals of each group are in the JSON report.",
         markdown_table(coverage_pivot(by_genre, "genre")),
     ]
+    if by_generation is not None:
+        sections += [
+            "## Coverage by console generation",
+            "Out-of-fold coverage pooled over the validation years, by the "
+            "console generation of the release; other holds PC and consoles "
+            "without a generation.",
+            markdown_table(coverage_pivot(by_generation, "platform_generation")),
+        ]
     figure = metadata.get("figure")
     if figure:
         sections += [
@@ -1021,6 +1039,7 @@ def interval_record(
     by_year: pd.DataFrame,
     by_genre: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
+    by_generation: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, interval scores and coverage tables in a JSON-ready dict."""
     methods = {
@@ -1037,6 +1056,8 @@ def interval_record(
         "coverage_by_release_year": by_year.to_dict(orient="records"),
         "coverage_by_genre": by_genre.to_dict(orient="records"),
     }
+    if by_generation is not None:
+        record["coverage_by_generation"] = by_generation.to_dict(orient="records")
     return to_jsonable(record)
 
 
@@ -1046,8 +1067,11 @@ def write_interval_report(
     by_genre: pd.DataFrame,
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
+    by_generation: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``interval_metrics.json`` and ``interval_comparison.md``.
+
+    ``by_generation`` adds the coverage by console generation to both files.
 
     Returns
     -------
@@ -1056,9 +1080,9 @@ def write_interval_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    record = interval_record(results, by_year, by_genre, metadata)
+    record = interval_record(results, by_year, by_genre, metadata, by_generation)
     json_path = _write(directory / INTERVALS_JSON, _dump(record))
-    markdown = interval_markdown(results, by_year, by_genre, metadata)
+    markdown = interval_markdown(results, by_year, by_genre, metadata, by_generation)
     md_path = _write(directory / INTERVALS_MARKDOWN, markdown)
     return json_path, md_path
 

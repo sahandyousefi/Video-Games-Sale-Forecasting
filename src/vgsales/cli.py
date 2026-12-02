@@ -27,8 +27,9 @@ The GRU is skipped with a note when PyTorch is not installed.
 
 ``vgsales intervals`` compares the configured prediction interval methods
 on the same expanding-window folds, reports their coverage, width and
-interval score, and their coverage by release year and by genre, with a
-reliability figure when matplotlib is installed. Like ``evaluate``, it never
+interval score, and their coverage by release year, by genre and by console
+generation, with a reliability figure of up to three methods when
+matplotlib is installed. Like ``evaluate``, it never
 reads the holdout.
 
 ``vgsales explain`` fits the configured boosting models on all development
@@ -97,6 +98,7 @@ from vgsales import __version__
 from vgsales.config import DEFAULT_CONFIG_PATH, Config, ExplainConfig, load_config
 from vgsales.data.grouping import title_key
 from vgsales.data.loading import load_raw
+from vgsales.data.platforms import platform_generation
 from vgsales.data.splits import ExpandingWindowSplit
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.data.temporal import RELEASE_YEAR
@@ -108,6 +110,8 @@ from vgsales.dataset import (
     prepare_series,
 )
 from vgsales.evaluation.coverage import (
+    MAX_FIGURE_METHODS,
+    METHOD_COLUMN,
     coverage_by,
     coverage_table,
     plot_coverage_reliability,
@@ -782,6 +786,13 @@ def _coverage_figure(
     if importlib.util.find_spec("matplotlib") is None:
         print('skipped the reliability figure: pip install "vgsales[viz]"')
         return None
+    n_methods = by_year[METHOD_COLUMN].nunique()
+    if n_methods > MAX_FIGURE_METHODS:
+        print(
+            f"skipped the reliability figure: it shows at most "
+            f"{MAX_FIGURE_METHODS} methods, got {n_methods}"
+        )
+        return None
     path = directory / COVERAGE_FIGURE
     path.parent.mkdir(parents=True, exist_ok=True)
     plot_coverage_reliability(by_year, by_genre, alpha, path=path)
@@ -811,6 +822,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     print(table.to_string(float_format="{:.4f}".format))
     by_year = coverage_table(results, X[RELEASE_YEAR])
     by_genre = coverage_table(results, X["genre"])
+    by_generation = coverage_table(results, platform_generation(X["console"]))
     print("\ncoverage by release year:")
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
     directory = _report_dir(args, config, source)
@@ -822,7 +834,9 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         figure = _coverage_figure(by_year, by_genre, alpha, directory)
         if figure is not None:
             metadata["figure"] = COVERAGE_FIGURE.as_posix()
-        paths = write_interval_report(results, by_year, by_genre, directory, metadata)
+        paths = write_interval_report(
+            results, by_year, by_genre, directory, metadata, by_generation
+        )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))
     return 0

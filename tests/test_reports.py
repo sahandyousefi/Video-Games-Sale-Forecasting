@@ -10,6 +10,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 
 from vgsales.config import load_config
+from vgsales.data.platforms import platform_generation
 from vgsales.data.splits import ExpandingWindowSplit, expanding_window_folds
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
@@ -512,3 +513,23 @@ def test_shap_report_with_permutation_importance(tmp_path: Path) -> None:
     assert "used only for the permutation importance" in markdown
     plain = shap_markdown(explanations, {}, permutation=permutation)
     assert "on the holdout rows." in plain
+
+
+def test_interval_report_with_coverage_by_generation(interval_setup, tmp_path) -> None:
+    results, by_year, by_genre, metadata = interval_setup
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), load_config()
+    )
+    X, _ = dataset.development()
+    by_generation = coverage_table(results, platform_generation(X["console"]))
+    json_path, md_path = write_interval_report(
+        results, by_year, by_genre, tmp_path, metadata, by_generation
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    rows = record["coverage_by_generation"]
+    assert {"method", "platform_generation", "coverage"} <= set(rows[0])
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "## Coverage by console generation" in markdown
+    assert "| platform_generation | n | conformal | wide |" in markdown
+    without = interval_markdown(results, by_year, by_genre, metadata)
+    assert "console generation" not in without

@@ -258,6 +258,8 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.methods == ("quantile", "conformal", "cqr")
     assert cfg.intervals.point_model == "lightgbm"
     assert cfg.intervals.calibration_years == 2
+    assert cfg.intervals.mondrian_by == ("genre",)
+    assert cfg.intervals.min_group_size == 50
     assert config_from_dict({"intervals": {"alpha": 0.2}}).intervals.alpha == 0.2
     custom = config_from_dict({"intervals": {"quantile_params": {"num_leaves": 15}}})
     assert custom.intervals.quantile_params == {"num_leaves": 15}
@@ -279,6 +281,10 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"point_model": ""}}, TypeError),
         ({"intervals": {"calibration_years": 0}}, ValueError),
         ({"intervals": {"calibration_years": 1.5}}, TypeError),
+        ({"intervals": {"mondrian_by": []}}, ValueError),
+        ({"intervals": {"mondrian_by": ["na_sales"]}}, ValueError),
+        ({"intervals": {"min_group_size": 0}}, ValueError),
+        ({"intervals": {"min_group_size": 2.5}}, TypeError),
     ],
 )
 def test_invalid_interval_section(raw: dict, error: type) -> None:

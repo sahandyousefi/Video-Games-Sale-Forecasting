@@ -416,9 +416,12 @@ class IntervalConfig:
     for ``models.params.lightgbm``. The quantile level of each model follows
     from ``alpha`` and cannot be set here. Split conformal intervals are
     centred on ``point_model``, a registered model built with its
-    ``models.params``. Split conformal and conformalized quantile intervals
-    are calibrated on the latest ``calibration_years`` of each training
-    window.
+    ``models.params``. Split conformal, Mondrian and conformalized quantile
+    intervals are calibrated on the latest ``calibration_years`` of each
+    training window. Mondrian intervals compute one conformal quantile per
+    category of the ``mondrian_by`` columns (``platform_family`` and
+    ``platform_generation`` are derived from the console) that has at least
+    ``min_group_size`` calibration rows, and the pooled quantile otherwise.
     """
 
     alpha: float = 0.1
@@ -426,9 +429,18 @@ class IntervalConfig:
     quantile_params: dict[str, Any] = field(default_factory=_default_quantile_params)
     point_model: str = "lightgbm"
     calibration_years: int = 2
+    mondrian_by: tuple[str, ...] = ("genre",)
+    min_group_size: int = 50
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "methods", tuple(self.methods))
+        object.__setattr__(self, "mondrian_by", tuple(self.mondrian_by))
+        if not self.mondrian_by or not all(
+            isinstance(c, str) and c for c in self.mondrian_by
+        ):
+            raise ValueError("intervals.mondrian_by must name at least one column")
+        assert_no_leakage(self.mondrian_by)
+        _require_int("intervals.min_group_size", self.min_group_size, 1)
         if not self.methods:
             raise ValueError("intervals.methods must name at least one method")
         if len(set(self.methods)) != len(self.methods):

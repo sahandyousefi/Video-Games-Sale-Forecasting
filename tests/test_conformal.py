@@ -23,6 +23,7 @@ from vgsales.models.intervals import (
     interval_dependency,
     make_interval_model,
 )
+from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, predict_sales_interval
 from vgsales.models.registry import is_available
 from vgsales.models.target import with_target_transform
@@ -242,7 +243,7 @@ def test_conformal_intervals_on_the_folds(dataset) -> None:
 
 def test_interval_methods_registry() -> None:
     config = load_config()
-    assert INTERVAL_METHODS == ("quantile", "conformal", "cqr")
+    assert INTERVAL_METHODS == ("quantile", "conformal", "mondrian", "cqr")
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
     ridge = config_from_dict({"intervals": {"point_model": "ridge"}})
     assert interval_dependency("conformal", ridge) is None
@@ -252,6 +253,16 @@ def test_interval_methods_registry() -> None:
     assert model.calibration_years == 2
     with pytest.raises(ValueError, match="unknown interval method"):
         make_interval_model("bootstrap", config)
+    settings = {"point_model": "ridge", "mondrian_by": ["genre", "platform_generation"]}
+    mondrian_config = config_from_dict(
+        {"intervals": {**settings, "min_group_size": 20}}
+    )
+    assert interval_dependency("mondrian", mondrian_config) is None
+    mondrian = make_interval_model("mondrian", mondrian_config)
+    assert isinstance(mondrian, MondrianConformalRegressor)
+    assert mondrian.by == ("genre", "platform_generation")
+    assert mondrian.min_group_size == 20
+    assert mondrian.alpha == mondrian_config.intervals.alpha
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
