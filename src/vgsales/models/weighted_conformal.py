@@ -49,6 +49,9 @@ finite but voids the guarantee for them, and
 :meth:`WeightedConformalRegressor.unbounded` reports them. The Kish
 effective size of the calibration weights measures how many calibration rows
 the weighted quantile rests on.
+:meth:`WeightedConformalRegressor.interval_diagnostics` returns both for one
+batch, and the cross-validation runner of
+:mod:`vgsales.evaluation.interval_cv` records them for every fold.
 """
 
 from __future__ import annotations
@@ -79,6 +82,7 @@ SHIFT_NUMERIC: Final = (
     "critic_score",
     "critic_missing",
 )
+DIAGNOSTICS: Final = ("n_calibration", "calibration_ess", "unbounded_share")
 _MISSING: Final = "missing"
 
 
@@ -308,6 +312,30 @@ class WeightedConformalRegressor(SplitConformalRegressor):
         """Kish effective size of the calibration weights for the batch ``X``."""
         w_cal, _ = self.weights(X)
         return effective_sample_size(w_cal)
+
+    def interval_diagnostics(self, X: pd.DataFrame) -> dict[str, float]:
+        """Summarise the weighting of the forecast batch ``X``.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Forecast batch, as passed to :meth:`predict_interval`.
+
+        Returns
+        -------
+        dict of str to float
+            The keys of :data:`DIAGNOSTICS`: the number of calibration rows,
+            the Kish effective size of their weights for this batch, and the
+            share of rows of ``X`` whose weighted quantile is infinite.
+        """
+        w_cal, w_new = self.weights(X)
+        quantiles = weighted_conformal_quantiles(self.scores_, w_cal, w_new, self.alpha)
+        share = float(np.isinf(quantiles).mean()) if len(X) else 0.0
+        return {
+            "n_calibration": float(self.n_calibration_),
+            "calibration_ess": effective_sample_size(w_cal),
+            "unbounded_share": share,
+        }
 
     def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         """Weighted conformal interval of the batch ``X`` on the modelling scale.

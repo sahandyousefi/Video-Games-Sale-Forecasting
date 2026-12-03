@@ -15,9 +15,10 @@ table (:mod:`vgsales.tuning.search`). The recency report holds the
 cross-validated scores of each candidate half-life of the recency weights and
 the selected half-life of each model (:mod:`vgsales.evaluation.recency`). The
 interval report holds the
-cross-validated interval scores of each method and their coverage by release
+cross-validated interval scores of each method, their coverage by release
 year, by genre and by console generation (:mod:`vgsales.evaluation.interval_cv`,
-:mod:`vgsales.evaluation.coverage`). The SHAP report holds the global TreeSHAP
+:mod:`vgsales.evaluation.coverage`), and the per-fold calibration weight
+diagnostics of weighted conformal intervals. The SHAP report holds the global TreeSHAP
 importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
 explanations of single rows (:mod:`vgsales.explain.local`) and, when
@@ -905,6 +906,55 @@ def _interval_score_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFra
     return out
 
 
+_DIAGNOSTIC_COLUMNS = {
+    "n_calibration": ("Calibration rows", "{:.0f}"),
+    "calibration_ess": ("Effective size", "{:.1f}"),
+    "unbounded_share": ("Unbounded share", "{:.3f}"),
+}
+
+
+def diagnostic_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame | None:
+    """Tabulate the per-fold diagnostics of the methods that report them.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        One row per method and fold with ``method``, ``fold``, ``validation
+        years`` and the diagnostic columns, or None when no method reports
+        diagnostics.
+    """
+    frames = []
+    for name, result in results.items():
+        if not result.diagnostics:
+            continue
+        folds = result.per_fold
+        frame = pd.DataFrame(
+            {
+                "method": name,
+                "fold": folds["fold"].to_numpy(),
+                "validation years": _year_range(folds["val_start"], folds["val_end"]),
+            }
+        )
+        for column in result.diagnostics:
+            frame[column] = folds[column].to_numpy(dtype=np.float64)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True) if frames else None
+
+
+def _diagnostic_markdown(table: pd.DataFrame) -> str:
+    out = table.copy()
+    for column, (label, fmt) in _DIAGNOSTIC_COLUMNS.items():
+        if column in out.columns:
+            values = out.pop(column)
+            out[label] = ["n/a" if np.isnan(v) else fmt.format(v) for v in values]
+    return markdown_table(out, index=False)
+
+
 def coverage_pivot(table: pd.DataFrame, label: str) -> pd.DataFrame:
     """Coverage of each method by group, with the group size, in wide form.
 
@@ -943,6 +993,20 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f" (point model: {settings['point_model']}; categories: {columns}; "
                 f"at least {settings.get('min_group_size')} calibration rows per "
                 "category, the pooled quantile otherwise)"
+            )
+        if method == "weighted" and settings.get("point_model"):
+            columns = ", ".join(
+                [
+                    *(settings.get("weighted_categorical") or ()),
+                    *(settings.get("weighted_numeric") or ()),
+                ]
+            )
+            summary += (
+                f" (point model: {settings['point_model']}; logistic regression "
+                f"with C = {settings.get('weighted_C')} on {columns}; "
+                f"probabilities clipped at {settings.get('weighted_clip')}; "
+                f"batches under {settings.get('weighted_min_batch')} rows "
+                "weighted equally)"
             )
         lines.append(f"- {method}: {summary}" if summary else f"- {method}")
     if settings.get("calibration_years"):
@@ -1008,6 +1072,23 @@ def interval_markdown(
         "is better. RMSLE scores the point prediction of each method. Methods "
         "are sorted by pooled interval score on the log scale.",
         markdown_table(_interval_score_table(results)),
+    ]
+    diagnostics = diagnostic_table(results)
+    if diagnostics is not None:
+        sections += [
+            "## Calibration weights",
+            "Diagnostics of the weighted conformal intervals, with the "
+            "validation rows of each fold as the forecast batch. The effective "
+            "size is the Kish effective sample size of the calibration "
+            "weights, (sum w)^2 / sum w^2; a value far below the number of "
+            "calibration rows means that the weighted quantile rests on few "
+            "rows. The unbounded share is the share of validation rows whose "
+            "weighted quantile is infinite; these rows receive the largest "
+            "calibration score, and the coverage guarantee does not apply to "
+            "them.",
+            _diagnostic_markdown(diagnostics),
+        ]
+    sections += [
         "## Coverage by release year",
         "Out-of-fold coverage of each validation year. Rows of one release "
         "year are scored by the fold that validates it.",
@@ -1047,6 +1128,7 @@ def interval_record(
             "alpha": result.alpha,
             "summary": result.summary().to_dict(orient="index"),
             "per_fold": result.per_fold.to_dict(orient="records"),
+            "diagnostics": list(result.diagnostics),
         }
         for name, result in results.items()
     }

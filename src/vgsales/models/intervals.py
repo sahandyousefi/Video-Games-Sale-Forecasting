@@ -14,6 +14,10 @@ all methods can be cross-validated on identical folds by
 - ``mondrian``: split conformal intervals around the same point model with
   one conformal quantile per category of ``intervals.mondrian_by``
   (:mod:`vgsales.models.mondrian`).
+- ``weighted``: split conformal intervals around the same point model with
+  calibration scores weighted by the estimated likelihood ratio of the
+  forecast batch against the calibration rows, from the classifier settings
+  ``intervals.weighted_*`` (:mod:`vgsales.models.weighted_conformal`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -33,9 +37,13 @@ from vgsales.models.conformal import (
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.quantile import make_quantile_interval
 from vgsales.models.registry import make_model, missing_dependency
+from vgsales.models.weighted_conformal import (
+    WeightedConformalRegressor,
+    make_domain_classifier,
+)
 
-INTERVAL_METHODS: Final = ("quantile", "conformal", "mondrian", "cqr")
-POINT_MODEL_METHODS: Final = ("conformal", "mondrian")
+INTERVAL_METHODS: Final = ("quantile", "conformal", "mondrian", "weighted", "cqr")
+POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
     "1 - alpha/2, fitted on all training years",
@@ -43,6 +51,9 @@ METHOD_SUMMARIES: Final = {
     "point model, calibrated on the latest training years",
     "mondrian": "split conformal interval around the point model with one "
     "conformal quantile per category, calibrated on the latest training years",
+    "weighted": "split conformal interval around the point model with "
+    "calibration scores weighted by the estimated likelihood ratio of the "
+    "forecast rows, calibrated on the latest training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -110,6 +121,20 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             calibration_years=settings.calibration_years,
             by=settings.mondrian_by,
             min_group_size=settings.min_group_size,
+        )
+    if method == "weighted":
+        classifier = make_domain_classifier(
+            settings.weighted_categorical,
+            settings.weighted_numeric,
+            C=settings.weighted_C,
+        )
+        return WeightedConformalRegressor(
+            make_model(settings.point_model, config),
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            classifier=classifier,
+            clip=settings.weighted_clip,
+            min_batch=settings.weighted_min_batch,
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     quantile = make_quantile_interval(settings.alpha, config.features, **params)

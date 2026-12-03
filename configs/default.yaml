@@ -157,10 +157,11 @@ intervals:
   alpha: 0.1
   # quantile: LightGBM quantile regression; conformal: split conformal
   # intervals around point_model; mondrian: split conformal intervals with
-  # one quantile per category of mondrian_by; cqr: conformalized quantile
-  # regression. The conformal methods calibrate on the last
-  # calibration_years of each training window. The reliability figure shows
-  # at most three methods.
+  # one quantile per category of mondrian_by; weighted: split conformal
+  # intervals with calibration scores weighted towards the forecast rows;
+  # cqr: conformalized quantile regression. The conformal methods calibrate
+  # on the last calibration_years of each training window. The reliability
+  # figure shows at most three methods.
   methods: [quantile, conformal, cqr]
   # Keyword arguments of the LightGBM quantile models (gbm extras), one model
   # per quantile level alpha/2, 1/2 and 1 - alpha/2. Rounds are selected by
@@ -183,6 +184,23 @@ intervals:
   # the calibration set, receives the pooled quantile.
   mondrian_by: [genre]
   min_group_size: 50
+  # Classifier of the weighted method, which separates calibration rows from
+  # forecast rows to estimate their likelihood ratio: a logistic regression
+  # with inverse L2 penalty weighted_C on one-hot weighted_categorical and
+  # standardised weighted_numeric columns (release_year is not allowed). Its
+  # probabilities are clipped to [weighted_clip, 1 - weighted_clip]; batches
+  # with fewer than weighted_min_batch rows receive equal weights.
+  weighted_categorical: [console, genre]
+  weighted_numeric:
+    - release_month
+    - platform_age_years
+    - n_platforms
+    - is_port
+    - critic_score
+    - critic_missing
+  weighted_C: 1.0
+  weighted_clip: 0.01
+  weighted_min_batch: 10
 
 explain:
   # Boosting models (gbm extras) fitted on all development years by

@@ -29,8 +29,9 @@ The GRU is skipped with a note when PyTorch is not installed.
 on the same expanding-window folds, reports their coverage, width and
 interval score, and their coverage by release year, by genre and by console
 generation, with a reliability figure of up to three methods when
-matplotlib is installed. Like ``evaluate``, it never
-reads the holdout.
+matplotlib is installed. For weighted conformal intervals it also reports
+the effective calibration size and the share of unbounded rows of each
+fold. Like ``evaluate``, it never reads the holdout.
 
 ``vgsales explain`` fits the configured boosting models on all development
 years and writes their TreeSHAP importance by input column. For the first
@@ -124,6 +125,7 @@ from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.reports import (
     SYNTHETIC,
     coverage_pivot,
+    diagnostic_table,
     paired_tests,
     write_bundle_report,
     write_cv_report,
@@ -825,6 +827,10 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     by_generation = coverage_table(results, platform_generation(X["console"]))
     print("\ncoverage by release year:")
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
+    diagnostics = diagnostic_table(results)
+    if diagnostics is not None:
+        print("\ncalibration weights by fold:")
+        print(diagnostics.to_string(index=False, float_format="{:.3f}".format))
     directory = _report_dir(args, config, source)
     if directory is not None:
         directory = Path(directory)

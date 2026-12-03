@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from vgsales.config import Config, config_from_dict, load_config
+from vgsales.config import Config, IntervalConfig, config_from_dict, load_config
+from vgsales.models.weighted_conformal import SHIFT_CATEGORICAL, SHIFT_NUMERIC
 
 
 def test_default_file_loads() -> None:
@@ -260,6 +261,12 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.calibration_years == 2
     assert cfg.intervals.mondrian_by == ("genre",)
     assert cfg.intervals.min_group_size == 50
+    assert cfg.intervals.weighted_categorical == SHIFT_CATEGORICAL
+    assert cfg.intervals.weighted_numeric == SHIFT_NUMERIC
+    assert cfg.intervals.weighted_C == 1.0
+    assert cfg.intervals.weighted_clip == pytest.approx(0.01)
+    assert cfg.intervals.weighted_min_batch == 10
+    assert IntervalConfig().weighted_numeric == SHIFT_NUMERIC
     assert config_from_dict({"intervals": {"alpha": 0.2}}).intervals.alpha == 0.2
     custom = config_from_dict({"intervals": {"quantile_params": {"num_leaves": 15}}})
     assert custom.intervals.quantile_params == {"num_leaves": 15}
@@ -285,6 +292,19 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"mondrian_by": ["na_sales"]}}, ValueError),
         ({"intervals": {"min_group_size": 0}}, ValueError),
         ({"intervals": {"min_group_size": 2.5}}, TypeError),
+        (
+            {"intervals": {"weighted_categorical": [], "weighted_numeric": []}},
+            ValueError,
+        ),
+        ({"intervals": {"weighted_numeric": ["release_year"]}}, ValueError),
+        ({"intervals": {"weighted_numeric": ["jp_sales"]}}, ValueError),
+        ({"intervals": {"weighted_categorical": ["genre", "genre"]}}, ValueError),
+        ({"intervals": {"weighted_categorical": [3]}}, TypeError),
+        ({"intervals": {"weighted_C": 0}}, ValueError),
+        ({"intervals": {"weighted_C": "1"}}, TypeError),
+        ({"intervals": {"weighted_clip": 0.5}}, ValueError),
+        ({"intervals": {"weighted_min_batch": 0}}, ValueError),
+        ({"intervals": {"weighted_min_batch": 1.5}}, TypeError),
     ],
 )
 def test_invalid_interval_section(raw: dict, error: type) -> None:

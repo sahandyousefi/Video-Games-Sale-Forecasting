@@ -15,6 +15,13 @@ out-of-fold intervals, weights every row equally. Pooled coverage is the
 quantity the nominal level :math:`1 - \alpha` refers to under
 exchangeability; the per-fold values show how it varies from one block of
 release years to the next.
+
+Interval models that expose ``interval_diagnostics(X)``, such as
+:class:`vgsales.models.weighted_conformal.WeightedConformalRegressor`, are
+asked for it with the validation rows of each fold as the forecast batch.
+The returned values are added to the per-fold table as diagnostic columns;
+they are not metrics and are not aggregated by
+:meth:`IntervalCVResult.summary`.
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
 from sklearn.base import BaseEstimator
+from sklearn.compose import TransformedTargetRegressor
 
 from vgsales.data.splits import ExpandingWindowSplit, Fold, describe_folds
 from vgsales.evaluation.cv import (
@@ -67,12 +75,16 @@ class IntervalCVResult:
         Nominal miscoverage of the intervals.
     metrics : tuple of str
         Names of the metric columns, interval metrics first.
+    diagnostics : tuple of str
+        Names of the diagnostic columns of ``per_fold`` reported by the
+        interval model, empty when it reports none.
     """
 
     per_fold: pd.DataFrame
     predictions: pd.DataFrame
     alpha: float
     metrics: tuple[str, ...]
+    diagnostics: tuple[str, ...] = ()
 
     @property
     def point_metrics(self) -> tuple[str, ...]:
@@ -144,6 +156,30 @@ def check_interval_model(estimator: BaseEstimator, alpha: float) -> None:
             f"{type(estimator).__name__} has alpha={own}, but the intervals are "
             f"scored at alpha={alpha}"
         )
+
+
+def fold_diagnostics(model: BaseEstimator, X: pd.DataFrame) -> dict[str, float]:
+    """Return the interval diagnostics of a fitted model for the batch ``X``.
+
+    Parameters
+    ----------
+    model : estimator
+        Fitted interval model, bare or wrapped by
+        :func:`vgsales.models.target.with_target_transform`.
+    X : pandas.DataFrame
+        Forecast batch.
+
+    Returns
+    -------
+    dict of str to float
+        The output of the inner model's ``interval_diagnostics``, or an
+        empty dict when it has no such method.
+    """
+    inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
+    method = getattr(inner, "interval_diagnostics", None)
+    if method is None:
+        return {}
+    return {name: float(value) for name, value in method(X).items()}
 
 
 def _score_fold(
@@ -218,7 +254,7 @@ def cross_validate_intervals(
     folds = resolve_folds(cv, X, groups)
     point_metrics = tuple(point_metrics)
 
-    rows, predictions = [], []
+    rows, predictions, diagnostics = [], [], {}
     for k, fold in enumerate(folds):
         model, elapsed = fit_fold_model(estimator, X, target, fold, target_transform)
         X_val = X.iloc[fold.val_idx]
@@ -226,7 +262,9 @@ def cross_validate_intervals(
         y_pred = np.asarray(model.predict(X_val), dtype=np.float64)
         lower, upper = predict_sales_interval(model, X_val)
         scores = _score_fold(y_true, y_pred, lower, upper, alpha, point_metrics)
-        rows.append({"fit_seconds": elapsed, **scores})
+        extra = fold_diagnostics(model, X_val)
+        diagnostics.update(dict.fromkeys(extra))
+        rows.append({"fit_seconds": elapsed, **scores, **extra})
         predictions.append(
             pd.DataFrame(
                 {
@@ -246,6 +284,7 @@ def cross_validate_intervals(
         predictions=pd.concat(predictions),
         alpha=alpha,
         metrics=(*INTERVAL_METRICS, *point_metrics),
+        diagnostics=tuple(diagnostics),
     )
 
 

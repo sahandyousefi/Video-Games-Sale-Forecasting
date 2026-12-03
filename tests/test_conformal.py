@@ -27,6 +27,7 @@ from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, predict_sales_interval
 from vgsales.models.registry import is_available
 from vgsales.models.target import with_target_transform
+from vgsales.models.weighted_conformal import WeightedConformalRegressor
 
 
 class OnX(RegressorMixin, BaseEstimator):
@@ -243,7 +244,7 @@ def test_conformal_intervals_on_the_folds(dataset) -> None:
 
 def test_interval_methods_registry() -> None:
     config = load_config()
-    assert INTERVAL_METHODS == ("quantile", "conformal", "mondrian", "cqr")
+    assert INTERVAL_METHODS == ("quantile", "conformal", "mondrian", "weighted", "cqr")
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
     ridge = config_from_dict({"intervals": {"point_model": "ridge"}})
     assert interval_dependency("conformal", ridge) is None
@@ -263,6 +264,25 @@ def test_interval_methods_registry() -> None:
     assert mondrian.by == ("genre", "platform_generation")
     assert mondrian.min_group_size == 20
     assert mondrian.alpha == mondrian_config.intervals.alpha
+    settings = {
+        "point_model": "ridge",
+        "weighted_categorical": ["genre"],
+        "weighted_numeric": ["critic_score"],
+        "weighted_C": 0.5,
+        "weighted_clip": 0.05,
+        "weighted_min_batch": 25,
+    }
+    weighted_config = config_from_dict({"intervals": settings})
+    assert interval_dependency("weighted", weighted_config) is None
+    weighted = make_interval_model("weighted", weighted_config)
+    assert isinstance(weighted, WeightedConformalRegressor)
+    assert (weighted.clip, weighted.min_batch) == (0.05, 25)
+    encoder = weighted.classifier.steps[0][1]
+    assert [cols for _, _, cols in encoder.transformers] == [
+        ["genre"],
+        ["critic_score"],
+    ]
+    assert weighted.classifier.steps[-1][1].C == 0.5
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)

@@ -473,6 +473,33 @@ def test_intervals_compare_mondrian_and_pooled_conformal(
     assert "## Coverage by console generation" in markdown
 
 
+def test_intervals_report_the_calibration_weights(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "weighted.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  weighted_C: 0.5\n"
+        "  weighted_min_batch: 20\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "weighted", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "calibration weights by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    folds = record["methods"]["weighted"]["per_fold"]
+    assert len(folds) == 3
+    assert all(0 < fold["calibration_ess"] <= fold["n_calibration"] for fold in folds)
+    assert all(0 <= fold["unbounded_share"] <= 1 for fold in folds)
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Calibration weights" in markdown
+    assert "with C = 0.5" in markdown
+    assert "batches under 20 rows weighted equally" in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_skip_the_figure_beyond_three_methods(
     interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

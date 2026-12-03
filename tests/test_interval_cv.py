@@ -70,6 +70,7 @@ def test_per_fold_table(result: IntervalCVResult) -> None:
     assert ((coverage >= 0) & (coverage <= 1)).all()
     total = result.per_fold[["coverage", "below", "above"]].sum(axis=1)
     assert np.allclose(total, 1.0)
+    assert result.diagnostics == ()
 
 
 def test_intervals_are_out_of_fold_and_back_transformed(

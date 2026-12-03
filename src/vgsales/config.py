@@ -422,6 +422,14 @@ class IntervalConfig:
     category of the ``mondrian_by`` columns (``platform_family`` and
     ``platform_generation`` are derived from the console) that has at least
     ``min_group_size`` calibration rows, and the pooled quantile otherwise.
+    Weighted conformal intervals reweight the calibration scores by
+    likelihood ratios from an L2-penalised logistic regression, with inverse
+    penalty ``weighted_C``, of calibration against forecast rows on the
+    one-hot ``weighted_categorical`` and standardised ``weighted_numeric``
+    columns. Its probabilities are clipped to ``[weighted_clip,
+    1 - weighted_clip]``, and batches of fewer than ``weighted_min_batch``
+    rows receive equal weights. The release year is not allowed as a
+    classifier column because it separates the two sets by construction.
     """
 
     alpha: float = 0.1
@@ -431,6 +439,18 @@ class IntervalConfig:
     calibration_years: int = 2
     mondrian_by: tuple[str, ...] = ("genre",)
     min_group_size: int = 50
+    weighted_categorical: tuple[str, ...] = ("console", "genre")
+    weighted_numeric: tuple[str, ...] = (
+        "release_month",
+        "platform_age_years",
+        "n_platforms",
+        "is_port",
+        "critic_score",
+        "critic_missing",
+    )
+    weighted_C: float = 1.0
+    weighted_clip: float = 0.01
+    weighted_min_batch: int = 10
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "methods", tuple(self.methods))
@@ -441,6 +461,7 @@ class IntervalConfig:
             raise ValueError("intervals.mondrian_by must name at least one column")
         assert_no_leakage(self.mondrian_by)
         _require_int("intervals.min_group_size", self.min_group_size, 1)
+        self._check_weighted()
         if not self.methods:
             raise ValueError("intervals.methods must name at least one method")
         if len(set(self.methods)) != len(self.methods):
@@ -463,6 +484,40 @@ class IntervalConfig:
                 "levels follow from intervals.alpha"
             )
         object.__setattr__(self, "quantile_params", dict(self.quantile_params))
+
+    def _check_weighted(self) -> None:
+        categorical = tuple(self.weighted_categorical)
+        numeric = tuple(self.weighted_numeric)
+        object.__setattr__(self, "weighted_categorical", categorical)
+        object.__setattr__(self, "weighted_numeric", numeric)
+        columns = categorical + numeric
+        if not columns:
+            raise ValueError("the weighted classifier needs at least one column")
+        if not all(isinstance(c, str) and c for c in columns):
+            raise TypeError("intervals.weighted_* columns must be column names")
+        if len(set(columns)) != len(columns):
+            raise ValueError(f"intervals.weighted_* columns repeat: {columns}")
+        if "release_year" in columns:
+            raise ValueError(
+                "release_year separates calibration and forecast rows by "
+                "construction and cannot be a classifier column"
+            )
+        assert_no_leakage(columns)
+        for name in ("weighted_C", "weighted_clip"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"intervals.{name} must be a number, got {value!r}")
+            object.__setattr__(self, name, float(value))
+        if not 0.0 < self.weighted_C < float("inf"):
+            raise ValueError(
+                f"intervals.weighted_C must be positive, got {self.weighted_C}"
+            )
+        if not 0.0 < self.weighted_clip < 0.5:
+            raise ValueError(
+                "intervals.weighted_clip must lie in (0, 0.5), "
+                f"got {self.weighted_clip}"
+            )
+        _require_int("intervals.weighted_min_batch", self.weighted_min_batch, 1)
 
 
 @dataclass(frozen=True)

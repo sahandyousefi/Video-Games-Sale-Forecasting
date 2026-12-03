@@ -13,6 +13,7 @@ from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.conformal import SplitConformalRegressor, conformal_quantile
 from vgsales.models.registry import make_model
 from vgsales.models.weighted_conformal import (
+    DIAGNOSTICS,
     WeightedConformalRegressor,
     likelihood_ratios,
     make_domain_classifier,
@@ -109,6 +110,11 @@ def test_indifferent_classifier_reproduces_split_conformal() -> None:
     assert weighted.calibration_effective_size(query) == pytest.approx(
         weighted.n_calibration_
     )
+    diagnostics = weighted.interval_diagnostics(query)
+    assert tuple(diagnostics) == DIAGNOSTICS
+    assert diagnostics["n_calibration"] == weighted.n_calibration_
+    assert diagnostics["calibration_ess"] == pytest.approx(weighted.n_calibration_)
+    assert diagnostics["unbounded_share"] == 0.0
 
 
 def test_small_batches_receive_equal_weights() -> None:
@@ -148,6 +154,13 @@ def test_unbounded_rows_receive_the_largest_score() -> None:
     lower, upper = model.predict_interval(query)
     assert np.isfinite(lower).all() and np.isfinite(upper).all()
     np.testing.assert_allclose((upper - lower)[mask] / 2, model.scores_.max())
+    diagnostics = model.interval_diagnostics(query)
+    assert diagnostics["unbounded_share"] == pytest.approx(mask.mean())
+    assert diagnostics["calibration_ess"] == pytest.approx(
+        model.calibration_effective_size(query)
+    )
+    assert diagnostics["calibration_ess"] < diagnostics["n_calibration"]
+    assert model.interval_diagnostics(query.iloc[:0])["unbounded_share"] == 0.0
 
 
 def test_invalid_parameters_and_cloning() -> None:
@@ -172,3 +185,9 @@ def test_weighted_intervals_on_release_year_folds() -> None:
     assert len(result.per_fold) == 3
     assert (result.per_fold["width_log"] > 0).all()
     assert 0.0 < result.summary().loc["pooled", "coverage"] <= 1.0
+    assert result.diagnostics == DIAGNOSTICS
+    folds = result.per_fold
+    assert (folds["calibration_ess"] > 0).all()
+    assert (folds["calibration_ess"] <= folds["n_calibration"] + 1e-9).all()
+    assert folds["unbounded_share"].between(0.0, 1.0).all()
+    assert not set(DIAGNOSTICS) & set(result.summary().columns)

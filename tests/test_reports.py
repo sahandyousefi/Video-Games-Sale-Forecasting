@@ -30,6 +30,7 @@ from vgsales.evaluation.reports import (
     coverage_pivot,
     cv_markdown,
     cv_record,
+    diagnostic_table,
     interval_markdown,
     markdown_table,
     series_markdown,
@@ -52,6 +53,7 @@ from vgsales.models.forecasting import (
     ExponentialSmoothingForecaster,
     SeasonalNaiveForecaster,
 )
+from vgsales.models.weighted_conformal import DIAGNOSTICS, WeightedConformalRegressor
 
 
 @pytest.fixture(scope="module")
@@ -533,3 +535,46 @@ def test_interval_report_with_coverage_by_generation(interval_setup, tmp_path) -
     assert "| platform_generation | n | conformal | wide |" in markdown
     without = interval_markdown(results, by_year, by_genre, metadata)
     assert "console generation" not in without
+
+
+def test_interval_report_with_calibration_weights(setup, tmp_path: Path) -> None:
+    _, metadata = setup
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), load_config()
+    )
+    X, y = dataset.development()
+    ridge = make_pipeline(make_preprocessor(scale=True), Ridge())
+    models = {
+        "conformal": SplitConformalRegressor(ridge, alpha=0.2),
+        "weighted": WeightedConformalRegressor(ridge, alpha=0.2),
+    }
+    cv = ExpandingWindowSplit(n_splits=3, min_train_years=6)
+    results = compare_intervals(models, X, y, cv, alpha=0.2)
+    table = diagnostic_table(results)
+    assert list(table.columns) == ["method", "fold", "validation years", *DIAGNOSTICS]
+    assert set(table["method"]) == {"weighted"}
+    assert len(table) == 3
+    assert diagnostic_table({"conformal": results["conformal"]}) is None
+
+    by_year = coverage_table(results, X["release_year"])
+    by_genre = coverage_table(results, X["genre"])
+    settings = {
+        **metadata.get("config", {}).get("intervals", {}),
+        "point_model": "ridge",
+    }
+    metadata = {**metadata, "config": {"intervals": settings}}
+    json_path, md_path = write_interval_report(
+        results, by_year, by_genre, tmp_path, metadata
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert record["methods"]["weighted"]["diagnostics"] == list(DIAGNOSTICS)
+    assert record["methods"]["conformal"]["diagnostics"] == []
+    assert "calibration_ess" in record["methods"]["weighted"]["per_fold"][0]
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "## Calibration weights" in markdown
+    assert "| method | fold | validation years | Calibration rows |" in markdown
+    assert "logistic regression with C = 1.0 on console, genre" in markdown
+    plain = interval_markdown(
+        {"conformal": results["conformal"]}, by_year, by_genre, metadata
+    )
+    assert "## Calibration weights" not in plain
