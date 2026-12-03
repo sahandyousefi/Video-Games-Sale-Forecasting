@@ -28,7 +28,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian and weighted conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, reports
+|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, reports
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -137,7 +137,7 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.5 Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
+- [ ] 13.5b Add a `challenger` configuration section and a `vgsales challenge` command that fits the champion and the challenger on the development years, bootstraps their holdout differences and writes a report.
 - [ ] 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
 - [ ] 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
 - [ ] 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
@@ -222,3 +222,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-02: 13.3b Register Mondrian intervals as the interval method `mondrian` with its grouping columns and minimum group size in the `intervals` configuration, and report the coverage of the interval methods by console generation.
 - [x] 2026-12-02: 13.4a Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
 - [x] 2026-12-03: 13.4b Register weighted conformal intervals as the interval method `weighted` with its classifier settings in the `intervals` configuration, and report the share of unbounded rows and the effective calibration size of each fold.
+- [x] 2026-12-03: 13.5a Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
