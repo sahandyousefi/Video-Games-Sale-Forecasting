@@ -21,14 +21,14 @@ release years that the model has not seen.
 |-- src/vgsales/
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, ablation, bundle, serve, series, intervals, explain, drift, recency, tune)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian and weighted conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports
+|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -137,7 +137,6 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
 - [ ] 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
@@ -223,3 +222,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-03: 13.5a Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
 - [x] 2026-12-03: 13.5b Add a `challenger` configuration section and a `vgsales challenge` command that fits the champion and the challenger on the development years, bootstraps their holdout differences and writes a report.
 - [x] 2026-12-03: 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
+- [x] 2026-12-03: 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.

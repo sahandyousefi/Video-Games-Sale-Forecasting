@@ -74,7 +74,12 @@ Because the folds that select the parameters are the folds that
 ``evaluate`` scores, the cross-validation scores of a tuned model are
 optimistically biased. The holdout score of ``train --tuned`` is not.
 
-All commands read the extract from ``data.raw_path`` unless ``--data`` or
+``vgsales index`` lists the markdown reports of the report directory in
+the order of the pipeline, with their data source, package version and
+creation time, and writes the list to ``index.md``. ``make reproduce`` runs
+the pipeline in order and ends with it.
+
+All other commands read the extract from ``data.raw_path`` unless ``--data`` or
 ``--synthetic`` is given, and write JSON and markdown reports to
 ``output.report_dir``. Scores computed on synthetic data describe the
 generator, not the market; they are labelled as such and written only to an
@@ -140,6 +145,7 @@ from vgsales.evaluation.interval_cv import compare_intervals, interval_compariso
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
+from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
     SYNTHETIC,
     coverage_pivot,
@@ -1207,6 +1213,15 @@ def _ablation(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _index(args: argparse.Namespace, config: Config) -> int:
+    directory = Path(args.report_dir or config.output.report_dir)
+    path = write_index(directory)
+    for entry in collect_reports(directory):
+        print(f"{entry.command or 'other':<10} {entry.path.name}  ({entry.source})")
+    print(f"\nwrote {path}")
+    return 0
+
+
 def _recency_models(
     args: argparse.Namespace, config: Config
 ) -> tuple[list[str], list[str]]:
@@ -1576,6 +1591,23 @@ def _parser() -> argparse.ArgumentParser:
     )
     ablation.add_argument("--tuned", action="store_true", help=tuned_help)
     ablation.set_defaults(handler=_ablation)
+
+    index = commands.add_parser(
+        "index", help="write an index of the reports in the report directory"
+    )
+    index.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="YAML configuration (default: configs/default.yaml)",
+    )
+    index.add_argument(
+        "--report-dir",
+        type=Path,
+        help="directory of the reports (default: output.report_dir)",
+    )
+    index.add_argument("-v", "--verbose", action="store_true", help="log progress")
+    index.set_defaults(handler=_index)
 
     search = commands.add_parser(
         "tune",

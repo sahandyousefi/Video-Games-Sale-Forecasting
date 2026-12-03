@@ -180,6 +180,19 @@ and write reports only to an explicit `--report-dir`:
 vgsales evaluate --synthetic 3000 --models global_median group_median ridge
 ```
 
+`make reproduce` runs the steps above except the search, in this order, and
+ends with `vgsales index`, which writes `reports/index.md`: every report in
+pipeline order with its data source, package version and creation time. It
+needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
+selected model and the model it is compared with, `TUNED=--tuned` applies
+saved parameters, and `SYNTHETIC=N_TITLES` runs the pipeline on the
+generator, with models saved under a `synthetic_` prefix:
+
+```bash
+make reproduce MODEL=lightgbm TUNED=--tuned
+make reproduce MODEL=lightgbm SYNTHETIC=3000 REPORT_DIR=reports/synthetic
+```
+
 ### Serving
 
 ```bash

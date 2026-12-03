@@ -10,7 +10,19 @@ BUNDLE ?= models/ridge_bundle.joblib
 BUNDLE_ARGS ?=
 PORT ?= 8000
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift recency tune docker-build docker-bundle docker-run clean
+# `make reproduce` runs the pipeline on data.raw_path and writes the reports
+# to REPORT_DIR. SYNTHETIC=<n_titles> runs it on the synthetic generator
+# instead, and keeps its models apart from those fitted on the real data.
+# TUNED=--tuned applies the parameters saved by `make tune MODEL=...`.
+SYNTHETIC ?=
+REPORT_DIR ?= reports
+MODEL_DIR ?= models
+CHAMPION ?= ridge
+TUNED ?=
+SOURCE_ARGS = $(if $(SYNTHETIC),--synthetic $(SYNTHETIC)) --report-dir $(REPORT_DIR)
+MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
+
+.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift recency tune reproduce docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -60,6 +72,24 @@ recency:
 
 tune:
 	$(PYTHON) -m vgsales tune --model $(MODEL)
+
+# Full pipeline in the order of docs/methodology.md, ending with an index of
+# the reports. Needs the extras of every step: make install-all.
+reproduce:
+	$(PYTHON) -m vgsales evaluate $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales recency $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales ablation --model $(MODEL) $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales train --model $(MODEL) $(TUNED) \
+		--output $(MODEL_PREFIX).joblib $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales challenge --champion $(CHAMPION) --challenger $(MODEL) \
+		$(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales intervals $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales bundle --model $(MODEL) $(TUNED) \
+		--output $(MODEL_PREFIX)_bundle.joblib $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales explain --holdout $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales series $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales drift --bundle $(MODEL_PREFIX)_bundle.joblib $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales index --report-dir $(REPORT_DIR)
 
 docker-build:
 	docker build --build-arg EXTRAS=$(EXTRAS) -t $(IMAGE) .
