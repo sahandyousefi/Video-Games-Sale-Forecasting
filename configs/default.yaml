@@ -151,6 +151,19 @@ recency:
   candidates: [2, 4, 8, 16]
   metric: rmsle
 
+challenger:
+  # `vgsales challenge` fits the champion (null: models.train, the model of
+  # the serving bundle) and the challenger on all development years, scores
+  # both on the holdout and bootstraps the differences of metrics
+  # (challenger minus champion) over title groups, with n_resamples
+  # replicates and percentile intervals at level. The verdict rests on the
+  # first metric.
+  champion: null
+  challenger: lightgbm
+  metrics: [rmsle, mae_log, rmse, mae]
+  n_resamples: 2000
+  level: 0.95
+
 intervals:
   # Central (1 - alpha) prediction intervals, scored on the expanding-window
   # folds of the development years by coverage, width and interval score.

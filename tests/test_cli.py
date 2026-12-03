@@ -134,6 +134,48 @@ def test_train_from_csv_with_explicit_model_and_output(
     assert joblib.load(output)["name"] == "group_median"
 
 
+def test_challenge_compares_the_champion_with_a_challenger(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reports = tmp_path / "challenge"
+    argv = ["challenge", "--config", str(small_config), "--synthetic", "1500"]
+    argv += ["--champion", "group_median", "--challenger", "ridge"]
+    assert main([*argv, "--n-resamples", "200", "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "ridge minus group_median, 200 replicates" in out
+    assert "verdict on rmsle:" in out
+    record = json.loads(
+        (reports / "challenge_group_median_vs_ridge.json").read_text("utf-8")
+    )
+    assert record["subsets"]["all"]["n_resamples"] == 200
+    assert set(record["subsets"]) <= {"all", "uncensored"}
+    assert record["subsets"]["all"]["verdict"] in {
+        "champion",
+        "challenger",
+        "inconclusive",
+    }
+    markdown = (reports / "challenge_group_median_vs_ridge.md").read_text("utf-8")
+    assert "with seed 3" in markdown
+
+
+def test_challenge_defaults_to_the_trained_model_as_champion(
+    small_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = small_config.read_text(encoding="utf-8")
+    small_config.write_text(
+        text + "challenger:\n  challenger: group_median\n  n_resamples: 50\n",
+        encoding="utf-8",
+    )
+    argv = ["challenge", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "group_median minus ridge, 50 replicates" in out
+    assert not (small_config.parent / "reports").exists()
+    argv += ["--challenger", "ridge"]
+    assert main(argv) == 1
+    assert "must be different models" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [

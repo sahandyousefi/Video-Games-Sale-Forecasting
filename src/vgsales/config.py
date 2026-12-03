@@ -399,6 +399,55 @@ class RecencyConfig:
             )
 
 
+@dataclass(frozen=True)
+class ChallengerConfig:
+    """Champion and challenger comparison of ``vgsales challenge``.
+
+    Both models are fitted on all development years with their
+    ``models.params`` and the retransformation of ``target.retransform``.
+    Their holdout differences of ``metrics`` (challenger minus champion) are
+    bootstrapped over title groups with ``n_resamples`` replicates and
+    percentile intervals at ``level``
+    (:mod:`vgsales.evaluation.bootstrap`). The verdict rests on the first
+    metric. When ``champion`` is None it is ``models.train``, the model of
+    ``vgsales train`` and of the serving bundle.
+    """
+
+    champion: str | None = None
+    challenger: str = "lightgbm"
+    metrics: tuple[str, ...] = ("rmsle", "mae_log", "rmse", "mae")
+    n_resamples: int = 2000
+    level: float = 0.95
+
+    def __post_init__(self) -> None:
+        for name in ("champion", "challenger"):
+            value = getattr(self, name)
+            if value is None and name == "champion":
+                continue
+            if not isinstance(value, str) or not value:
+                raise TypeError(f"challenger.{name} must be a model name")
+        if self.champion == self.challenger:
+            raise ValueError("the champion and the challenger must be different models")
+        object.__setattr__(self, "metrics", tuple(self.metrics))
+        if not self.metrics:
+            raise ValueError("challenger.metrics must name at least one metric")
+        if len(set(self.metrics)) != len(self.metrics):
+            raise ValueError(f"challenger.metrics has duplicates: {self.metrics}")
+        unknown = sorted(set(self.metrics) - set(METRIC_NAMES))
+        if unknown:
+            raise ValueError(
+                f"challenger.metrics has unknown metrics {unknown}; "
+                f"choose from {METRIC_NAMES}"
+            )
+        _require_int("challenger.n_resamples", self.n_resamples, 1)
+        level = self.level
+        if isinstance(level, bool) or not isinstance(level, int | float):
+            raise TypeError(f"challenger.level must be a number, got {level!r}")
+        if not 0.0 < level < 1.0:
+            raise ValueError(f"challenger.level must lie in (0, 1), got {level}")
+        object.__setattr__(self, "level", float(level))
+
+
 def _default_quantile_params() -> dict[str, Any]:
     return _boosting_params(num_leaves=31, min_child_samples=20, min_data_per_group=50)
 
@@ -655,6 +704,7 @@ class Config:
     series: SeriesConfig = field(default_factory=SeriesConfig)
     tuning: TuningConfig = TuningConfig()
     recency: RecencyConfig = RecencyConfig()
+    challenger: ChallengerConfig = ChallengerConfig()
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
@@ -675,6 +725,7 @@ _SECTIONS: dict[str, type] = {
     "series": SeriesConfig,
     "tuning": TuningConfig,
     "recency": RecencyConfig,
+    "challenger": ChallengerConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
@@ -703,7 +754,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
-        ``intervals``, ``explain``, ``drift``, ``tracking`` and ``output``.
+        ``challenger``, ``intervals``, ``explain``, ``drift``, ``tracking`` and
+        ``output``.
         Missing keys take their default values.
 
     Returns

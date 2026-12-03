@@ -14,6 +14,7 @@ from vgsales.data.platforms import platform_generation
 from vgsales.data.splits import ExpandingWindowSplit, expanding_window_folds
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
+from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_table
 from vgsales.evaluation.cv import CVResult, cross_validate
 from vgsales.evaluation.interval_cv import compare_intervals
@@ -27,6 +28,8 @@ from vgsales.evaluation.reports import (
     SHAP_JSON,
     SHAP_MARKDOWN,
     SYNTHETIC,
+    challenge_markdown,
+    challenge_stem,
     coverage_pivot,
     cv_markdown,
     cv_record,
@@ -36,6 +39,7 @@ from vgsales.evaluation.reports import (
     series_markdown,
     shap_markdown,
     to_jsonable,
+    write_challenge_report,
     write_cv_report,
     write_holdout_report,
     write_interval_report,
@@ -578,3 +582,54 @@ def test_interval_report_with_calibration_weights(setup, tmp_path: Path) -> None
         {"conformal": results["conformal"]}, by_year, by_genre, metadata
     )
     assert "## Calibration weights" not in plain
+
+
+def test_challenge_report(setup, tmp_path: Path) -> None:
+    _, metadata = setup
+    rng = np.random.default_rng(9)
+    groups = np.repeat(np.arange(60), 2)
+    y = np.expm1(rng.normal(0.4, 0.5, groups.size).clip(0.0, None))
+    champion = np.expm1(np.log1p(y) + rng.normal(0.0, 0.6, y.size)).clip(0, None)
+    challenger = np.expm1(np.log1p(y) + rng.normal(0.0, 0.2, y.size)).clip(0, None)
+    comparisons = {
+        "all": paired_bootstrap(y, champion, challenger, groups, n_resamples=200),
+        "uncensored": paired_bootstrap(
+            y[:80], champion[:80], challenger[:80], groups[:80], n_resamples=200
+        ),
+    }
+    json_path, md_path = write_challenge_report(
+        "ridge", "lightgbm", comparisons, tmp_path, metadata
+    )
+    assert challenge_stem("ridge", "lightgbm") == "challenge_ridge_vs_lightgbm"
+    assert json_path == tmp_path / "challenge_ridge_vs_lightgbm.json"
+    assert md_path == tmp_path / "challenge_ridge_vs_lightgbm.md"
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert (record["champion"], record["challenger"]) == ("ridge", "lightgbm")
+    assert list(record["subsets"]) == ["all", "uncensored"]
+    subset = record["subsets"]["all"]
+    assert (subset["n_rows"], subset["n_groups"], subset["n_resamples"]) == (
+        120,
+        60,
+        200,
+    )
+    assert subset["verdict"] == "challenger"
+    assert subset["metrics"]["rmsle"]["upper"] < 0
+    markdown = md_path.read_text(encoding="utf-8")
+    for text in (
+        "# Champion and challenger: ridge vs lightgbm",
+        "## Design",
+        "## All holdout rows",
+        "## Uncensored holdout rows",
+        "## Limitations",
+        "120 rows in 60 title groups.",
+        "| metric | Champion | Challenger | Difference | SE | 95% interval |",
+        "lightgbm is better than ridge on these holdout titles",
+        "The data are synthetic",
+    ):
+        assert text in markdown
+    tie = {"all": paired_bootstrap(y, y, y, groups, n_resamples=10)}
+    assert "does not separate lightgbm from ridge" in challenge_markdown(
+        "ridge", "lightgbm", tie
+    )
+    with pytest.raises(ValueError, match="must not be empty"):
+        challenge_markdown("ridge", "lightgbm", {})

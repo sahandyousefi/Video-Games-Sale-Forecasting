@@ -12,6 +12,11 @@ and the smeared retransformation of its forecasts, from the same fits.
 the holdout of the latest release years and saves the fitted estimator. Its
 forecasts in units follow ``target.retransform``.
 
+``vgsales challenge`` fits a champion (by default ``models.train``) and a
+challenger on all development years, scores both on the holdout and
+bootstraps the differences of their scores over title groups, for all
+holdout rows and for the uncensored ones, with percentile intervals.
+
 ``vgsales bundle`` builds the serving bundle of one model: the point model
 fitted on the earlier development years, with split conformal intervals
 calibrated on the latest ``intervals.calibration_years``. It scores the
@@ -110,6 +115,7 @@ from vgsales.dataset import (
     prepare_dataset,
     prepare_series,
 )
+from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
 from vgsales.evaluation.coverage import (
     MAX_FIGURE_METHODS,
     METHOD_COLUMN,
@@ -128,6 +134,7 @@ from vgsales.evaluation.reports import (
     diagnostic_table,
     paired_tests,
     write_bundle_report,
+    write_challenge_report,
     write_cv_report,
     write_drift_report,
     write_holdout_report,
@@ -487,6 +494,79 @@ def _train(args: argparse.Namespace, config: Config) -> int:
             _log_reports(tracker, paths)
             print("wrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)
+    return 0
+
+
+def _challenge_models(args: argparse.Namespace, config: Config) -> tuple[str, str]:
+    settings = config.challenger
+    champion = args.champion or settings.champion or config.models.train
+    challenger = args.challenger or settings.challenger
+    if champion == challenger:
+        raise ValueError(
+            f"the champion and the challenger must be different models, got {champion}"
+        )
+    for name in (champion, challenger):
+        hint = missing_dependency(name)
+        if hint is not None:
+            raise ImportError(f"model {name!r} is unavailable: {hint}")
+    return champion, challenger
+
+
+def _holdout_subsets(censored: np.ndarray, groups: np.ndarray) -> dict[str, np.ndarray]:
+    subsets = {"all": np.ones(len(censored), dtype=bool)}
+    uncensored = ~censored
+    if censored.any() and len(set(groups[uncensored])) >= 2:
+        subsets["uncensored"] = uncensored
+    elif censored.any():
+        print("skipped the uncensored rows: fewer than two title groups")
+    return subsets
+
+
+def _challenge(args: argparse.Namespace, config: Config) -> int:
+    champion, challenger = _challenge_models(args, config)
+    settings = config.challenger
+    n_resamples = args.n_resamples or settings.n_resamples
+    tuned = _tuned_params(args, config, [champion, challenger])
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X_dev, y_dev = dataset.development()
+    X_test, y_test = dataset.holdout()
+    predictions = {}
+    for name in (champion, challenger):
+        model = wrap_target(build_model(name, config, tuned.get(name)), config.target)
+        model.fit(X_dev, y_dev)
+        predictions[name] = np.asarray(model.predict(X_test), dtype=np.float64)
+    groups = X_test[GROUP_COLUMN].to_numpy(dtype=object)
+    censored = dataset.censored[dataset.test_idx]
+    comparisons: dict[str, BootstrapComparison] = {}
+    for subset, mask in _holdout_subsets(censored, groups).items():
+        comparison = paired_bootstrap(
+            y_test[mask],
+            predictions[champion][mask],
+            predictions[challenger][mask],
+            groups[mask],
+            metrics=settings.metrics,
+            n_resamples=n_resamples,
+            level=settings.level,
+            seed=config.seed,
+        )
+        comparisons[subset] = comparison
+        print(
+            f"\n{subset} holdout rows: {comparison.n_rows} rows, "
+            f"{comparison.n_groups} titles; {challenger} minus {champion}, "
+            f"{n_resamples} replicates:"
+        )
+        print(comparison.table.to_string(float_format="{:.4f}".format))
+        print(f"verdict on {comparison.table.index[0]}: {comparison.verdict()}")
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if tuned:
+            metadata["tuned_params"] = tuned
+        paths = write_challenge_report(
+            champion, challenger, comparisons, directory, metadata
+        )
+        print("\nwrote " + ", ".join(str(path) for path in paths))
     return 0
 
 
@@ -1306,6 +1386,27 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--output", type=Path, help="path of the saved model")
     train.add_argument("--tuned", action="store_true", help=tuned_help)
     train.set_defaults(handler=_train)
+
+    challenge = commands.add_parser(
+        "challenge",
+        parents=[common],
+        help="compare a challenger with the champion on the holdout, with "
+        "title-group bootstrap intervals",
+    )
+    challenge.add_argument(
+        "--champion",
+        help="served model (default: challenger.champion, else models.train)",
+    )
+    challenge.add_argument(
+        "--challenger", help="candidate model (default: challenger.challenger)"
+    )
+    challenge.add_argument(
+        "--n-resamples",
+        type=int,
+        help="bootstrap replicates (default: challenger.n_resamples)",
+    )
+    challenge.add_argument("--tuned", action="store_true", help=tuned_help)
+    challenge.set_defaults(handler=_challenge)
 
     bundle = commands.add_parser(
         "bundle",

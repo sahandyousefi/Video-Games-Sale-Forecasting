@@ -3,7 +3,10 @@ import pytest
 
 from vgsales.evaluation.bootstrap import (
     BOOTSTRAP_METRICS,
+    CHALLENGER,
+    CHAMPION,
     COMPARISON_COLUMNS,
+    INCONCLUSIVE,
     paired_bootstrap,
 )
 from vgsales.evaluation.metrics import regression_metrics
@@ -138,3 +141,21 @@ def test_invalid_inputs(kwargs: dict, error: type, match: str) -> None:
             args.pop("groups"),
             **args,
         )
+
+
+def test_verdict_follows_the_side_of_the_interval() -> None:
+    y, a, b, groups = holdout(200, 2, seed=8)
+    better = paired_bootstrap(
+        y, a, b, groups, metrics=["rmsle", "r2_log"], n_resamples=200
+    )
+    assert better.verdict() == CHALLENGER
+    assert better.verdict("r2_log") == CHALLENGER
+    worse = paired_bootstrap(
+        y, b, a, groups, metrics=["rmsle", "r2_log"], n_resamples=200
+    )
+    assert worse.verdict() == CHAMPION
+    assert worse.verdict("r2_log") == CHAMPION
+    same = paired_bootstrap(y, a, a, groups, n_resamples=20)
+    assert same.verdict() == INCONCLUSIVE
+    with pytest.raises(ValueError, match="no bootstrap results"):
+        same.verdict("r2")

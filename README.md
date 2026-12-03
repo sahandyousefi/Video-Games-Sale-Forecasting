@@ -102,6 +102,7 @@ Source: `vgsales bundle --model <name>`, written to
 | Analysis | Command | Report |
 |---|---|---|
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
+| Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
@@ -159,6 +160,7 @@ vgsales tune --model lightgbm            # Optuna search, saved to configs/tuned
 vgsales evaluate --tuned                 # compare again with tuned parameters
 vgsales recency --tuned                  # half-life of recency weights on the folds
 vgsales train --model lightgbm --tuned   # refit on development years, score holdout
+vgsales challenge --champion ridge --challenger lightgbm --tuned  # bootstrap the holdout difference
 vgsales intervals                        # compare interval methods on the folds
 vgsales bundle --model lightgbm --tuned  # serving bundle with holdout coverage
 vgsales explain --holdout                # SHAP and permutation importance

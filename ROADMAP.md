@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, intervals, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, intervals, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -21,7 +21,7 @@ release years that the model has not seen.
 |-- src/vgsales/
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
-|   |-- cli.py                 command-line entry point (train, evaluate, bundle, serve, series, intervals, explain, drift, recency, tune)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, bundle, serve, series, intervals, explain, drift, recency, tune)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -137,7 +137,6 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.5b Add a `challenger` configuration section and a `vgsales challenge` command that fits the champion and the challenger on the development years, bootstraps their holdout differences and writes a report.
 - [ ] 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
 - [ ] 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
 - [ ] 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
@@ -223,3 +222,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-02: 13.4a Add weighted conformal intervals under covariate shift (Tibshirani et al., 2019), with likelihood ratios estimated by a classifier that separates calibration rows from forecast rows.
 - [x] 2026-12-03: 13.4b Register weighted conformal intervals as the interval method `weighted` with its classifier settings in the `intervals` configuration, and report the share of unbounded rows and the effective calibration size of each fold.
 - [x] 2026-12-03: 13.5a Add a paired bootstrap over title groups of holdout metric differences between a champion and a challenger model, with percentile intervals.
+- [x] 2026-12-03: 13.5b Add a `challenger` configuration section and a `vgsales challenge` command that fits the champion and the challenger on the development years, bootstraps their holdout differences and writes a report.

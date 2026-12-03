@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from vgsales.config import Config, IntervalConfig, config_from_dict, load_config
+from vgsales.evaluation.bootstrap import BOOTSTRAP_METRICS
 from vgsales.models.weighted_conformal import SHIFT_CATEGORICAL, SHIFT_NUMERIC
 
 
@@ -310,6 +311,44 @@ def test_interval_section_defaults() -> None:
 def test_invalid_interval_section(raw: dict, error: type) -> None:
     with pytest.raises(error):
         config_from_dict(raw)
+
+
+def test_challenger_section_defaults() -> None:
+    challenger = load_config().challenger
+    assert challenger.champion is None
+    assert challenger.challenger == "lightgbm"
+    assert challenger.metrics == BOOTSTRAP_METRICS
+    assert challenger.n_resamples == 2000
+    assert challenger.level == pytest.approx(0.95)
+    custom = config_from_dict(
+        {"challenger": {"champion": "ridge", "metrics": ["r2_log"], "level": 0.9}}
+    ).challenger
+    assert (custom.champion, custom.metrics, custom.level) == (
+        "ridge",
+        ("r2_log",),
+        0.9,
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"champion": "ridge", "challenger": "ridge"}, ValueError),
+        ({"champion": ""}, TypeError),
+        ({"challenger": None}, TypeError),
+        ({"metrics": []}, ValueError),
+        ({"metrics": ["rmsle", "rmsle"]}, ValueError),
+        ({"metrics": ["mape"]}, ValueError),
+        ({"n_resamples": 0}, ValueError),
+        ({"n_resamples": 100.0}, TypeError),
+        ({"level": 1.0}, ValueError),
+        ({"level": "0.9"}, TypeError),
+        ({"seed": 1}, ValueError),
+    ],
+)
+def test_invalid_challenger_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict({"challenger": raw})
 
 
 def test_explain_section_defaults() -> None:

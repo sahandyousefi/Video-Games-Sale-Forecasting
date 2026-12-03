@@ -72,6 +72,9 @@ COMPARISON_COLUMNS: Final = (
     "share_better",
     "n_replicates",
 )
+CHAMPION: Final = "champion"
+CHALLENGER: Final = "challenger"
+INCONCLUSIVE: Final = "inconclusive"
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,34 @@ class BootstrapComparison:
     def excludes_zero(self) -> pd.Series:
         """Return whether the percentile interval of each metric excludes zero."""
         return (self.table["lower"] > 0) | (self.table["upper"] < 0)
+
+    def verdict(self, metric: str | None = None) -> str:
+        """Return the model favoured by the percentile interval of ``metric``.
+
+        Parameters
+        ----------
+        metric : str, optional
+            Metric of the table; by default its first row.
+
+        Returns
+        -------
+        str
+            :data:`CHALLENGER` when the whole interval lies on the side where
+            the challenger is better, :data:`CHAMPION` when it lies on the
+            other side, and :data:`INCONCLUSIVE` when it contains zero or
+            the metric is undefined in every replicate.
+        """
+        name = self.table.index[0] if metric is None else metric
+        if name not in self.table.index:
+            raise ValueError(f"no bootstrap results for metric {name!r}")
+        row = self.table.loc[name]
+        sign = 1.0 if name in GREATER_IS_BETTER else -1.0
+        lower, upper = sorted((sign * row["lower"], sign * row["upper"]))
+        if lower > 0:
+            return CHALLENGER
+        if upper < 0:
+            return CHAMPION
+        return INCONCLUSIVE
 
 
 def _check_settings(metrics: Sequence[str], n_resamples: int, level: float) -> None:
