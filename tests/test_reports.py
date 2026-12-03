@@ -14,9 +14,14 @@ from vgsales.data.platforms import platform_generation
 from vgsales.data.splits import ExpandingWindowSplit, expanding_window_folds
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
+from vgsales.evaluation.ablation import (
+    ablation_models,
+    ablation_sets,
+    ablation_table,
+)
 from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_table
-from vgsales.evaluation.cv import CVResult, cross_validate
+from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
 from vgsales.evaluation.interval_cv import compare_intervals
 from vgsales.evaluation.reports import (
     CV_JSON,
@@ -28,6 +33,7 @@ from vgsales.evaluation.reports import (
     SHAP_JSON,
     SHAP_MARKDOWN,
     SYNTHETIC,
+    ablation_stem,
     challenge_markdown,
     challenge_stem,
     coverage_pivot,
@@ -39,6 +45,7 @@ from vgsales.evaluation.reports import (
     series_markdown,
     shap_markdown,
     to_jsonable,
+    write_ablation_report,
     write_challenge_report,
     write_cv_report,
     write_holdout_report,
@@ -633,3 +640,42 @@ def test_challenge_report(setup, tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="must not be empty"):
         challenge_markdown("ridge", "lightgbm", {})
+
+
+def test_ablation_report(setup, tmp_path: Path) -> None:
+    _, metadata = setup
+    config = load_config()
+    X, y = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), config
+    ).development()
+    sets = ablation_sets({"genre": ["genre"], "critic": ["critic_score"]})
+    models = ablation_models("ridge", config, sets)
+    results = compare_models(
+        models, X, y, ExpandingWindowSplit(n_splits=3, min_train_years=6)
+    )
+    table = ablation_table(results, sets, "rmsle")
+    folds = results["full"].per_fold
+    json_path, md_path = write_ablation_report(
+        "ridge", table, folds, "rmsle", tmp_path, metadata
+    )
+    assert ablation_stem("ridge") == "ablation_ridge"
+    assert json_path == tmp_path / "ablation_ridge.json"
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert (record["model"], record["metric"]) == ("ridge", "rmsle")
+    assert len(record["folds"]) == 3
+    assert list(record["ablations"]) == list(table.index)
+    assert record["ablations"]["full"]["p_holm"] is None
+    markdown = md_path.read_text(encoding="utf-8")
+    for text in (
+        "# Feature group ablation: ridge",
+        "## Design",
+        "## Folds",
+        "## Effects",
+        "## Interpretation",
+        "lower is better, so a positive effect",
+        "smallest attainable p-value is 0.2500",
+        "| full | none |",
+        "| without genre | genre |",
+        "The data are synthetic",
+    ):
+        assert text in markdown

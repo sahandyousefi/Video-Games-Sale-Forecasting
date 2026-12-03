@@ -105,6 +105,7 @@ Source: `vgsales bundle --model <name>`, written to
 | Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
+| Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -155,17 +156,18 @@ All settings are in [`configs/default.yaml`](configs/default.yaml). A full
 run, with LightGBM as an example of the selected model:
 
 ```bash
-vgsales evaluate                         # compare all models on the folds
-vgsales tune --model lightgbm            # Optuna search, saved to configs/tuned/
-vgsales evaluate --tuned                 # compare again with tuned parameters
-vgsales recency --tuned                  # half-life of recency weights on the folds
-vgsales train --model lightgbm --tuned   # refit on development years, score holdout
-vgsales challenge --champion ridge --challenger lightgbm --tuned  # bootstrap the holdout difference
-vgsales intervals                        # compare interval methods on the folds
-vgsales bundle --model lightgbm --tuned  # serving bundle with holdout coverage
-vgsales explain --holdout                # SHAP and permutation importance
-vgsales series                           # monthly segment forecasters
-vgsales drift                            # drift of the holdout years
+vgsales evaluate                                 # compare all models on the folds
+vgsales tune --model lightgbm                    # Optuna search, saved to configs/tuned/
+vgsales evaluate --tuned                         # compare again with tuned parameters
+vgsales recency --tuned                          # half-life of recency weights on the folds
+vgsales ablation --model lightgbm --tuned        # refit without each feature group
+vgsales train --model lightgbm --tuned           # refit on development years, score holdout
+vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
+vgsales intervals                                # compare interval methods on the folds
+vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
+vgsales explain --holdout                        # SHAP and permutation importance
+vgsales series                                   # monthly segment forecasters
+vgsales drift                                    # drift of the holdout years
 ```
 
 Cross-validation scores of tuned models are optimistic, because the folds

@@ -176,6 +176,24 @@ def test_challenge_defaults_to_the_trained_model_as_champion(
     assert "must be different models" in capsys.readouterr().err
 
 
+def test_ablation_reports_every_feature_group(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reports = tmp_path / "ablation"
+    argv = ["ablation", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "ablations of ridge (fold mean rmsle" in out
+    for label in ("without platform", "without trend", "launch_day"):
+        assert label in out
+    record = json.loads((reports / "ablation_ridge.json").read_text("utf-8"))
+    assert len(record["ablations"]) == 1 + 7 + 1
+    assert len(record["folds"]) == 3
+    assert (reports / "ablation_ridge.md").is_file()
+    assert main([*argv, "--model", "group_median"]) == 1
+    assert "does not use the configured features" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [

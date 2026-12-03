@@ -448,6 +448,84 @@ class ChallengerConfig:
         object.__setattr__(self, "level", float(level))
 
 
+def _default_ablation_groups() -> dict[str, tuple[str, ...]]:
+    return {
+        "platform": ("console", "platform_age_years"),
+        "genre": ("genre",),
+        "studio": ("publisher", "developer"),
+        "trend": ("release_year",),
+        "season": ("release_month", "release_quarter", "holiday_season"),
+        "critic": ("critic_score", "critic_missing"),
+        "footprint": ("n_platforms", "is_port"),
+    }
+
+
+def _default_ablation_variants() -> dict[str, tuple[str, ...]]:
+    return {"launch_day": ("critic", "footprint")}
+
+
+def _name_lists(section: str, values: Any) -> dict[str, tuple[str, ...]]:
+    if not isinstance(values, Mapping):
+        raise TypeError(f"{section} must be a mapping of names to lists")
+    out = {}
+    for name, items in values.items():
+        if not isinstance(name, str) or not name:
+            raise TypeError(f"{section} keys must be names, got {name!r}")
+        if isinstance(items, str) or not all(isinstance(i, str) and i for i in items):
+            raise TypeError(f"{section}.{name} must be a list of names")
+        items = tuple(items)
+        if not items or len(set(items)) != len(items):
+            raise ValueError(f"{section}.{name} must list distinct names")
+        out[name] = items
+    return out
+
+
+@dataclass(frozen=True)
+class AblationConfig:
+    """Feature group ablation of ``vgsales ablation``.
+
+    ``model`` (``models.train`` when None) is cross-validated on the
+    expanding-window folds with all configured features, without each group
+    of ``groups`` and without the groups of each variant of ``variants``,
+    and the differences of ``metric`` are reported
+    (:mod:`vgsales.evaluation.ablation`). Groups hold disjoint columns; that
+    they are configured features is checked when the command runs.
+    """
+
+    model: str | None = None
+    groups: dict[str, tuple[str, ...]] = field(default_factory=_default_ablation_groups)
+    variants: dict[str, tuple[str, ...]] = field(
+        default_factory=_default_ablation_variants
+    )
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        if self.model is not None and (
+            not isinstance(self.model, str) or not self.model
+        ):
+            raise TypeError("ablation.model must be a model name")
+        groups = _name_lists("ablation.groups", self.groups)
+        variants = _name_lists("ablation.variants", self.variants)
+        if not groups:
+            raise ValueError("ablation.groups must define at least one group")
+        columns = [c for group in groups.values() for c in group]
+        if len(set(columns)) != len(columns):
+            raise ValueError("ablation.groups must hold disjoint columns")
+        assert_no_leakage(columns)
+        for name, members in variants.items():
+            unknown = sorted(set(members) - set(groups))
+            if unknown:
+                raise ValueError(f"ablation.variants.{name} names unknown {unknown}")
+            if name in groups or name == "full" or name.startswith("without "):
+                raise ValueError(f"ablation variant name {name!r} is reserved")
+        object.__setattr__(self, "groups", groups)
+        object.__setattr__(self, "variants", variants)
+        if self.metric not in METRIC_NAMES:
+            raise ValueError(
+                f"ablation.metric must be one of {METRIC_NAMES}, got {self.metric!r}"
+            )
+
+
 def _default_quantile_params() -> dict[str, Any]:
     return _boosting_params(num_leaves=31, min_child_samples=20, min_data_per_group=50)
 
@@ -705,6 +783,7 @@ class Config:
     tuning: TuningConfig = TuningConfig()
     recency: RecencyConfig = RecencyConfig()
     challenger: ChallengerConfig = ChallengerConfig()
+    ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
@@ -726,6 +805,7 @@ _SECTIONS: dict[str, type] = {
     "tuning": TuningConfig,
     "recency": RecencyConfig,
     "challenger": ChallengerConfig,
+    "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
@@ -754,8 +834,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
-        ``challenger``, ``intervals``, ``explain``, ``drift``, ``tracking`` and
-        ``output``.
+        ``challenger``, ``ablation``, ``intervals``, ``explain``, ``drift``,
+        ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

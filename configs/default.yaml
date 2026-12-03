@@ -164,6 +164,25 @@ challenger:
   n_resamples: 2000
   level: 0.95
 
+ablation:
+  # `vgsales ablation` cross-validates model (null: models.train) on the
+  # expanding-window folds with all configured features, without each group
+  # of columns and without the groups of each variant, and reports the
+  # differences of metric. launch_day removes the inputs that are only
+  # partly known before release. Never reads the holdout.
+  model: null
+  groups:
+    platform: [console, platform_age_years]
+    genre: [genre]
+    studio: [publisher, developer]
+    trend: [release_year]
+    season: [release_month, release_quarter, holiday_season]
+    critic: [critic_score, critic_missing]
+    footprint: [n_platforms, is_port]
+  variants:
+    launch_day: [critic, footprint]
+  metric: rmsle
+
 intervals:
   # Central (1 - alpha) prediction intervals, scored on the expanding-window
   # folds of the development years by coverage, width and interval score.

@@ -60,6 +60,12 @@ same expanding-window folds, and reports the half-life with the best fold
 mean of ``recency.metric``. It never reads the holdout. A selected half-life
 is applied by setting ``half_life`` in ``models.params`` of the model.
 
+``vgsales ablation`` cross-validates one model (by default
+``models.train``) with all configured features, without each feature group
+of ``ablation.groups`` and without the groups of each variant, on the same
+expanding-window folds, and reports the effect of every ablation on
+``ablation.metric``. It never reads the holdout.
+
 ``vgsales tune`` searches the hyperparameters of one model with Optuna on the
 same expanding-window folds and saves the best configuration to
 ``output.tuned_dir``. ``evaluate`` and ``train`` apply the saved parameters
@@ -115,6 +121,12 @@ from vgsales.dataset import (
     prepare_dataset,
     prepare_series,
 )
+from vgsales.evaluation.ablation import (
+    FULL,
+    ablation_models,
+    ablation_sets,
+    ablation_table,
+)
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
 from vgsales.evaluation.coverage import (
     MAX_FIGURE_METHODS,
@@ -133,6 +145,7 @@ from vgsales.evaluation.reports import (
     coverage_pivot,
     diagnostic_table,
     paired_tests,
+    write_ablation_report,
     write_bundle_report,
     write_challenge_report,
     write_cv_report,
@@ -1161,6 +1174,39 @@ def _explain(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _ablation(args: argparse.Namespace, config: Config) -> int:
+    settings = config.ablation
+    name = args.model or settings.model or config.models.train
+    tuned = _tuned_params(args, config, [name])
+    sets = ablation_sets(settings.groups, settings.variants)
+    models = ablation_models(name, config, sets, tuned.get(name))
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+    results = compare_models(models, X, y, cv, target_transform=config.target.transform)
+    folds = results[FULL].per_fold
+    print("\nfolds:")
+    print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
+    table = ablation_table(results, sets, settings.metric)
+    columns = ["mean", "delta_mean", "delta_std", "n_worse", "n_folds", "p_holm"]
+    print(
+        f"\nablations of {name} (fold mean {settings.metric}; delta = ablation "
+        "minus full):"
+    )
+    print(table.loc[:, columns].to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if tuned:
+            metadata["tuned_params"] = tuned
+        paths = write_ablation_report(
+            name, table, folds, settings.metric, directory, metadata
+        )
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _recency_models(
     args: argparse.Namespace, config: Config
 ) -> tuple[list[str], list[str]]:
@@ -1519,6 +1565,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     recency.add_argument("--tuned", action="store_true", help=tuned_help)
     recency.set_defaults(handler=_recency)
+
+    ablation = commands.add_parser(
+        "ablation",
+        parents=[common],
+        help="cross-validate a model without each feature group",
+    )
+    ablation.add_argument(
+        "--model", help="model to ablate (default: ablation.model, else models.train)"
+    )
+    ablation.add_argument("--tuned", action="store_true", help=tuned_help)
+    ablation.set_defaults(handler=_ablation)
 
     search = commands.add_parser(
         "tune",

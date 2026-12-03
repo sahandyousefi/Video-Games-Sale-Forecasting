@@ -351,6 +351,49 @@ def test_invalid_challenger_section(raw: dict, error: type) -> None:
         config_from_dict({"challenger": raw})
 
 
+def test_ablation_section_defaults() -> None:
+    ablation = load_config().ablation
+    assert ablation.model is None
+    assert list(ablation.groups) == [
+        "platform",
+        "genre",
+        "studio",
+        "trend",
+        "season",
+        "critic",
+        "footprint",
+    ]
+    assert ablation.groups["trend"] == ("release_year",)
+    assert ablation.variants == {"launch_day": ("critic", "footprint")}
+    assert ablation.metric == "rmsle"
+    custom = config_from_dict(
+        {"ablation": {"groups": {"genre": ["genre"]}, "variants": {}}}
+    ).ablation
+    assert custom.groups == {"genre": ("genre",)}
+    assert custom.variants == {}
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"model": ""}, TypeError),
+        ({"groups": {}}, ValueError),
+        ({"groups": ["genre"]}, TypeError),
+        ({"groups": {"genre": "genre"}}, TypeError),
+        ({"groups": {"genre": []}}, ValueError),
+        ({"groups": {"a": ["genre"], "b": ["genre"]}}, ValueError),
+        ({"groups": {"regional": ["na_sales"]}}, ValueError),
+        ({"variants": {"launch_day": ["reviews"]}}, ValueError),
+        ({"variants": {"genre": ["critic"]}}, ValueError),
+        ({"variants": {"full": ["critic"]}}, ValueError),
+        ({"metric": "mape"}, ValueError),
+    ],
+)
+def test_invalid_ablation_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict({"ablation": raw})
+
+
 def test_explain_section_defaults() -> None:
     explain = load_config().explain
     assert explain.models == ("xgboost", "lightgbm", "catboost")
