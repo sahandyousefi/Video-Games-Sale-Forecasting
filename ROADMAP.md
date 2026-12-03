@@ -137,7 +137,6 @@ years weigh as much as recent ones, interval coverage is only guaranteed
 marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
-- [ ] 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
 
@@ -223,3 +222,4 @@ with the served model rests on one holdout without an uncertainty estimate.
 - [x] 2026-12-03: 13.5b Add a `challenger` configuration section and a `vgsales challenge` command that fits the champion and the challenger on the development years, bootstraps their holdout differences and writes a report.
 - [x] 2026-12-03: 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
 - [x] 2026-12-03: 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
+- [x] 2026-12-03: 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.

@@ -72,8 +72,9 @@ Let $T$ be the latest release year with observed sales and $h$ the value of
 all modelling choices are made on the development rows ($t_i \le T - h$).
 Model comparison, tuning and interval calibration never read the holdout.
 Its targets are used to score the final model (`vgsales train`, `vgsales
-bundle`) and for permutation importance (`vgsales explain --holdout`); its
-inputs serve as the default batch of the drift report.
+bundle`), to compare a challenger with the served model (`vgsales
+challenge`, section 7.4) and for permutation importance (`vgsales explain
+--holdout`); its inputs serve as the default batch of the drift report.
 
 ### 4.2 Expanding-window cross-validation
 
@@ -206,7 +207,7 @@ squared error on the log scale measures relative error. If $\hat z(x)$
 estimates $E[z \mid x]$, then $\hat y(x)$ estimates the geometric mean of
 $1 + y$ minus one, which by Jensen's inequality does not exceed
 $E[y \mid x]$, so forecasts on the original scale are biased downward. Both
-scales are reported (section 7).
+scales are reported (section 7), and section 6.5 describes the correction.
 
 ### 6.1 Baselines
 
@@ -269,6 +270,64 @@ temporal fold, and the refit replays the learning-rate schedule of the
 selected epochs. Shuffling and dropout draw from seeded generators, so runs
 on the same data and hardware are reproducible.
 
+### 6.5 Retransformation to units
+
+Write $z = m(x) + \varepsilon$ with $E[\varepsilon \mid x] = 0$. When
+$\varepsilon$ is independent of $x$,
+
+$$
+E[y \mid x] = e^{m(x)}\, E[e^{\varepsilon}] - 1,
+$$
+
+and the smearing estimate of Duan (1983) replaces $E[e^{\varepsilon}]$ by
+$\hat S = n^{-1} \sum_i e^{r_i}$ over residuals $r_i = z_i - \hat z_i$, giving
+$\hat y_S = (1 + \hat y)\, \hat S - 1$. In-sample residuals of flexible models
+understate the error of new forecasts, so `models.target.SmearedTargetRegressor`
+takes them out of sample: the model is fitted on the training rows before
+the latest `target.smearing_years` (2), the factor is computed from its
+residuals on those years, with titles purged across the boundary, and the
+model is then refitted on all rows. Out-of-sample residuals also carry a
+shift in the level of $z$ between the earlier and the latest years, which
+the factor corrects together with the retransformation bias.
+
+`target.retransform` (`naive` by default) sets the forecasts of `vgsales
+train`. `vgsales evaluate --smearing` scores the naive and the smeared
+forecasts of every model from the same fits, so their per-fold scores are
+paired; the quantities that smearing targets are the mean error in units and
+the ratio $\sum_i \hat y_i / \sum_i y_i$ of forecast to observed units over a
+slate of releases. Interval methods and the serving bundle keep the naive
+point forecast, which lies at the centre of their intervals on the log scale.
+
+### 6.6 Recency weights
+
+The relation between pre-release attributes and sales changes across console
+generations, so older rows are less informative about the next release years.
+With $T$ the latest training release year and half-life $h > 0$ in years, row
+$i$ receives the weight
+
+$$
+w_i = c\, 2^{-(T - t_i)/h},
+$$
+
+with $c$ scaling the weights to mean one, so that penalties expressed in sums
+of weights keep their unweighted scale; $h = \infty$ gives equal weights. The
+Kish (1965) effective sample size
+
+$$
+n_{\mathrm{eff}} = \frac{\left(\sum_i w_i\right)^2}{\sum_i w_i^2}
+$$
+
+measures the variance cost of a short half-life. The weights enter the final
+estimator only; encoders, including the temporal target encoder, are fitted
+unweighted. `vgsales recency` cross-validates each model at the candidate
+half-lives in `recency.candidates` (2, 4, 8 and 16 years) and with equal
+weights, on the same folds, with the weights of each fold computed from its
+own training rows. The half-life with the best fold mean RMSLE is selected,
+ties go to the longer half-life, and equal weights are kept unless a
+candidate improves on them. The selection uses the folds that also score it,
+so the selected score is optimistic in the same way as that of a tuned
+model. A selected half-life is applied as `models.params.<model>.half_life`.
+
 ## 7. Evaluation
 
 ### 7.1 Metrics
@@ -305,6 +364,63 @@ window share training rows, so the differences are not independent (Nadeau
 and Bengio, 2003; Demšar, 2006). The test is a check on the consistency of a
 ranking across validation years, not a formal inference on generalization
 error.
+
+### 7.4 Champion and challenger on the holdout
+
+Before a challenger $B$ replaces the served champion $A$, `vgsales challenge`
+fits both on all development years and scores them on the holdout. For a
+metric $m$ the observed difference is $\Delta = m(y, \hat y^B) - m(y,
+\hat y^A)$, negative when the challenger has the lower loss. Its sampling
+variation is estimated by a paired bootstrap over title groups
+(`evaluation.bootstrap`). With $G$ titles in the holdout, each replicate draws
+group multiplicities $(c_1, \dots, c_G) \sim \mathrm{Multinomial}(G; 1/G,
+\dots, 1/G)$, includes every row of title $g$ exactly $c_g$ times and scores
+both models on the same rows:
+
+$$
+\Delta^*_b = m(y^*_b, \hat y^{B*}_b) - m(y^*_b, \hat y^{A*}_b), \qquad
+b = 1, \dots, B.
+$$
+
+Resampling titles rather than rows keeps the ports of a title together, whose
+errors are correlated, as in the cluster bootstrap (Davison and Hinkley, 1997;
+Field and Welsh, 2007); scoring both models on the same replicate keeps the
+comparison paired. The report gives the percentile interval
+$[\Delta^*_{(\gamma/2)}, \Delta^*_{(1-\gamma/2)}]$ at level
+$1 - \gamma$ = `challenger.level` (0.95) from $B$ = `challenger.n_resamples`
+(2000) replicates (Efron and Tibshirani, 1993), the bootstrap standard error,
+and the share of replicates in which the challenger is better, for all
+holdout rows and for the uncensored ones. The verdict on the first metric
+names the challenger when the whole interval lies on its side, the champion
+when it lies on the other side, and is inconclusive otherwise. The holdout is
+one block of release years, so the interval describes the variation of titles
+within those years, not from one block of years to the next.
+
+### 7.5 Feature group ablation
+
+SHAP and permutation importance (section 10) describe how a fitted model uses
+its inputs. A drop-column ablation measures how well the model forecasts
+without them once it is refitted, which is the question behind a decision to
+collect an input; it is the cross-validated analogue of the
+leave-one-covariate-out importance of Lei et al. (2018). With $F$ the
+configured columns, $G \subset F$ a group and $m_k(S)$ the score on fold $k$ of
+the model fitted with the columns $S$, `vgsales ablation` reports
+
+$$
+\Delta_k(G) = m_k(F \setminus G) - m_k(F)
+$$
+
+for every group of `ablation.groups` (platform, genre, studio, trend, season,
+critic score, platform footprint), with the fold mean and standard deviation
+of $\Delta_k$, the number of folds on which the ablation is worse, and
+Holm-adjusted Wilcoxon tests against the full model. Every ablation refits the
+whole pipeline on the same folds, encoders included. The effect of a group is
+conditional on the others; correlated groups can stand in for each other, so
+effects do not add up. The variant `launch_day` removes the critic score and
+the platform footprint together (section 13, item 4), and its score
+estimates the accuracy of a forecast made before reviews and ports are known.
+CatBoost orders its rows by release year (section 6.3), so ablations of the
+release year are rejected for it.
 
 ## 8. Hyperparameter optimisation
 
@@ -399,7 +515,63 @@ nominal level can hide under-covered years after a market shift.
 Release years are not exchangeable. Calibrating on the latest years of the
 training window places the calibration set as close as possible to the years
 being forecast, but under drift the guarantee does not hold, and coverage on
-the holdout is measured empirically by `vgsales bundle`.
+the holdout is measured empirically by `vgsales bundle`. Sections 9.5 and 9.6
+describe two variants that weaken the exchangeability requirement, by
+category and by the attributes of the forecast batch.
+
+### 9.5 Mondrian conformal intervals
+
+The guarantee of section 9.2 is marginal: it holds on average over releases,
+not within a genre or a console generation, and a single quantile
+over-covers stable groups and under-covers volatile ones. Mondrian conformal
+prediction (Vovk et al., 2005) computes the quantile within each category
+$\kappa(x)$ of a taxonomy, here the columns `intervals.mondrian_by` (genre by
+default, or the console family or generation derived from the console):
+
+$$
+\hat q_g = s^{g}_{(k_g)}, \qquad k_g = \lceil (n_g + 1)(1 - \alpha) \rceil,
+$$
+
+over the $n_g$ calibration scores of category $g$. If calibration rows and new
+rows are exchangeable within each category, coverage holds conditionally on
+the category. Given its calibration rows, the coverage of a category follows
+a $\mathrm{Beta}(k_g, n_g + 1 - k_g)$ distribution with standard deviation
+close to $\sqrt{\alpha(1 - \alpha)/n_g}$, so a category receives its own
+quantile only with at least `intervals.min_group_size` (50) calibration rows;
+smaller and unseen categories receive the pooled quantile. `vgsales intervals`
+reports the coverage of every method by console generation as well as by
+release year and genre.
+
+### 9.6 Weighted conformal intervals under covariate shift
+
+Between the calibration years and the forecast years the distribution of the
+attributes $x$ moves, for example to a new console generation, while the
+conditional distribution of $z$ given $x$ may stay stable. Under such
+covariate shift from $P_{cal}$ to $P_{new}$, Tibshirani et al. (2019) weight
+the calibration scores by the likelihood ratio $w(x) = dP_{new}/dP_{cal}(x)$.
+With
+
+$$
+p_i(x) = \frac{w(x_i)}{\sum_{j=1}^{n} w(x_j) + w(x)}, \qquad
+p_{n+1}(x) = \frac{w(x)}{\sum_{j=1}^{n} w(x_j) + w(x)},
+$$
+
+the half-width $\hat q(x)$ is the $1 - \alpha$ quantile of
+$\sum_i p_i(x)\, \delta_{s_i} + p_{n+1}(x)\, \delta_{+\infty}$, and coverage
+holds when $w$ is the true ratio. The ratio is estimated by an L2-penalised
+logistic regression (`intervals.weighted_C`, 1) that separates calibration
+rows from the rows of the forecast batch, on one-hot console and genre and
+standardised numeric attributes (`intervals.weighted_categorical` and
+`intervals.weighted_numeric`), as
+$\hat w(x) = \hat P(C = 1 \mid x) / \hat P(C = 0 \mid x) \cdot n_{cal}/n_{new}$,
+with probabilities clipped to $[0.01, 0.99]$. The release year is excluded,
+because it separates the two sets by construction. Batches of fewer than
+`intervals.weighted_min_batch` (10) rows receive equal weights. When
+$p_{n+1}(x) > \alpha$ the quantile is infinite; such rows receive the largest
+calibration score, which voids the guarantee for them. For every fold the
+interval report gives the share of such rows and the Kish effective size of
+the calibration weights, which shows how many calibration rows the weighted
+quantile rests on.
 
 ## 10. Explanations
 
@@ -503,15 +675,27 @@ later batch differs from the reference in this column by construction.
    rows are flagged and scored separately but are not corrected, for example
    by a survival model of the sales curve.
 4. Pre-release information. The critic score and the multi-platform footprint
-   are partly known before release only. A strict launch-day model would
-   drop them or replace them by forecasts.
+   are partly known before release only. The `launch_day` ablation (section
+   7.5) measures the accuracy lost without them; a strict launch-day model
+   would drop them or replace them by forecasts.
 5. Non-stationarity. The market changes across console generations and with
    digital distribution. Temporal validation measures performance under the
    drift that occurred in the past; it does not guarantee it for future
-   years, and conformal coverage holds only under exchangeability.
+   years. Recency weights (section 6.6) and weighted conformal intervals
+   (section 9.6) adapt to gradual shifts in the attributes but not to a
+   change in the relation between attributes and sales, and conformal
+   coverage holds only under exchangeability, within categories for Mondrian
+   intervals, or under covariate shift with a correctly estimated ratio for
+   weighted intervals.
 6. Dependence. Validation years are few and share training data, and rows of
    one year share market conditions, so tests across folds and coverage
-   intervals by year understate the uncertainty.
+   intervals by year understate the uncertainty. The bootstrap of section 7.4
+   resamples titles within the holdout years and does not capture variation
+   between blocks of years.
+7. Retransformation. The smearing factor assumes errors on the log scale that
+   are independent of the attributes. Under heteroscedastic errors it
+   corrects the average bias of a slate of releases but not the bias of an
+   individual forecast.
 
 ## 14. Results
 
@@ -520,15 +704,22 @@ Results to be filled from a full run on the VGChartz extract:
 | Analysis | Command | Report |
 |---|---|---|
 | Cross-validated model comparison | `vgsales evaluate` | `reports/cv_comparison.md` |
+| Naive and smeared retransformation | `vgsales evaluate --smearing` | `reports/cv_comparison.md` |
+| Half-life of recency weights | `vgsales recency` | `reports/recency_selection.md` |
+| Feature group ablation and launch-day variant | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
-| Interval methods | `vgsales intervals` | `reports/interval_comparison.md` |
+| Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
+| Interval methods, including Mondrian and weighted intervals | `vgsales intervals` | `reports/interval_comparison.md` |
 | Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
 
-The test suite and the examples in `reports/examples/` use the synthetic
-generator, whose numbers carry no information about the market.
+`make reproduce` runs these commands in this order and writes
+`reports/index.md`, which lists every report with its data source, package
+version and creation time. The test suite and the examples in
+`reports/examples/` use the synthetic generator, whose numbers carry no
+information about the market.
 
 ## References
 
@@ -558,8 +749,20 @@ encoder-decoder for statistical machine translation. Proceedings of EMNLP
 Cramér, H. (1946). Mathematical Methods of Statistics. Princeton University
 Press.
 
+Davison, A. C. and Hinkley, D. V. (1997). Bootstrap Methods and their
+Application. Cambridge University Press.
+
 Demšar, J. (2006). Statistical comparisons of classifiers over multiple data
 sets. Journal of Machine Learning Research, 7, 1-30.
+
+Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
+Journal of the American Statistical Association, 78(383), 605-610.
+
+Efron, B. and Tibshirani, R. J. (1993). An Introduction to the Bootstrap.
+Chapman and Hall.
+
+Field, C. A. and Welsh, A. H. (2007). Bootstrapping clustered data. Journal
+of the Royal Statistical Society: Series B, 69(3), 369-390.
 
 Fisher, A., Rudin, C., and Dominici, F. (2019). All models are wrong, but many
 are useful: Learning a variable's importance by studying an entire class of
@@ -590,6 +793,8 @@ accuracy. International Journal of Forecasting, 22(4), 679-688.
 
 Hyndman, R. J., Koehler, A. B., Ord, J. K., and Snyder, R. D. (2008).
 Forecasting with Exponential Smoothing: The State Space Approach. Springer.
+
+Kish, L. (1965). Survey Sampling. Wiley.
 
 Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., and Liu,
 T.-Y. (2017). LightGBM: A highly efficient gradient boosting decision tree.
@@ -638,6 +843,10 @@ from overfitting. Journal of Machine Learning Research, 15, 1929-1958.
 
 Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An
 analysis and review. International Journal of Forecasting, 16(4), 437-450.
+
+Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
+Conformal prediction under covariate shift. Advances in Neural Information
+Processing Systems 32.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.

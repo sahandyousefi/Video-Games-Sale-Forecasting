@@ -16,9 +16,9 @@ carry no information about the market.
 | Package | `vgsales` 0.1.0, bundle format 1 |
 | Task | Regression of lifetime global unit sales of one (title, console) release, in millions of units |
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
-| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network |
-| Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$ |
-| Interval method | Split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows (section 9.2) |
+| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network, optionally fitted with exponential recency weights (`half_life`, section 6.6) |
+| Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
+| Interval method | Split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows (section 9.2); Mondrian and weighted conformal intervals (sections 9.5 and 9.6) are evaluated on the folds but not served |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, and the release dates of the title on other consoles; features as in section 5 |
 | Artifact | A joblib file holding the fitted pipeline, the conformal quantile, the categories seen in fitting, the release reference used for the platform features, and the configuration and data summary of the run |
 | License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
@@ -28,7 +28,11 @@ The point model is chosen by `vgsales evaluate`, which compares all
 candidates on the same expanding-window folds of the development years
 (section 4.2) with paired Wilcoxon tests (section 7.3). The default
 `models.train: ridge` is a placeholder for that choice and should be set to
-the selected model before a bundle is built for use.
+the selected model before a bundle is built for use. A model that is to
+replace a served one is first compared with it on the holdout by `vgsales
+challenge`, with title-group bootstrap intervals of the score differences
+(section 7.4); the replacement is supported when the interval of the RMSLE
+difference lies below zero.
 
 ## 2. Intended use
 
@@ -72,10 +76,11 @@ recorded for every row and used to split the evaluation.
 | Factor | Reason | Evaluation |
 |---|---|---|
 | Release year | Console generations and the shift to digital distribution change the sales distribution | Per-fold scores, holdout coverage by year with Wilson intervals |
+| Console generation | Releases of a new generation have little history and a different sales level | Interval coverage by console generation; Mondrian intervals by generation (section 9.5) |
 | Right-censoring | Releases within `data.censoring_window_years` of the snapshot have incomplete sales | Holdout scores on all rows and on uncensored rows |
 | Genre | Genres differ in volume and in tail behaviour | Interval coverage by genre |
 | Unseen categories | New publishers, developers or consoles are encoded like rare categories and receive the prior of the target encoder | Reported per request by the service in `unseen_categories` |
-| Critic score availability | Missing for about 90% of rows and only partly known before release | Enters with a missingness indicator; not evaluated separately |
+| Critic score and platform footprint | The critic score is missing for about 90% of rows, and both are only partly known before release | Enter with a missingness indicator; the accuracy lost without them is measured by the `launch_day` ablation (section 7.5) |
 
 ## 4. Metrics
 
@@ -92,7 +97,9 @@ value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
 per-fold RMSLE between models, and Wilson score intervals for coverage by
 release year and by genre. With five folds the smallest attainable two-sided
 p-value is 0.0625, so the tests describe the consistency of a ranking across
-years rather than significance at conventional levels.
+years rather than significance at conventional levels. Differences between
+the served model and a challenger on the holdout carry percentile intervals
+from a paired bootstrap over title groups (section 7.4).
 
 The task has no decision threshold. Users who act on a threshold, for
 example a minimum expected volume, should evaluate the forecast at that
@@ -163,6 +170,27 @@ permutation importance on the holdout with the rank correlation of the two
 rankings. Results to be filled from a full run. Source:
 `vgsales explain --holdout`, `reports/shap_importance.md`.
 
+### 7.5 Champion and challenger
+
+| Rows | RMSLE champion | RMSLE challenger | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| All holdout rows | Results to be filled from a full run | | | | |
+| Uncensored rows | | | | | |
+
+Source: `vgsales challenge --challenger <name>`,
+`reports/challenge_<champion>_vs_<name>.md`.
+
+### 7.6 Feature groups and the launch-day variant
+
+| Ablation | Removed columns | RMSLE effect (fold mean $\pm$ sd) | Folds worse |
+|---|---|---|---|
+| Results to be filled from a full run | | | |
+
+The effect is the RMSLE without the group minus the RMSLE of the full model
+on each fold. The `launch_day` row gives the accuracy expected when the
+critic score and the platform footprint are not yet known. Source:
+`vgsales ablation --model <name>`, `reports/ablation_<name>.md`.
+
 ## 8. Ethical considerations
 
 - Data. The rows describe products and companies, not people. The sales
@@ -184,25 +212,36 @@ rankings. Results to be filled from a full run. Source:
 1. Read the interval, not only the point. On the original scale the point
    forecast estimates the geometric mean of $1 + y$ minus one, which is
    below the conditional mean (section 6), and errors are large for the
-   best-selling titles.
+   best-selling titles. Volumes summed over a slate of releases should use
+   smeared forecasts (`target.retransform: smearing`), whose total is
+   calibrated on the latest training years (section 6.5).
 2. Coverage is guaranteed only under exchangeability of the calibration
-   years and the forecast years. Check the holdout coverage by year in the
-   bundle report before use, and expect under-coverage after a market shift.
-3. Monitor inputs and predictions with `vgsales drift`, which flags a column
+   years and the forecast years. Check the holdout coverage by year and by
+   console generation before use, and expect under-coverage after a market
+   shift. When the interval report shows the weighted intervals with a small
+   effective calibration size or a large unbounded share, the forecast years
+   differ strongly from the calibration years.
+3. Forecasts made before reviews and ports are known are less accurate than
+   the cross-validated scores of the full model suggest; the `launch_day`
+   ablation gives the expected loss.
+4. Monitor inputs and predictions with `vgsales drift`, which flags a column
    when its population stability index reaches 0.1 (moderate) or 0.25
    (major) and its Holm-adjusted test rejects at the 5% level. Use
    `--fail-on` in scheduled jobs, and rebuild the bundle when releases of a
    new console generation or a major shift in the console mix appear.
-4. Rebuild the bundle on a newer extract rather than reuse an old one: the
+5. Rebuild the bundle on a newer extract rather than reuse an old one: the
    platform features of a request are computed from the release reference
    stored in the bundle, and consoles released after it have no history.
-5. Censored releases in the holdout understate lifetime sales, so holdout
+6. Censored releases in the holdout understate lifetime sales, so holdout
    errors on recent years mix model error with incomplete outcomes.
-6. Load bundles only from trusted locations and with the library versions
+7. Load bundles only from trusted locations and with the library versions
    that wrote them, since joblib unpickles arbitrary objects. Build the
    service image with `make docker-bundle`, which fits the bundle inside it.
 
 ## References
+
+Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
+Journal of the American Statistical Association, 78(383), 605-610.
 
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
