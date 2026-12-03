@@ -138,6 +138,24 @@ marginally and under exchangeability, and the comparison of a challenger
 with the served model rests on one holdout without an uncertainty estimate.
 
 
+## Phase 14: Probabilistic forecasts and reproducibility controls
+
+The intervals are scored at one nominal level only, the served bundle offers
+split conformal intervals whatever method scores best on the folds, the
+width of the conformal band does not depend on the release, and reports
+carry no fingerprint of the data they were computed from. This phase scores
+full predictive distributions, adds release-specific interval widths, and
+adds controls on the stability and provenance of the results.
+
+- [ ] 14.1 Add the continuous ranked probability score of a predictive distribution given by quantiles, as the mean pinball loss over a grid of levels, and of a Gaussian on the log scale, and the probability integral transform with a uniformity test.
+- [ ] 14.2 Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, so that the interval width varies with the release (Lei et al., 2018).
+- [ ] 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
+- [ ] 14.4 Add a seed stability check that refits the seeded models with several seeds on the folds and reports the across-seed spread of fold scores and of holdout forecasts.
+- [ ] 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
+- [ ] 14.6 Let the bundle serve the configured interval method (split, Mondrian or normalized conformal) and record the method in the bundle summary and the service response.
+- [ ] 14.7 Add optional monotone constraints for the boosting models, with the critic score as an increasing input, and compare constrained and unconstrained fits on the folds.
+- [ ] 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
