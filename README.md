@@ -103,6 +103,7 @@ Source: `vgsales bundle --model <name>`, written to
 |---|---|---|
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
+| Spread of fold scores and holdout forecasts across random seeds | `vgsales seeds` | `reports/seed_stability.md` |
 | Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
@@ -163,6 +164,7 @@ vgsales recency --tuned                          # half-life of recency weights 
 vgsales ablation --model lightgbm --tuned        # refit without each feature group
 vgsales train --model lightgbm --tuned           # refit on development years, score holdout
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
+vgsales seeds --tuned                            # spread of scores across seeds
 vgsales intervals                                # compare interval methods on the folds
 vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
 vgsales explain --holdout                        # SHAP and permutation importance

@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, ablation, intervals, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, stability, ablation, intervals, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -21,7 +21,7 @@ release years that the model has not seen.
 |-- src/vgsales/
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -147,7 +147,6 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.4b Add a `stability` configuration section and a `vgsales seeds` command that runs the check for the seeded models and writes a report.
 - [ ] 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
 - [ ] 14.6 Let the bundle serve the configured interval method (split, Mondrian or normalized conformal) and record the method in the bundle summary and the service response.
 - [ ] 14.7 Add optional monotone constraints for the boosting models, with the critic score as an increasing input, and compare constrained and unconstrained fits on the folds.
@@ -243,3 +242,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-04: 14.2b Register normalized intervals as the interval method `normalized` with its scale model, cross-fitting folds and floor in the `intervals` configuration, and report the spread of the scale and the share of floored rows of each fold.
 - [x] 2026-12-04: 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
 - [x] 2026-12-04: 14.4a Add a seed stability check that refits a model with several seeds on identical folds and on the development years, and summarises the across-seed spread of fold scores and of holdout forecasts.
+- [x] 2026-12-04: 14.4b Add a `stability` configuration section and a `vgsales seeds` command that runs the check for the seeded models and writes a report.

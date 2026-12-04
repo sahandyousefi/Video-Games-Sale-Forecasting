@@ -168,6 +168,7 @@ def test_make_reproduce_runs_the_pipeline_in_order(tmp_path: Path) -> None:
         "ablation",
         "train",
         "challenge",
+        "seeds",
         "intervals",
         "bundle",
         "explain",

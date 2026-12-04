@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,14 +12,18 @@ from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.evaluation.cv import FOLD_KEYS
 from vgsales.evaluation.metrics import regression_metrics
+from vgsales.evaluation.reports import write_stability_report
 from vgsales.evaluation.stability import (
     SPREAD_KEYS,
     SUMMARY_COLUMNS,
+    TABLE_COLUMNS,
     cross_validate_seeds,
     forecast_spread,
     holdout_seed_scores,
     seed_forecasts,
     seed_sequence,
+    stability_run,
+    stability_table,
 )
 from vgsales.models.registry import is_available, make_model
 
@@ -136,6 +143,53 @@ def test_holdout_forecasts_and_their_spread(dataset) -> None:
     assert list(table.index) == list(seeds)
     expected = regression_metrics(y_test, forecasts[6].to_numpy(), ("rmsle", "mae"))
     assert table.loc[6].to_dict() == pytest.approx(expected)
+
+
+def test_stability_table_and_report(dataset, splitter, tmp_path: Path) -> None:
+    X, y = dataset.development()
+    X_test, y_test = dataset.holdout()
+    runs = {
+        name: stability_run(
+            lambda s, scale=scale: NoisyMedian(scale=scale, random_state=s),
+            X,
+            y,
+            X_test,
+            y_test,
+            splitter,
+            (0, 1, 2),
+            metrics=("rmsle", "mae"),
+        )
+        for name, scale in (("steady", 0.0), ("noisy", 0.02))
+    }
+    noisy = runs["noisy"]
+    assert list(noisy.holdout.index) == [0, 1, 2]
+    table = stability_table(runs, "rmsle")
+    assert tuple(table.columns) == TABLE_COLUMNS
+    assert list(table.index) == ["steady", "noisy"]
+    assert table.loc["steady", "seed_sd"] == pytest.approx(0.0)
+    assert table.loc["noisy", "seed_sd"] > 0
+    assert table.loc["noisy", "holdout_sd"] == pytest.approx(
+        noisy.holdout["rmsle"].std(ddof=1)
+    )
+    assert table.loc["noisy", "mean_sd_log"] == pytest.approx(
+        noisy.spread["mean_sd_log"]
+    )
+    with pytest.raises(ValueError, match="not computed"):
+        stability_table(runs, "r2")
+    with pytest.raises(ValueError, match="must not be empty"):
+        stability_table({}, "rmsle")
+
+    json_path, md_path = write_stability_report(
+        runs, "rmsle", tmp_path, {"source": "synthetic"}
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert record["seeds"] == [0, 1, 2]
+    assert set(record["table"]) == {"steady", "noisy"}
+    assert record["models"]["noisy"]["summary"]["rmsle"]["seed_sd"] > 0
+    markdown = md_path.read_text(encoding="utf-8")
+    for heading in ("# Seed stability", "## Folds", "## Spread across seeds"):
+        assert heading in markdown
+    assert "| steady | " in markdown and "| noisy | " in markdown
 
 
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")

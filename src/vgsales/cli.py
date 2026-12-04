@@ -17,6 +17,11 @@ challenger on all development years, scores both on the holdout and
 bootstraps the differences of their scores over title groups, for all
 holdout rows and for the uncensored ones, with percentile intervals.
 
+``vgsales seeds`` refits the seeded models of ``stability.models`` with
+``stability.n_seeds`` consecutive seeds, on the expanding-window folds and on
+all development years, and reports the spread of their fold scores and
+holdout forecasts across seeds.
+
 ``vgsales bundle`` builds the serving bundle of one model: the point model
 fitted on the earlier development years, with split conformal intervals
 calibrated on the latest ``intervals.calibration_years``. It scores the
@@ -166,6 +171,7 @@ from vgsales.evaluation.reports import (
     write_recency_report,
     write_series_report,
     write_shap_report,
+    write_stability_report,
     write_tuning_report,
 )
 from vgsales.evaluation.retransform import (
@@ -178,6 +184,7 @@ from vgsales.evaluation.rolling import (
     rolling_origin_evaluation,
     rolling_origins,
 )
+from vgsales.evaluation.stability import seed_sequence, stability_run, stability_table
 from vgsales.explain.local import (
     LocalExplanation,
     explain_row,
@@ -205,6 +212,7 @@ from vgsales.models.forecasting import SeriesForecaster, make_forecaster
 from vgsales.models.intervals import interval_dependency, make_interval_model
 from vgsales.models.registry import (
     HALF_LIFE,
+    SEEDED_FAMILIES,
     get_spec,
     is_available,
     make_model,
@@ -1220,6 +1228,80 @@ def _ablation(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _stability_models(
+    args: argparse.Namespace, config: Config
+) -> tuple[list[str], list[str]]:
+    names = list(args.models or config.stability.models)
+    for name in names:
+        if get_spec(name).family not in SEEDED_FAMILIES:
+            raise ValueError(
+                f"the fit of {name!r} does not depend on a seed; choose boosting "
+                "or neural models"
+            )
+    if args.models:
+        for name in names:
+            hint = missing_dependency(name)
+            if hint is not None:
+                raise ImportError(f"model {name!r} is unavailable: {hint}")
+        return names, []
+    available = [name for name in names if is_available(name)]
+    skipped = [name for name in names if name not in available]
+    for name in skipped:
+        print(f"skipped {name}: {missing_dependency(name)}")
+    if not available:
+        raise ValueError("none of the configured seeded models is available")
+    return available, skipped
+
+
+def _seeds(args: argparse.Namespace, config: Config) -> int:
+    settings = config.stability
+    names, skipped = _stability_models(args, config)
+    seeds = seed_sequence(config.seed, args.n_seeds or settings.n_seeds)
+    tuned = _tuned_params(args, config, names)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    X_test, y_test = dataset.holdout()
+    folds = ExpandingWindowSplit.from_config(
+        config.split, group_column=GROUP_COLUMN
+    ).folds(X)
+    runs = {}
+    for name in names:
+
+        def build(seed: int, name: str = name) -> BaseEstimator:
+            return build_model(
+                name, config, {**tuned.get(name, {}), "random_state": seed}
+            )
+
+        runs[name] = stability_run(
+            build,
+            X,
+            y,
+            X_test,
+            y_test,
+            folds,
+            seeds,
+            target_transform=config.target.transform,
+        )
+    table = stability_table(runs, settings.metric)
+    print(f"\nseeds: {', '.join(str(seed) for seed in seeds)}")
+    print(
+        f"spread of {settings.metric} and of the holdout forecasts across seeds "
+        "(forecast sd on the log(1 + sales) scale):"
+    )
+    print(table.to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if skipped:
+            metadata["skipped_models"] = skipped
+        if tuned:
+            metadata["tuned_params"] = tuned
+        paths = write_stability_report(runs, settings.metric, directory, metadata)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _index(args: argparse.Namespace, config: Config) -> int:
     directory = Path(args.report_dir or config.output.report_dir)
     path = write_index(directory)
@@ -1598,6 +1680,22 @@ def _parser() -> argparse.ArgumentParser:
     )
     ablation.add_argument("--tuned", action="store_true", help=tuned_help)
     ablation.set_defaults(handler=_ablation)
+
+    seeds = commands.add_parser(
+        "seeds",
+        parents=[common],
+        help="measure the spread of scores and forecasts across random seeds",
+    )
+    seeds.add_argument(
+        "--models", nargs="+", help="seeded models (default: stability.models)"
+    )
+    seeds.add_argument(
+        "--n-seeds",
+        type=int,
+        help="number of seeds from the global seed (default: stability.n_seeds)",
+    )
+    seeds.add_argument("--tuned", action="store_true", help=tuned_help)
+    seeds.set_defaults(handler=_seeds)
 
     index = commands.add_parser(
         "index", help="write an index of the reports in the report directory"

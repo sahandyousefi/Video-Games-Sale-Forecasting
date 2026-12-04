@@ -448,6 +448,38 @@ class ChallengerConfig:
         object.__setattr__(self, "level", float(level))
 
 
+@dataclass(frozen=True)
+class StabilityConfig:
+    """Seed stability check of ``vgsales seeds``.
+
+    Each model of ``models`` is cross-validated on the expanding-window
+    folds and fitted on all development years once per seed, with
+    ``n_seeds`` consecutive seeds starting at the global ``seed``, and the
+    spread of its fold scores and holdout forecasts across seeds is reported
+    (:mod:`vgsales.evaluation.stability`), ``metric`` first. That the models
+    are boosting or neural models, whose fit depends on a seed, is checked
+    when the command runs.
+    """
+
+    models: tuple[str, ...] = ("xgboost", "lightgbm", "catboost")
+    n_seeds: int = 5
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "models", tuple(self.models))
+        if not self.models:
+            raise ValueError("stability.models must name at least one model")
+        if not all(isinstance(m, str) and m for m in self.models):
+            raise TypeError("stability.models must be model names")
+        if len(set(self.models)) != len(self.models):
+            raise ValueError(f"stability.models has duplicates: {self.models}")
+        _require_int("stability.n_seeds", self.n_seeds, 2)
+        if self.metric not in METRIC_NAMES:
+            raise ValueError(
+                f"stability.metric must be one of {METRIC_NAMES}, got {self.metric!r}"
+            )
+
+
 def _default_ablation_groups() -> dict[str, tuple[str, ...]]:
     return {
         "platform": ("console", "platform_age_years"),
@@ -805,6 +837,7 @@ class Config:
     tuning: TuningConfig = TuningConfig()
     recency: RecencyConfig = RecencyConfig()
     challenger: ChallengerConfig = ChallengerConfig()
+    stability: StabilityConfig = StabilityConfig()
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
@@ -827,6 +860,7 @@ _SECTIONS: dict[str, type] = {
     "tuning": TuningConfig,
     "recency": RecencyConfig,
     "challenger": ChallengerConfig,
+    "stability": StabilityConfig,
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,

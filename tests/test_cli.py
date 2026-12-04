@@ -176,6 +176,66 @@ def test_challenge_defaults_to_the_trained_model_as_champion(
     assert "must be different models" in capsys.readouterr().err
 
 
+def test_seeds_needs_seeded_and_available_models(
+    small_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = ["seeds", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--models", "ridge"]) == 1
+    assert "does not depend on a seed" in capsys.readouterr().err
+    original = importlib.util.find_spec
+    boosting = {"xgboost", "lightgbm", "catboost"}
+
+    def find_spec(name: str, *args: object) -> object:
+        return None if name in boosting else original(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    assert main(argv) == 1
+    captured = capsys.readouterr()
+    assert "skipped xgboost: xgboost is not installed" in captured.out
+    assert "none of the configured seeded models is available" in captured.err
+    assert main([*argv, "--models", "lightgbm"]) == 1
+    assert "unavailable" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
+def test_seeds_reports_the_spread_across_seeds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "seeds.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "models:\n  params:\n    lightgbm:\n      n_estimators: 40\n"
+        "      early_stopping_rounds: 10\n      subsample: 0.7\n"
+        "      subsample_freq: 1\n"
+        "stability:\n  models: [lightgbm]\n  n_seeds: 3\n  metric: mae_log\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["seeds", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "seeds: 3, 4, 5" in out
+    assert "spread of mae_log and of the holdout forecasts" in out
+    record = json.loads((reports / "seed_stability.json").read_text("utf-8"))
+    assert record["seeds"] == [3, 4, 5]
+    assert record["metric"] == "mae_log"
+    assert len(record["folds"]) == 3
+    row = record["table"]["lightgbm"]
+    assert row["seed_sd"] > 0
+    assert row["max_sd_log"] >= row["mean_sd_log"] > 0
+    model = record["models"]["lightgbm"]
+    assert len(model["fold_scores"]) == 3 * 3
+    assert [r["seed"] for r in model["holdout_scores"]] == [3, 4, 5]
+    markdown = (reports / "seed_stability.md").read_text("utf-8")
+    assert "# Seed stability" in markdown
+    assert "with the seeds 3, 4, 5" in markdown
+    assert "| model | MAE log fold mean | Seed sd |" in markdown
+    assert main([*argv, "--n-seeds", "2", "--models", "lightgbm"]) == 0
+    assert "seeds: 3, 4\n" in capsys.readouterr().out
+
+
 def test_ablation_reports_every_feature_group(
     small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

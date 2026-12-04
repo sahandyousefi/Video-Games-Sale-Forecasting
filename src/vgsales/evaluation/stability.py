@@ -38,7 +38,7 @@ lower bound on the uncertainty of the scores, not a confidence interval.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -66,6 +66,7 @@ SPREAD_KEYS: Final = (
     "p90_sd_log",
     "max_sd_log",
 )
+TABLE_COLUMNS: Final = (*SUMMARY_COLUMNS, "holdout_mean", "holdout_sd", *SPREAD_KEYS)
 
 Builder = Callable[[int], BaseEstimator]
 
@@ -340,3 +341,110 @@ def holdout_seed_scores(
     table = pd.DataFrame.from_dict(rows, orient="index")
     table.index.name = SEED_COLUMN
     return table.loc[:, list(metrics)]
+
+
+@dataclass(frozen=True)
+class StabilityRun:
+    """Seed stability of one model on the folds and on the holdout.
+
+    Attributes
+    ----------
+    cv : SeedCVResult
+        Cross-validation results of every seed.
+    holdout : pandas.DataFrame
+        Holdout scores of every seed, from :func:`holdout_seed_scores`.
+    spread : dict of str to float
+        Spread of the holdout forecasts, from :func:`forecast_spread`.
+    """
+
+    cv: SeedCVResult
+    holdout: pd.DataFrame
+    spread: dict[str, float]
+
+
+def stability_run(
+    build: Builder,
+    X: pd.DataFrame,
+    y: ArrayLike,
+    X_test: pd.DataFrame,
+    y_test: ArrayLike,
+    cv: ExpandingWindowSplit | Sequence[Fold],
+    seeds: Sequence[int],
+    *,
+    target_transform: str = "log1p",
+    metrics: tuple[str, ...] = METRIC_NAMES,
+) -> StabilityRun:
+    """Run the seed stability check of one model.
+
+    Parameters
+    ----------
+    build : callable
+        Returns the unfitted model for a seed.
+    X, y : pandas.DataFrame and array-like
+        Development rows and their sales, for the folds and the final fits.
+    X_test, y_test : pandas.DataFrame and array-like
+        Holdout rows and their sales.
+    cv : ExpandingWindowSplit or sequence of Fold
+        Splitter or precomputed folds of the development rows.
+    seeds : sequence of int
+        At least two distinct seeds.
+    target_transform, metrics
+        As in :func:`cross_validate_seeds`.
+
+    Returns
+    -------
+    StabilityRun
+        Fold scores, holdout scores and forecast spread across seeds.
+    """
+    result = cross_validate_seeds(
+        build, X, y, cv, seeds, target_transform=target_transform, metrics=metrics
+    )
+    forecasts = seed_forecasts(
+        build, X, y, X_test, seeds, target_transform=target_transform
+    )
+    return StabilityRun(
+        cv=result,
+        holdout=holdout_seed_scores(forecasts, y_test, metrics),
+        spread=forecast_spread(forecasts),
+    )
+
+
+def stability_table(runs: Mapping[str, StabilityRun], metric: str) -> pd.DataFrame:
+    """Tabulate the seed and fold variation of ``metric`` for several models.
+
+    Parameters
+    ----------
+    runs : mapping of str to StabilityRun
+        Runs keyed by model name.
+    metric : str
+        Metric computed by every run.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per model, indexed by ``model``, with the columns of
+        :data:`TABLE_COLUMNS`: the cross-validation summary of ``metric``,
+        the mean and standard deviation of its holdout value across seeds,
+        and the spread of the holdout forecasts.
+
+    Raises
+    ------
+    ValueError
+        If ``runs`` is empty or a run lacks ``metric``.
+    """
+    if not runs:
+        raise ValueError("runs must not be empty")
+    rows = {}
+    for name, run in runs.items():
+        if metric not in run.cv.metrics:
+            raise ValueError(f"metric {metric!r} was not computed for {name}")
+        holdout = run.holdout[metric]
+        rows[name] = {
+            **run.cv.summary().loc[metric].to_dict(),
+            "holdout_mean": float(holdout.mean()),
+            "holdout_sd": float(holdout.std(ddof=1)),
+            **run.spread,
+        }
+    table = pd.DataFrame.from_dict(rows, orient="index")
+    table.index.name = "model"
+    return table.loc[:, list(TABLE_COLUMNS)]

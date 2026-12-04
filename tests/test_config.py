@@ -253,6 +253,25 @@ def test_invalid_recency_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_stability_section() -> None:
+    cfg = load_config()
+    assert cfg.stability.models == ("xgboost", "lightgbm", "catboost")
+    assert cfg.stability.n_seeds == 5
+    assert cfg.stability.metric == "rmsle"
+    custom = config_from_dict({"stability": {"models": ["mlp"], "n_seeds": 2}})
+    assert custom.stability.models == ("mlp",)
+    for raw, error in (
+        ({"models": []}, ValueError),
+        ({"models": ["lightgbm", "lightgbm"]}, ValueError),
+        ({"models": [""]}, TypeError),
+        ({"n_seeds": 1}, ValueError),
+        ({"n_seeds": 2.5}, TypeError),
+        ({"metric": "auc"}, ValueError),
+    ):
+        with pytest.raises(error):
+            config_from_dict({"stability": raw})
+
+
 def test_interval_section_defaults() -> None:
     cfg = load_config()
     assert cfg.intervals.alpha == pytest.approx(0.1)
