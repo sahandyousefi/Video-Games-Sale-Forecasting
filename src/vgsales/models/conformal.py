@@ -211,6 +211,13 @@ class SplitConformalRegressor(RegressorMixin, BaseEstimator):
         """Absolute residuals of the calibration rows."""
         return np.abs(z - self.estimator_.predict(X))
 
+    def _fit_auxiliary(self, X: pd.DataFrame, z: np.ndarray) -> None:
+        """Fit further models on the proper training set.
+
+        Called by :meth:`fit` after :attr:`estimator_` is fitted and before
+        the calibration scores are computed; subclasses override it.
+        """
+
     def _calibrate(self, X: pd.DataFrame) -> None:
         """Estimate further calibration statistics from the calibration rows.
 
@@ -240,6 +247,7 @@ class SplitConformalRegressor(RegressorMixin, BaseEstimator):
         if z.shape != (len(X),) or not np.isfinite(z).all():
             raise ValueError(f"y must hold {len(X)} finite values")
         self.estimator_ = estimator.fit(X.iloc[train_idx], z[train_idx])
+        self._fit_auxiliary(X.iloc[train_idx], z[train_idx])
         scores = self._scores(X.iloc[cal_idx], z[cal_idx])
         self.scores_ = np.asarray(scores, dtype=np.float64)
         self.quantile_ = conformal_quantile(self.scores_, self.alpha)

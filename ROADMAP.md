@@ -25,7 +25,7 @@ release years that the model has not seen.
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
-|   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian and weighted conformal intervals, registries, series baselines
+|   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian, weighted and normalized conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports and their index
@@ -147,7 +147,7 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.2 Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, so that the interval width varies with the release (Lei et al., 2018).
+- [ ] 14.2b Register normalized intervals as the interval method `normalized` with its scale model, cross-fitting folds and floor in the `intervals` configuration, and report the spread of the scale and the share of floored rows of each fold.
 - [ ] 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
 - [ ] 14.4 Add a seed stability check that refits the seeded models with several seeds on the folds and reports the across-seed spread of fold scores and of holdout forecasts.
 - [ ] 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
@@ -241,3 +241,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-03: 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
 - [x] 2026-12-03: 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 - [x] 2026-12-04: 14.1 Add the continuous ranked probability score of a predictive distribution given by quantiles, as the mean pinball loss over a grid of levels, and of a Gaussian on the log scale, and the probability integral transform with a uniformity test.
+- [x] 2026-12-04: 14.2a Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, with cross-fitted residuals of the proper training set as the scale target and a floor on the scale, so that the interval width varies with the release (Lei et al., 2018).
