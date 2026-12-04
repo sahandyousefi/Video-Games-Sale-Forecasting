@@ -149,7 +149,7 @@ from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
     SYNTHETIC,
     coverage_pivot,
-    diagnostic_table,
+    diagnostic_sections,
     paired_tests,
     write_ablation_report,
     write_bundle_report,
@@ -926,10 +926,9 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     by_generation = coverage_table(results, platform_generation(X["console"]))
     print("\ncoverage by release year:")
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
-    diagnostics = diagnostic_table(results)
-    if diagnostics is not None:
-        print("\ncalibration weights by fold:")
-        print(diagnostics.to_string(index=False, float_format="{:.3f}".format))
+    for heading, _, rows in diagnostic_sections(results):
+        print(f"\n{heading.lower()} by fold:")
+        print(rows.to_string(index=False, float_format="{:.3f}".format))
     directory = _report_dir(args, config, source)
     if directory is not None:
         directory = Path(directory)

@@ -557,6 +557,12 @@ class IntervalConfig:
     1 - weighted_clip]``, and batches of fewer than ``weighted_min_batch``
     rows receive equal weights. The release year is not allowed as a
     classifier column because it separates the two sets by construction.
+    Normalized conformal intervals divide the calibration residuals by the
+    prediction of ``scale_model``, a registered model built with its
+    ``models.params`` and fitted on the absolute residuals of the point
+    model; the residuals are cross-fitted over ``scale_folds`` title folds,
+    or in-sample when it is None, and the scale is floored at
+    ``scale_floor`` times their mean.
     """
 
     alpha: float = 0.1
@@ -578,6 +584,9 @@ class IntervalConfig:
     weighted_C: float = 1.0
     weighted_clip: float = 0.01
     weighted_min_batch: int = 10
+    scale_model: str = "ridge"
+    scale_folds: int | None = 3
+    scale_floor: float = 0.05
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "methods", tuple(self.methods))
@@ -589,6 +598,7 @@ class IntervalConfig:
         assert_no_leakage(self.mondrian_by)
         _require_int("intervals.min_group_size", self.min_group_size, 1)
         self._check_weighted()
+        self._check_scale()
         if not self.methods:
             raise ValueError("intervals.methods must name at least one method")
         if len(set(self.methods)) != len(self.methods):
@@ -611,6 +621,18 @@ class IntervalConfig:
                 "levels follow from intervals.alpha"
             )
         object.__setattr__(self, "quantile_params", dict(self.quantile_params))
+
+    def _check_scale(self) -> None:
+        if not isinstance(self.scale_model, str) or not self.scale_model:
+            raise TypeError("intervals.scale_model must be a model name")
+        if self.scale_folds is not None:
+            _require_int("intervals.scale_folds", self.scale_folds, 2)
+        floor = self.scale_floor
+        if isinstance(floor, bool) or not isinstance(floor, int | float):
+            raise TypeError(f"intervals.scale_floor must be a number, got {floor!r}")
+        if not 0.0 < floor <= 1.0:
+            raise ValueError(f"intervals.scale_floor must lie in (0, 1], got {floor}")
+        object.__setattr__(self, "scale_floor", float(floor))
 
     def _check_weighted(self) -> None:
         categorical = tuple(self.weighted_categorical)

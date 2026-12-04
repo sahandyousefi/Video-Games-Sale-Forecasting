@@ -191,9 +191,10 @@ intervals:
   # intervals around point_model; mondrian: split conformal intervals with
   # one quantile per category of mondrian_by; weighted: split conformal
   # intervals with calibration scores weighted towards the forecast rows;
-  # cqr: conformalized quantile regression. The conformal methods calibrate
-  # on the last calibration_years of each training window. The reliability
-  # figure shows at most three methods.
+  # normalized: split conformal intervals whose width is proportional to a
+  # fitted residual scale; cqr: conformalized quantile regression. The
+  # conformal methods calibrate on the last calibration_years of each
+  # training window. The reliability figure shows at most three methods.
   methods: [quantile, conformal, cqr]
   # Keyword arguments of the LightGBM quantile models (gbm extras), one model
   # per quantile level alpha/2, 1/2 and 1 - alpha/2. Rounds are selected by
@@ -233,6 +234,13 @@ intervals:
   weighted_C: 1.0
   weighted_clip: 0.01
   weighted_min_batch: 10
+  # Scale model of the normalized method: a registered model with its
+  # models.params, fitted on the absolute residuals of point_model. The
+  # residuals are cross-fitted over scale_folds title folds (null: in-sample
+  # residuals), and the scale is floored at scale_floor times their mean.
+  scale_model: ridge
+  scale_folds: 3
+  scale_floor: 0.05
 
 explain:
   # Boosting models (gbm extras) fitted on all development years by

@@ -267,6 +267,11 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.weighted_C == 1.0
     assert cfg.intervals.weighted_clip == pytest.approx(0.01)
     assert cfg.intervals.weighted_min_batch == 10
+    assert cfg.intervals.scale_model == "ridge"
+    assert cfg.intervals.scale_folds == 3
+    assert cfg.intervals.scale_floor == pytest.approx(0.05)
+    in_sample = config_from_dict({"intervals": {"scale_folds": None}})
+    assert in_sample.intervals.scale_folds is None
     assert IntervalConfig().weighted_numeric == SHIFT_NUMERIC
     assert config_from_dict({"intervals": {"alpha": 0.2}}).intervals.alpha == 0.2
     custom = config_from_dict({"intervals": {"quantile_params": {"num_leaves": 15}}})
@@ -306,6 +311,12 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"weighted_clip": 0.5}}, ValueError),
         ({"intervals": {"weighted_min_batch": 0}}, ValueError),
         ({"intervals": {"weighted_min_batch": 1.5}}, TypeError),
+        ({"intervals": {"scale_model": ""}}, TypeError),
+        ({"intervals": {"scale_folds": 1}}, ValueError),
+        ({"intervals": {"scale_folds": 2.0}}, TypeError),
+        ({"intervals": {"scale_floor": 0}}, ValueError),
+        ({"intervals": {"scale_floor": 1.5}}, ValueError),
+        ({"intervals": {"scale_floor": "0.1"}}, TypeError),
     ],
 )
 def test_invalid_interval_section(raw: dict, error: type) -> None:

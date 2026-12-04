@@ -17,8 +17,8 @@ the selected half-life of each model (:mod:`vgsales.evaluation.recency`). The
 interval report holds the
 cross-validated interval scores of each method, their coverage by release
 year, by genre and by console generation (:mod:`vgsales.evaluation.interval_cv`,
-:mod:`vgsales.evaluation.coverage`), and the per-fold calibration weight
-diagnostics of weighted conformal intervals. The SHAP report holds the global TreeSHAP
+:mod:`vgsales.evaluation.coverage`), and the per-fold diagnostics of the
+weighted and normalized conformal intervals. The SHAP report holds the global TreeSHAP
 importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
 explanations of single rows (:mod:`vgsales.explain.local`) and, when
@@ -41,7 +41,7 @@ import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import pandas as pd
@@ -1215,6 +1215,34 @@ _DIAGNOSTIC_COLUMNS = {
     "n_calibration": ("Calibration rows", "{:.0f}"),
     "calibration_ess": ("Effective size", "{:.1f}"),
     "unbounded_share": ("Unbounded share", "{:.3f}"),
+    "scale_spread": ("Scale P90/P10", "{:.2f}"),
+    "floored_share": ("Floored share", "{:.3f}"),
+}
+
+DIAGNOSTIC_SECTIONS: Final = {
+    "weighted": (
+        "Calibration weights",
+        "Diagnostics of the weighted conformal intervals, with the validation "
+        "rows of each fold as the forecast batch. The effective size is the "
+        "Kish effective sample size of the calibration weights, (sum w)^2 / "
+        "sum w^2; a value far below the number of calibration rows means that "
+        "the weighted quantile rests on few rows. The unbounded share is the "
+        "share of validation rows whose weighted quantile is infinite; these "
+        "rows receive the largest calibration score, and the coverage "
+        "guarantee does not apply to them.",
+    ),
+    "normalized": (
+        "Interval scale",
+        "Diagnostics of the normalized conformal intervals, with the "
+        "validation rows of each fold as the forecast batch. Scale P90/P10 is "
+        "the ratio of the 90th to the 10th percentile of the fitted residual "
+        "scale over the validation rows, which is also the ratio of the "
+        "interval widths on the log(1 + sales) scale; 1 means a constant "
+        "width, as for the split conformal interval. The floored share is the "
+        "share of validation rows whose scale is at the floor, scale_floor "
+        "times the mean absolute training residual; these rows receive the "
+        "narrowest interval.",
+    ),
 }
 
 
@@ -1249,6 +1277,37 @@ def diagnostic_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame | 
             frame[column] = folds[column].to_numpy(dtype=np.float64)
         frames.append(frame)
     return pd.concat(frames, ignore_index=True) if frames else None
+
+
+def diagnostic_sections(
+    results: Mapping[str, IntervalCVResult],
+) -> list[tuple[str, str, pd.DataFrame]]:
+    """Split the per-fold diagnostics into one titled table per method.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+
+    Returns
+    -------
+    list of (str, str, pandas.DataFrame)
+        Heading, description and diagnostic rows of every method that reports
+        diagnostics, in the order of ``results``. Methods without an entry in
+        :data:`DIAGNOSTIC_SECTIONS` get a generic heading and no description.
+    """
+    table = diagnostic_table(results)
+    if table is None:
+        return []
+    sections = []
+    for name, result in results.items():
+        if not result.diagnostics:
+            continue
+        heading, text = DIAGNOSTIC_SECTIONS.get(name, (f"Diagnostics of {name}", ""))
+        columns = ["method", "fold", "validation years", *result.diagnostics]
+        rows = table.loc[table["method"] == name, columns].reset_index(drop=True)
+        sections.append((heading, text, rows))
+    return sections
 
 
 def _diagnostic_markdown(table: pd.DataFrame) -> str:
@@ -1298,6 +1357,19 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f" (point model: {settings['point_model']}; categories: {columns}; "
                 f"at least {settings.get('min_group_size')} calibration rows per "
                 "category, the pooled quantile otherwise)"
+            )
+        if method == "normalized" and settings.get("point_model"):
+            folds = settings.get("scale_folds")
+            residuals = (
+                f"absolute residuals cross-fitted over {folds} title folds"
+                if folds
+                else "in-sample absolute residuals"
+            )
+            summary += (
+                f" (point model: {settings['point_model']}; scale model: "
+                f"{settings.get('scale_model')}, fitted on {residuals}; scale "
+                f"floored at {settings.get('scale_floor')} times the mean "
+                "absolute residual)"
             )
         if method == "weighted" and settings.get("point_model"):
             columns = ", ".join(
@@ -1378,21 +1450,9 @@ def interval_markdown(
         "are sorted by pooled interval score on the log scale.",
         markdown_table(_interval_score_table(results)),
     ]
-    diagnostics = diagnostic_table(results)
-    if diagnostics is not None:
-        sections += [
-            "## Calibration weights",
-            "Diagnostics of the weighted conformal intervals, with the "
-            "validation rows of each fold as the forecast batch. The effective "
-            "size is the Kish effective sample size of the calibration "
-            "weights, (sum w)^2 / sum w^2; a value far below the number of "
-            "calibration rows means that the weighted quantile rests on few "
-            "rows. The unbounded share is the share of validation rows whose "
-            "weighted quantile is infinite; these rows receive the largest "
-            "calibration score, and the coverage guarantee does not apply to "
-            "them.",
-            _diagnostic_markdown(diagnostics),
-        ]
+    for heading, text, rows in diagnostic_sections(results):
+        sections += [f"## {heading}", *([text] if text else [])]
+        sections.append(_diagnostic_markdown(rows))
     sections += [
         "## Coverage by release year",
         "Out-of-fold coverage of each validation year. Rows of one release "

@@ -39,6 +39,7 @@ from vgsales.evaluation.reports import (
     coverage_pivot,
     cv_markdown,
     cv_record,
+    diagnostic_sections,
     diagnostic_table,
     interval_markdown,
     markdown_table,
@@ -64,6 +65,8 @@ from vgsales.models.forecasting import (
     ExponentialSmoothingForecaster,
     SeasonalNaiveForecaster,
 )
+from vgsales.models.normalized import DIAGNOSTICS as NORMALIZED_DIAGNOSTICS
+from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.weighted_conformal import DIAGNOSTICS, WeightedConformalRegressor
 
 
@@ -589,6 +592,45 @@ def test_interval_report_with_calibration_weights(setup, tmp_path: Path) -> None
         {"conformal": results["conformal"]}, by_year, by_genre, metadata
     )
     assert "## Calibration weights" not in plain
+
+
+def test_interval_report_sections_per_diagnostic_method(setup) -> None:
+    _, metadata = setup
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), load_config()
+    )
+    X, y = dataset.development()
+    ridge = make_pipeline(make_preprocessor(scale=True), Ridge())
+    models = {
+        "weighted": WeightedConformalRegressor(ridge, alpha=0.2),
+        "normalized": NormalizedConformalRegressor(
+            ridge, DummyRegressor(), alpha=0.2, scale_folds=None
+        ),
+    }
+    cv = ExpandingWindowSplit(n_splits=2, min_train_years=6)
+    results = compare_intervals(models, X, y, cv, alpha=0.2)
+    sections = diagnostic_sections(results)
+    assert [heading for heading, _, _ in sections] == [
+        "Calibration weights",
+        "Interval scale",
+    ]
+    rows = sections[1][2]
+    assert list(rows.columns) == [
+        "method",
+        "fold",
+        "validation years",
+        *NORMALIZED_DIAGNOSTICS,
+    ]
+    # A constant scale model gives intervals of constant width.
+    np.testing.assert_allclose(rows["scale_spread"], 1.0)
+    assert diagnostic_sections({}) == []
+    by_year = coverage_table(results, X["release_year"])
+    by_genre = coverage_table(results, X["genre"])
+    markdown = interval_markdown(results, by_year, by_genre, metadata)
+    scale = markdown.split("## Interval scale")[1]
+    assert "| method | fold | validation years | Scale P90/P10 | Floored share |" in (
+        scale
+    )
 
 
 def test_challenge_report(setup, tmp_path: Path) -> None:

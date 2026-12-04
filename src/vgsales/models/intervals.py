@@ -18,6 +18,10 @@ all methods can be cross-validated on identical folds by
   calibration scores weighted by the estimated likelihood ratio of the
   forecast batch against the calibration rows, from the classifier settings
   ``intervals.weighted_*`` (:mod:`vgsales.models.weighted_conformal`).
+- ``normalized``: split conformal intervals around the same point model with
+  calibration residuals divided by the prediction of
+  ``intervals.scale_model``, fitted on the absolute residuals of the point
+  model (:mod:`vgsales.models.normalized`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -35,6 +39,7 @@ from vgsales.models.conformal import (
     SplitConformalRegressor,
 )
 from vgsales.models.mondrian import MondrianConformalRegressor
+from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import make_quantile_interval
 from vgsales.models.registry import make_model, missing_dependency
 from vgsales.models.weighted_conformal import (
@@ -42,8 +47,15 @@ from vgsales.models.weighted_conformal import (
     make_domain_classifier,
 )
 
-INTERVAL_METHODS: Final = ("quantile", "conformal", "mondrian", "weighted", "cqr")
-POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted")
+INTERVAL_METHODS: Final = (
+    "quantile",
+    "conformal",
+    "mondrian",
+    "weighted",
+    "normalized",
+    "cqr",
+)
+POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted", "normalized")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
     "1 - alpha/2, fitted on all training years",
@@ -54,6 +66,9 @@ METHOD_SUMMARIES: Final = {
     "weighted": "split conformal interval around the point model with "
     "calibration scores weighted by the estimated likelihood ratio of the "
     "forecast rows, calibrated on the latest training years",
+    "normalized": "split conformal interval around the point model whose width "
+    "is proportional to a fitted model of the absolute residual, calibrated on "
+    "the latest training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -72,9 +87,13 @@ def interval_dependency(method: str, config: Config) -> str | None:
     Raises
     ------
     ValueError
-        If ``method`` is unknown or the point model is not registered.
+        If ``method`` is unknown or the point or scale model is not registered.
     """
     _check_method(method)
+    if method == "normalized":
+        return missing_dependency(config.intervals.point_model) or (
+            missing_dependency(config.intervals.scale_model)
+        )
     if method in POINT_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model)
     return missing_dependency("lightgbm")
@@ -135,6 +154,15 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             classifier=classifier,
             clip=settings.weighted_clip,
             min_batch=settings.weighted_min_batch,
+        )
+    if method == "normalized":
+        return NormalizedConformalRegressor(
+            make_model(settings.point_model, config),
+            make_model(settings.scale_model, config),
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            scale_folds=settings.scale_folds,
+            scale_floor=settings.scale_floor,
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     quantile = make_quantile_interval(settings.alpha, config.features, **params)

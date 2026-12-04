@@ -560,6 +560,35 @@ def test_intervals_report_the_calibration_weights(
     assert "batches under 20 rows weighted equally" in markdown
 
 
+def test_intervals_report_the_normalized_scale(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "normalized.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: group_median\n"
+        "  scale_folds: 2\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "normalized", "weighted"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "interval scale by fold:" in out
+    assert "calibration weights by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    folds = record["methods"]["normalized"]["per_fold"]
+    assert all(fold["scale_spread"] >= 1 for fold in folds)
+    assert all(0 <= fold["floored_share"] <= 1 for fold in folds)
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Interval scale" in markdown
+    assert "scale model: group_median, fitted on absolute residuals " in markdown
+    assert "cross-fitted over 2 title folds" in markdown
+    scale = markdown.split("## Interval scale")[1].split("## ")[0]
+    assert "Scale P90/P10" in scale and "Effective size" not in scale
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_skip_the_figure_beyond_three_methods(
     interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

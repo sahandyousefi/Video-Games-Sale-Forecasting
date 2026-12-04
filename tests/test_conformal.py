@@ -24,6 +24,7 @@ from vgsales.models.intervals import (
     make_interval_model,
 )
 from vgsales.models.mondrian import MondrianConformalRegressor
+from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, predict_sales_interval
 from vgsales.models.registry import is_available
 from vgsales.models.target import with_target_transform
@@ -244,7 +245,14 @@ def test_conformal_intervals_on_the_folds(dataset) -> None:
 
 def test_interval_methods_registry() -> None:
     config = load_config()
-    assert INTERVAL_METHODS == ("quantile", "conformal", "mondrian", "weighted", "cqr")
+    assert INTERVAL_METHODS == (
+        "quantile",
+        "conformal",
+        "mondrian",
+        "weighted",
+        "normalized",
+        "cqr",
+    )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
     ridge = config_from_dict({"intervals": {"point_model": "ridge"}})
     assert interval_dependency("conformal", ridge) is None
@@ -283,6 +291,14 @@ def test_interval_methods_registry() -> None:
         ["critic_score"],
     ]
     assert weighted.classifier.steps[-1][1].C == 0.5
+    settings = {"point_model": "ridge", "scale_folds": None, "scale_floor": 0.2}
+    normalized_config = config_from_dict({"intervals": settings})
+    assert interval_dependency("normalized", normalized_config) is None
+    normalized = make_interval_model("normalized", normalized_config)
+    assert isinstance(normalized, NormalizedConformalRegressor)
+    assert (normalized.scale_folds, normalized.scale_floor) == (None, 0.2)
+    assert type(normalized.scale_estimator.steps[-1][1]).__name__ == "Ridge"
+    assert normalized.alpha == normalized_config.intervals.alpha
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
@@ -312,4 +328,31 @@ def test_cqr_with_lightgbm_quantiles_on_the_folds(dataset) -> None:
     frame = result.predictions
     assert (frame["lower"] <= frame["y_pred"] + 1e-9).all()
     assert (frame["y_pred"] <= frame["upper"] + 1e-9).all()
+    assert 0.0 < result.summary().loc["pooled", "coverage"] <= 1.0
+
+
+def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
+    config = config_from_dict(
+        {"intervals": {"point_model": "ridge", "scale_model": "lightgbm"}}
+    )
+    monkeypatch.setattr(
+        "vgsales.models.intervals.missing_dependency",
+        lambda name: "lightgbm is not installed" if name == "lightgbm" else None,
+    )
+    assert interval_dependency("conformal", config) is None
+    assert interval_dependency("normalized", config) == "lightgbm is not installed"
+    with pytest.raises(ImportError, match="normalized"):
+        make_interval_model("normalized", config)
+
+
+def test_normalized_intervals_on_the_folds(dataset) -> None:
+    X, y = dataset.development()
+    config = config_from_dict({"intervals": {"point_model": "ridge"}})
+    model = make_interval_model("normalized", config)
+    splitter = ExpandingWindowSplit(n_splits=3, min_train_years=6)
+    result = cross_validate_intervals(model, X, y, splitter, alpha=0.1)
+    assert result.diagnostics == ("scale_spread", "floored_share")
+    folds = result.per_fold
+    assert (folds["scale_spread"] >= 1.0).all()
+    assert folds["floored_share"].between(0.0, 1.0).all()
     assert 0.0 < result.summary().loc["pooled", "coverage"] <= 1.0
