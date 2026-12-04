@@ -28,7 +28,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian, weighted and normalized conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -147,7 +147,7 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.4 Add a seed stability check that refits the seeded models with several seeds on the folds and reports the across-seed spread of fold scores and of holdout forecasts.
+- [ ] 14.4b Add a `stability` configuration section and a `vgsales seeds` command that runs the check for the seeded models and writes a report.
 - [ ] 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
 - [ ] 14.6 Let the bundle serve the configured interval method (split, Mondrian or normalized conformal) and record the method in the bundle summary and the service response.
 - [ ] 14.7 Add optional monotone constraints for the boosting models, with the critic score as an increasing input, and compare constrained and unconstrained fits on the folds.
@@ -242,3 +242,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-04: 14.2a Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, with cross-fitted residuals of the proper training set as the scale target and a floor on the scale, so that the interval width varies with the release (Lei et al., 2018).
 - [x] 2026-12-04: 14.2b Register normalized intervals as the interval method `normalized` with its scale model, cross-fitting folds and floor in the `intervals` configuration, and report the spread of the scale and the share of floored rows of each fold.
 - [x] 2026-12-04: 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
+- [x] 2026-12-04: 14.4a Add a seed stability check that refits a model with several seeds on identical folds and on the development years, and summarises the across-seed spread of fold scores and of holdout forecasts.
