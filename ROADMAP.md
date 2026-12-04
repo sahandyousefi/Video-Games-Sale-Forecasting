@@ -28,7 +28,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian and weighted conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, feature group ablation, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -147,7 +147,6 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.1 Add the continuous ranked probability score of a predictive distribution given by quantiles, as the mean pinball loss over a grid of levels, and of a Gaussian on the log scale, and the probability integral transform with a uniformity test.
 - [ ] 14.2 Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, so that the interval width varies with the release (Lei et al., 2018).
 - [ ] 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
 - [ ] 14.4 Add a seed stability check that refits the seeded models with several seeds on the folds and reports the across-seed spread of fold scores and of holdout forecasts.
@@ -241,3 +240,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-03: 13.6 Add a `vgsales ablation` command that refits a model without each feature group, including a launch-day variant without the critic score and the platform footprint.
 - [x] 2026-12-03: 13.7 Add a `make reproduce` target that runs the full pipeline in order and writes an index of the generated reports.
 - [x] 2026-12-03: 13.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+- [x] 2026-12-04: 14.1 Add the continuous ranked probability score of a predictive distribution given by quantiles, as the mean pinball loss over a grid of levels, and of a Gaussian on the log scale, and the probability integral transform with a uniformity test.
