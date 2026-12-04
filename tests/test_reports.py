@@ -22,7 +22,7 @@ from vgsales.evaluation.ablation import (
 from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_table
 from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
-from vgsales.evaluation.interval_cv import compare_intervals
+from vgsales.evaluation.interval_cv import compare_intervals, pit_table
 from vgsales.evaluation.reports import (
     CV_JSON,
     CV_MARKDOWN,
@@ -43,6 +43,7 @@ from vgsales.evaluation.reports import (
     diagnostic_table,
     interval_markdown,
     markdown_table,
+    pit_summary,
     series_markdown,
     shap_markdown,
     to_jsonable,
@@ -310,6 +311,29 @@ def test_coverage_pivot(interval_setup) -> None:
     assert np.allclose(wide["conformal"], first["coverage"])
 
 
+def test_pit_summary(interval_setup) -> None:
+    results, _, _, _ = interval_setup
+    summary = pit_summary(pit_table(results))
+    assert list(summary.index) == ["conformal", "wide", "expected"]
+    assert list(summary.columns) == [
+        "[0, 0.1)",
+        "[0.1, 0.5)",
+        "[0.5, 0.9)",
+        "[0.9, 1]",
+        "chi_square",
+        "p_value",
+    ]
+    shares = summary.iloc[:, :4]
+    np.testing.assert_allclose(shares.sum(axis=1), 1.0)
+    np.testing.assert_allclose(shares.loc["expected"], [0.1, 0.4, 0.4, 0.1])
+    assert np.isnan(summary.loc["expected", "p_value"])
+    histogram = results["wide"].pit_histogram()
+    np.testing.assert_allclose(shares.loc["wide"], histogram["share"])
+    assert summary.loc["wide", "p_value"] == pytest.approx(
+        results["wide"].pit_test()["p_value"]
+    )
+
+
 def test_interval_report(interval_setup, tmp_path: Path) -> None:
     results, by_year, by_genre, metadata = interval_setup
     metadata = {**metadata, "figure": "figures/interval_coverage.png"}
@@ -336,11 +360,21 @@ def test_interval_report(interval_setup, tmp_path: Path) -> None:
         "## Methods",
         "## Folds",
         "## Scores",
+        "## Probabilistic calibration",
         "## Coverage by release year",
         "## Coverage by genre",
         "## Reliability figure",
     ):
         assert heading in markdown
+    assert "| CRPS3 log pooled |" in markdown
+    assert "| method | [0, 0.1) | [0.1, 0.5) | [0.5, 0.9) | [0.9, 1] |" in markdown
+    assert "| Expected | 0.100 | 0.400 | 0.400 | 0.100 |  |  |" in markdown
+    pit = record["methods"]["conformal"]["pit"]
+    assert [row["expected"] for row in pit["histogram"]] == pytest.approx(
+        [0.1, 0.4, 0.4, 0.1]
+    )
+    assert pit["test"]["dof"] == 3
+    assert "crps3_log" in record["methods"]["conformal"]["summary"]["pooled"]
     assert "nominal level 80% (alpha = 0.2)" in markdown
     assert "- conformal: split conformal interval" in markdown
     assert "(point model: lightgbm)" in markdown

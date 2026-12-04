@@ -16,6 +16,32 @@ quantity the nominal level :math:`1 - \alpha` refers to under
 exchangeability; the per-fold values show how it varies from one block of
 release years to the next.
 
+Every method also defines three quantiles of the sales of a row: the
+bounds :math:`l_i` and :math:`u_i` at the levels :math:`\alpha / 2` and
+:math:`1 - \alpha / 2`, and the point prediction :math:`\hat y_i`, taken
+as the median. For quantile regression it is the estimated median; for the
+conformal methods it is the back-transformed prediction of a model fitted
+with squared error on the modelling scale, which is the median when the
+residuals are symmetric there. The three quantiles are scored by the
+approximation :math:`\mathrm{CRPS}_3` of the continuous ranked probability
+score of :mod:`vgsales.evaluation.probabilistic` (``crps3_log`` on the
+``log1p`` scale, ``crps3`` in millions of units). It equals the weighted
+interval score of Bracher et al. (2021) with one interval,
+
+.. math::
+
+    \mathrm{CRPS}_3 = \frac{2}{3} \left( \frac{1}{2} |y - \hat y|
+        + \frac{\alpha}{2} S_\alpha(l, u; y) \right),
+
+so it adds the absolute error of the median to the interval score. The
+pooled out-of-fold rows also give the PIT histogram of the three quantiles
+(:meth:`IntervalCVResult.pit_histogram`): the shares of observations below
+:math:`l_i`, between :math:`l_i` and :math:`\hat y_i`, between
+:math:`\hat y_i` and :math:`u_i`, and above :math:`u_i`, against the shares
+:math:`\alpha / 2`, :math:`(1 - \alpha) / 2`, :math:`(1 - \alpha) / 2` and
+:math:`\alpha / 2` expected under calibration, with a chi-square test.
+The two middle bins separate a biased median from a miscalibrated width.
+
 Interval models that expose ``interval_diagnostics(X)``, such as
 :class:`vgsales.models.weighted_conformal.WeightedConformalRegressor`, are
 asked for it with the validation rows of each fold as the forecast batch.
@@ -49,9 +75,15 @@ from vgsales.evaluation.cv import (
 )
 from vgsales.evaluation.intervals import INTERVAL_METRICS, interval_metrics
 from vgsales.evaluation.metrics import regression_metrics
-from vgsales.models.quantile import predict_sales_interval
+from vgsales.evaluation.probabilistic import (
+    chi_square_uniformity,
+    quantile_crps_metrics,
+    quantile_pit_histogram,
+)
+from vgsales.models.quantile import interval_levels, predict_sales_interval
 
 POINT_METRICS: Final = ("rmsle", "mae_log")
+CRPS_METRICS: Final = ("crps3_log", "crps3")
 PRIMARY_INTERVAL_METRIC: Final = "interval_score_log"
 PREDICTION_COLUMNS: Final = (FOLD_COLUMN, "y_true", "y_pred", "lower", "upper")
 
@@ -89,7 +121,8 @@ class IntervalCVResult:
     @property
     def point_metrics(self) -> tuple[str, ...]:
         """Names of the point metric columns."""
-        return tuple(m for m in self.metrics if m not in INTERVAL_METRICS)
+        distributional = (*INTERVAL_METRICS, *CRPS_METRICS)
+        return tuple(m for m in self.metrics if m not in distributional)
 
     def pooled(self) -> dict[str, float]:
         """Metrics of all out-of-fold intervals and predictions together."""
@@ -97,6 +130,16 @@ class IntervalCVResult:
         scores = interval_metrics(
             frame["y_true"], frame["lower"], frame["upper"], self.alpha
         )
+        if set(CRPS_METRICS) <= set(self.metrics):
+            scores.update(
+                crps3_metrics(
+                    frame["y_true"],
+                    frame["y_pred"],
+                    frame["lower"],
+                    frame["upper"],
+                    self.alpha,
+                )
+            )
         if self.point_metrics:
             scores.update(
                 regression_metrics(frame["y_true"], frame["y_pred"], self.point_metrics)
@@ -123,6 +166,58 @@ class IntervalCVResult:
             }
         ).T
         return table.loc[list(AGGREGATE_ROWS), list(self.metrics)]
+
+    def pit_histogram(self) -> pd.DataFrame:
+        """PIT histogram of the pooled out-of-fold quantiles.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Four bins bounded by the levels :math:`\\alpha / 2`, 1/2 and
+            :math:`1 - \\alpha / 2`, with the columns of
+            :data:`vgsales.evaluation.probabilistic.HISTOGRAM_COLUMNS`.
+        """
+        frame = self.predictions
+        quantiles = np.column_stack([frame["lower"], frame["y_pred"], frame["upper"]])
+        return quantile_pit_histogram(
+            frame["y_true"], quantiles, interval_levels(self.alpha)
+        )
+
+    def pit_test(self) -> dict[str, float]:
+        """Chi-square test of the PIT histogram against its expected shares."""
+        return chi_square_uniformity(self.pit_histogram())
+
+
+def crps3_metrics(
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    lower: ArrayLike,
+    upper: ArrayLike,
+    alpha: float,
+) -> dict[str, float]:
+    """Three-quantile CRPS of a median and a central interval on both scales.
+
+    Parameters
+    ----------
+    y_true : array-like of float
+        Observed sales on the original scale.
+    y_pred : array-like of float
+        Point predictions, taken as the median, on the original scale.
+    lower, upper : array-like of float
+        Bounds of the central ``1 - alpha`` intervals on the original scale.
+    alpha : float
+        Nominal miscoverage in (0, 1).
+
+    Returns
+    -------
+    dict of str to float
+        Values of :data:`CRPS_METRICS`, in that order.
+    """
+    quantiles = np.column_stack(
+        [np.asarray(v, dtype=np.float64) for v in (lower, y_pred, upper)]
+    )
+    scores = quantile_crps_metrics(y_true, quantiles, interval_levels(alpha))
+    return dict(zip(CRPS_METRICS, scores.values(), strict=True))
 
 
 def check_alpha(alpha: float) -> float:
@@ -191,6 +286,7 @@ def _score_fold(
     point_metrics: tuple[str, ...],
 ) -> dict[str, float]:
     scores = interval_metrics(y_true, lower, upper, alpha)
+    scores.update(crps3_metrics(y_true, y_pred, lower, upper, alpha))
     if point_metrics:
         scores.update(regression_metrics(y_true, y_pred, point_metrics))
     return scores
@@ -283,7 +379,7 @@ def cross_validate_intervals(
         per_fold=per_fold,
         predictions=pd.concat(predictions),
         alpha=alpha,
-        metrics=(*INTERVAL_METRICS, *point_metrics),
+        metrics=(*INTERVAL_METRICS, *CRPS_METRICS, *point_metrics),
         diagnostics=tuple(diagnostics),
     )
 
@@ -374,3 +470,31 @@ def interval_comparison_table(results: Mapping[str, IntervalCVResult]) -> pd.Dat
     table = pd.DataFrame.from_dict(rows, orient="index")
     table.index.name = "method"
     return table.sort_values(f"{PRIMARY_INTERVAL_METRIC}_pooled")
+
+
+def pit_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame:
+    """Stack the PIT histograms of several methods.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``method`` and those of
+        :data:`vgsales.evaluation.probabilistic.HISTOGRAM_COLUMNS`, four rows
+        per method, followed by the ``statistic``, ``dof`` and ``p_value`` of
+        the method's chi-square test.
+    """
+    frames = []
+    for name, result in results.items():
+        histogram = result.pit_histogram()
+        test = chi_square_uniformity(histogram)
+        frame = histogram.assign(**test)
+        frame.insert(0, "method", name)
+        frames.append(frame)
+    if not frames:
+        raise ValueError("results must not be empty")
+    return pd.concat(frames, ignore_index=True)

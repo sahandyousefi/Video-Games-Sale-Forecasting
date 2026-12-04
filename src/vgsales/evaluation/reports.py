@@ -53,7 +53,11 @@ from vgsales.evaluation.bootstrap import (
 )
 from vgsales.evaluation.coverage import METHOD_COLUMN
 from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
-from vgsales.evaluation.interval_cv import IntervalCVResult, interval_comparison_table
+from vgsales.evaluation.interval_cv import (
+    IntervalCVResult,
+    interval_comparison_table,
+    pit_table,
+)
 from vgsales.evaluation.metrics import GREATER_IS_BETTER, PRIMARY_METRIC
 from vgsales.evaluation.retransform import has_smearing, retransformation_table
 from vgsales.evaluation.rolling import RollingResult, paired_origin_tests
@@ -1192,6 +1196,8 @@ _INTERVAL_COLUMNS = (
     ("width_log", "Width log"),
     ("interval_score_log", "Interval score log"),
     ("interval_score", "Interval score"),
+    ("crps3_log", "CRPS3 log"),
+    ("crps3", "CRPS3"),
     ("rmsle", "RMSLE"),
 )
 
@@ -1395,6 +1401,57 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
     return lines
 
 
+def _bin_label(lower: float, upper: float) -> str:
+    return f"[{lower:g}, {upper:g}]" if upper >= 1.0 else f"[{lower:g}, {upper:g})"
+
+
+def pit_summary(table: pd.DataFrame) -> pd.DataFrame:
+    """Arrange stacked PIT histograms with one row per method.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Output of :func:`vgsales.evaluation.interval_cv.pit_table`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by method, followed by the row ``expected``; one share
+        column per bin, labelled by its levels, and the columns
+        ``chi_square`` and ``p_value`` (NaN for ``expected``).
+    """
+    labels = [
+        _bin_label(lo, hi)
+        for lo, hi in zip(table["lower"], table["upper"], strict=True)
+    ]
+    frame = table.assign(bin=labels)
+    order = list(dict.fromkeys(labels))
+    shares = frame.pivot(index="method", columns="bin", values="share")
+    methods = list(dict.fromkeys(frame["method"]))
+    out = shares.loc[methods, order]
+    tests = frame.drop_duplicates("method").set_index("method")
+    out["chi_square"] = tests.loc[methods, "statistic"]
+    out["p_value"] = tests.loc[methods, "p_value"]
+    first = frame[frame["method"] == methods[0]]
+    expected = dict(zip(first["bin"], first["expected"], strict=True))
+    out.loc["expected"] = [*(expected[label] for label in order), np.nan, np.nan]
+    out.index.name = "method"
+    out.columns.name = None
+    return out
+
+
+def _pit_markdown(summary: pd.DataFrame) -> pd.DataFrame:
+    out = pd.DataFrame(index=summary.index)
+    for column in summary.columns[:-2]:
+        out[column] = [f"{v:.3f}" for v in summary[column]]
+    out["Chi-square"] = [
+        "" if np.isnan(v) else f"{v:.1f}" for v in summary["chi_square"]
+    ]
+    out["p-value"] = ["" if np.isnan(v) else f"{v:.3g}" for v in summary["p_value"]]
+    out = out.rename(index={"expected": "Expected"})
+    return out
+
+
 def interval_markdown(
     results: Mapping[str, IntervalCVResult],
     by_year: pd.DataFrame,
@@ -1446,9 +1503,25 @@ def interval_markdown(
         "scale. The interval score (Gneiting and Raftery, 2007) adds to the "
         "width a penalty of 2/alpha times the distance of each miss; it is "
         "given on the log(1 + sales) scale and in millions of units, and lower "
-        "is better. RMSLE scores the point prediction of each method. Methods "
-        "are sorted by pooled interval score on the log scale.",
+        "is better. CRPS3 approximates the continuous ranked probability score "
+        "by the three quantiles of each method, the interval bounds and the "
+        "point prediction taken as the median; it equals the weighted interval "
+        "score with one interval (Bracher et al., 2021), which adds the "
+        "absolute error of the median to the interval score. RMSLE scores the "
+        "point prediction of each method. Methods are sorted by pooled "
+        "interval score on the log scale.",
         markdown_table(_interval_score_table(results)),
+        "## Probabilistic calibration",
+        "Probability integral transform (PIT) of the pooled out-of-fold rows. "
+        "The three quantiles of a row divide the levels into four bins, and "
+        "each column gives the share of observations in a bin; under "
+        "calibration the shares equal the widths of the bins (Expected row). "
+        "Too many observations in the outer bins mean that the intervals are "
+        "too narrow; unequal shares in the middle bins mean that the median "
+        "is biased. Pearson's chi-square statistic has 3 degrees of freedom. "
+        "It treats rows as independent, which titles of one release year are "
+        "not, so the p-value is approximate.",
+        markdown_table(_pit_markdown(pit_summary(pit_table(results)))),
     ]
     for heading, text, rows in diagnostic_sections(results):
         sections += [f"## {heading}", *([text] if text else [])]
@@ -1494,6 +1567,10 @@ def interval_record(
             "summary": result.summary().to_dict(orient="index"),
             "per_fold": result.per_fold.to_dict(orient="records"),
             "diagnostics": list(result.diagnostics),
+            "pit": {
+                "histogram": result.pit_histogram().to_dict(orient="records"),
+                "test": result.pit_test(),
+            },
         }
         for name, result in results.items()
     }

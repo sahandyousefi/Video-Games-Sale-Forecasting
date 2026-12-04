@@ -470,6 +470,7 @@ def test_intervals_compares_methods_and_writes_reports(
     assert "skipped quantile: lightgbm is not installed" in out
     assert "cross-validated central 90% intervals" in out
     assert "coverage by release year:" in out
+    assert "PIT shares of the pooled out-of-fold rows:" in out
     folds = out.split("folds:")[1].split("cross-validated")[0]
     assert len(folds.strip().splitlines()) == 1 + 3
 
@@ -478,6 +479,8 @@ def test_intervals_compares_methods_and_writes_reports(
     assert record["metadata"]["skipped_models"] == ["quantile"]
     markdown = (reports / "interval_comparison.md").read_text("utf-8")
     assert "not evaluated" in markdown
+    assert "## Probabilistic calibration" in markdown
+    assert record["methods"]["conformal"]["pit"]["test"]["dof"] == 3
     has_figure = original("matplotlib") is not None
     assert (reports / "figures" / "interval_coverage.png").is_file() == has_figure
     assert ("## Reliability figure" in markdown) == has_figure

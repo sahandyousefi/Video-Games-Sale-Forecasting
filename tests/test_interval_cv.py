@@ -10,14 +10,22 @@ from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.evaluation.cv import FOLD_KEYS
 from vgsales.evaluation.interval_cv import (
+    CRPS_METRICS,
     POINT_METRICS,
     PREDICTION_COLUMNS,
     IntervalCVResult,
     compare_intervals,
     cross_validate_intervals,
+    crps3_metrics,
     interval_comparison_table,
+    pit_table,
 )
-from vgsales.evaluation.intervals import INTERVAL_METRICS, interval_metrics
+from vgsales.evaluation.intervals import (
+    INTERVAL_METRICS,
+    interval_metrics,
+    interval_score,
+)
+from vgsales.evaluation.probabilistic import HISTOGRAM_COLUMNS
 from vgsales.models.quantile import QuantileIntervalRegressor, make_quantile_interval
 from vgsales.models.registry import is_available
 
@@ -62,7 +70,7 @@ def result(data, splitter) -> IntervalCVResult:
 
 def test_per_fold_table(result: IntervalCVResult) -> None:
     assert len(result.per_fold) == 3
-    assert result.metrics == (*INTERVAL_METRICS, *POINT_METRICS)
+    assert result.metrics == (*INTERVAL_METRICS, *CRPS_METRICS, *POINT_METRICS)
     assert result.point_metrics == POINT_METRICS
     for column in (*FOLD_KEYS, "fit_seconds", *result.metrics):
         assert column in result.per_fold.columns
@@ -101,6 +109,11 @@ def test_summary_pools_the_out_of_fold_intervals(result: IntervalCVResult) -> No
     assert list(summary.columns) == list(result.metrics)
     frame = result.predictions
     pooled = interval_metrics(frame["y_true"], frame["lower"], frame["upper"], 0.1)
+    pooled.update(
+        crps3_metrics(
+            frame["y_true"], frame["y_pred"], frame["lower"], frame["upper"], 0.1
+        )
+    )
     for name, value in pooled.items():
         assert summary.loc["pooled", name] == pytest.approx(value)
     # Lower bounds below zero sales are clipped, which can only narrow the band.
@@ -108,6 +121,68 @@ def test_summary_pools_the_out_of_fold_intervals(result: IntervalCVResult) -> No
     assert summary.loc["mean", "coverage"] == pytest.approx(
         result.per_fold["coverage"].mean()
     )
+
+
+def test_crps3_is_the_weighted_interval_score() -> None:
+    rng = np.random.default_rng(5)
+    y = rng.lognormal(size=400)
+    median = y * rng.lognormal(sigma=0.4, size=400)
+    lower = median * rng.uniform(0.2, 1.0, 400)
+    upper = median * rng.uniform(1.0, 4.0, 400)
+    alpha = 0.2
+    scores = crps3_metrics(y, median, lower, upper, alpha)
+    assert tuple(scores) == CRPS_METRICS
+    wis = (2 / 3) * (
+        0.5 * np.mean(np.abs(y - median))
+        + (alpha / 2) * interval_score(y, lower, upper, alpha)
+    )
+    assert scores["crps3"] == pytest.approx(wis)
+    log_wis = (2 / 3) * (
+        0.5 * np.mean(np.abs(np.log1p(y) - np.log1p(median)))
+        + (alpha / 2)
+        * interval_score(np.log1p(y), np.log1p(lower), np.log1p(upper), alpha)
+    )
+    assert scores["crps3_log"] == pytest.approx(log_wis)
+
+
+def test_pit_histogram_of_the_pooled_quantiles(result: IntervalCVResult) -> None:
+    histogram = result.pit_histogram()
+    assert tuple(histogram.columns) == HISTOGRAM_COLUMNS
+    np.testing.assert_allclose(histogram["expected"], [0.05, 0.45, 0.45, 0.05])
+    frame = result.predictions
+    assert histogram["count"].sum() == len(frame)
+    assert histogram["share"].iloc[0] == pytest.approx(
+        np.mean(frame["y_true"] <= frame["lower"])
+    )
+    summary = result.summary()
+    assert histogram["share"].iloc[-1] == pytest.approx(summary.loc["pooled", "above"])
+    test = result.pit_test()
+    assert test["dof"] == 3
+    assert 0.0 <= test["p_value"] <= 1.0
+
+
+def test_pit_table_stacks_the_methods(data, splitter) -> None:
+    X, y = data
+    models = {"narrow": MedianBand(half_width=0.1), "wide": MedianBand(half_width=3.0)}
+    results = compare_intervals(models, X, y, splitter, alpha=0.1)
+    table = pit_table(results)
+    assert list(table.columns) == [
+        "method",
+        *HISTOGRAM_COLUMNS,
+        "statistic",
+        "dof",
+        "p_value",
+    ]
+    assert table["method"].tolist() == ["narrow"] * 4 + ["wide"] * 4
+    narrow = table[table["method"] == "narrow"]
+    wide = table[table["method"] == "wide"]
+    # The narrow band leaves too many observations in the outer bins, the wide
+    # band too few.
+    assert narrow["share"].iloc[[0, 3]].sum() > 0.1
+    assert wide["share"].iloc[[0, 3]].sum() < 0.1
+    assert narrow["p_value"].iloc[0] < 1e-6
+    with pytest.raises(ValueError, match="must not be empty"):
+        pit_table({})
 
 
 def test_interval_model_is_checked(data, splitter) -> None:

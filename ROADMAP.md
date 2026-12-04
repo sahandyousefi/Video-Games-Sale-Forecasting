@@ -147,7 +147,6 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.
 - [ ] 14.4 Add a seed stability check that refits the seeded models with several seeds on the folds and reports the across-seed spread of fold scores and of holdout forecasts.
 - [ ] 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
 - [ ] 14.6 Let the bundle serve the configured interval method (split, Mondrian or normalized conformal) and record the method in the bundle summary and the service response.
@@ -242,3 +241,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-04: 14.1 Add the continuous ranked probability score of a predictive distribution given by quantiles, as the mean pinball loss over a grid of levels, and of a Gaussian on the log scale, and the probability integral transform with a uniformity test.
 - [x] 2026-12-04: 14.2a Add normalized split conformal intervals whose scores divide the absolute residual by a fitted model of its scale, with cross-fitted residuals of the proper training set as the scale target and a floor on the scale, so that the interval width varies with the release (Lei et al., 2018).
 - [x] 2026-12-04: 14.2b Register normalized intervals as the interval method `normalized` with its scale model, cross-fitting folds and floor in the `intervals` configuration, and report the spread of the scale and the share of floored rows of each fold.
+- [x] 2026-12-04: 14.3 Report the CRPS of the quantile-based methods and PIT histograms of the interval methods in `vgsales intervals`.

@@ -141,7 +141,11 @@ from vgsales.evaluation.coverage import (
     plot_coverage_reliability,
 )
 from vgsales.evaluation.cv import compare_models, comparison_table
-from vgsales.evaluation.interval_cv import compare_intervals, interval_comparison_table
+from vgsales.evaluation.interval_cv import (
+    compare_intervals,
+    interval_comparison_table,
+    pit_table,
+)
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
@@ -151,6 +155,7 @@ from vgsales.evaluation.reports import (
     coverage_pivot,
     diagnostic_sections,
     paired_tests,
+    pit_summary,
     write_ablation_report,
     write_bundle_report,
     write_challenge_report,
@@ -238,6 +243,7 @@ INTERVAL_SUMMARY = (
     "width_log",
     "interval_score_log",
     "interval_score",
+    "crps3_log",
     "rmsle",
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
@@ -926,6 +932,8 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     by_generation = coverage_table(results, platform_generation(X["console"]))
     print("\ncoverage by release year:")
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
+    print("\nPIT shares of the pooled out-of-fold rows:")
+    print(pit_summary(pit_table(results)).to_string(float_format="{:.3f}".format))
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))
