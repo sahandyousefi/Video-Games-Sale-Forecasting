@@ -148,7 +148,7 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.6 Let the bundle serve the configured interval method (split, Mondrian or normalized conformal) and record the method in the bundle summary and the service response.
+- [ ] 14.6b Report the interval method in the service responses, with the calibration applied to each forecast: the Mondrian category and whether it has its own quantile, or the normalized scale.
 - [ ] 14.7 Add optional monotone constraints for the boosting models, with the critic score as an increasing input, and compare constrained and unconstrained fits on the folds.
 - [ ] 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
@@ -244,3 +244,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-04: 14.4a Add a seed stability check that refits a model with several seeds on identical folds and on the development years, and summarises the across-seed spread of fold scores and of holdout forecasts.
 - [x] 2026-12-04: 14.4b Add a `stability` configuration section and a `vgsales seeds` command that runs the check for the seeded models and writes a report.
 - [x] 2026-12-05: 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
+- [x] 2026-12-05: 14.6a Let the bundle carry the configured interval method (split, Mondrian or normalized conformal) through `intervals.bundle_method` and `vgsales bundle --interval-method`, and record the method and its calibration in the bundle summary and report.

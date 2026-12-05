@@ -3,13 +3,15 @@ r"""Self-contained model bundle for serving pre-release forecasts.
 A bundle holds everything needed to turn the description of a planned
 release into a point forecast and a prediction interval:
 
-- the fitted model: the configured point model inside a
-  :class:`vgsales.models.conformal.SplitConformalRegressor`, wrapped with the
+- the fitted model: the configured point model inside the split conformal
+  interval method ``intervals.bundle_method``
+  (:func:`vgsales.models.intervals.conformal_interval`), wrapped with the
   target transform. The point model is fitted on the earlier release years of
   the fitting rows and calibrated on the latest ``intervals.calibration_years``;
   it is not refitted on the calibration years, which would make the
   calibration residuals in-sample;
-- the conformal quantile :math:`\hat q` and the level :math:`1 - \alpha`;
+- the interval method, the conformal quantile :math:`\hat q` and the level
+  :math:`1 - \alpha`;
 - feature metadata: the input columns, the categories seen during fitting
   and the range of release years;
 - the release reference (normalised title, console and release date of every
@@ -21,11 +23,23 @@ release into a point forecast and a prediction interval:
 
 For a request with point prediction :math:`\hat z` on the log scale, the
 bundle returns :math:`\hat y = e^{\hat z} - 1` and the interval
-:math:`[(1 + \hat y) e^{-\hat q} - 1, (1 + \hat y) e^{\hat q} - 1]` in
-millions of units, with negative values clipped at zero. The coverage
-guarantee of the interval assumes that the request and the calibration rows
-are exchangeable; for releases after the fitting years it holds only to the
-extent that the sales distribution does not drift.
+:math:`[(1 + \hat y) e^{-h(x)} - 1, (1 + \hat y) e^{h(x)} - 1]` in millions of
+units, with negative values clipped at zero. The half-width :math:`h(x)` on
+the log scale depends on the method:
+
+- ``conformal``: :math:`h(x) = \hat q`, the same for every request;
+- ``mondrian``: :math:`h(x) = \hat q_g` for a request in category :math:`g`
+  of ``intervals.mondrian_by`` with enough calibration rows, and the pooled
+  :math:`\hat q` otherwise (:mod:`vgsales.models.mondrian`);
+- ``normalized``: :math:`h(x) = \hat q \, \hat\sigma(x)`, with
+  :math:`\hat\sigma` the floored prediction of the scale model and
+  :math:`\hat q` the conformal quantile of the normalized scores
+  (:mod:`vgsales.models.normalized`).
+
+The coverage guarantee of the interval assumes that the request and the
+calibration rows are exchangeable (within a category for ``mondrian``); for
+releases after the fitting years it holds only to the extent that the sales
+distribution does not drift.
 
 A request row describes one release with the columns of
 :data:`REQUEST_COLUMNS`. Text is normalised as in cleaning, so that
@@ -56,14 +70,17 @@ from sklearn.base import BaseEstimator
 from sklearn.compose import TransformedTargetRegressor
 
 from vgsales import __version__
-from vgsales.config import Config
+from vgsales.config import BUNDLE_INTERVAL_METHODS, Config
 from vgsales.data.cleaning import normalise_text
 from vgsales.data.schema import CATEGORICAL, VALUE_RANGES
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.features.prerelease import build_prerelease_features
 from vgsales.models.conformal import SplitConformalRegressor
+from vgsales.models.intervals import conformal_interval
+from vgsales.models.mondrian import MondrianConformalRegressor
+from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import predict_sales_interval
-from vgsales.models.registry import make_model
+from vgsales.models.registry import make_model, missing_dependency
 from vgsales.models.target import with_target_transform
 
 BUNDLE_FORMAT: Final = 1
@@ -309,7 +326,8 @@ class ModelBundle:
     ----------
     model : estimator
         Fitted model whose ``predict`` returns sales in millions of units:
-        a :class:`SplitConformalRegressor`, wrapped by
+        a :class:`SplitConformalRegressor` or one of its Mondrian and
+        normalized subclasses, wrapped by
         :func:`vgsales.models.target.with_target_transform` unless the
         transform is the identity.
     model_name : str
@@ -319,7 +337,10 @@ class ModelBundle:
     alpha : float
         Nominal miscoverage of the interval.
     quantile : float
-        Conformal quantile :math:`\\hat q` on the modelling scale.
+        Conformal quantile :math:`\\hat q`: the half-width on the modelling
+        scale for ``conformal``, the pooled fallback half-width for
+        ``mondrian``, and the quantile of the normalized scores, which
+        multiplies the scale, for ``normalized``.
     calibration_years : tuple of int
         First and last release year of the calibration rows.
     n_train, n_calibration : int
@@ -334,6 +355,11 @@ class ModelBundle:
         UTC creation time in ISO format.
     metadata : dict
         Provenance, such as the data source and the dataset summary.
+    interval_method : str
+        Interval method, one of
+        :data:`vgsales.config.BUNDLE_INTERVAL_METHODS`.
+    scale_model : str or None
+        Registered name of the scale model of the ``normalized`` method.
     """
 
     model: BaseEstimator
@@ -349,6 +375,10 @@ class ModelBundle:
     version: str = __version__
     created: str = field(default_factory=_now)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Plain defaults stay class attributes, so bundles saved before these
+    # fields existed load as split conformal bundles.
+    interval_method: str = "conformal"
+    scale_model: str | None = None
 
     def build_features(self, requests: pd.DataFrame) -> pd.DataFrame:
         """Compute the pre-release feature frame of request rows.
@@ -404,6 +434,40 @@ class ModelBundle:
         """
         return self.predict_features(self.build_features(requests))
 
+    def interval_details(self) -> dict[str, Any]:
+        """Describe the calibration of the interval method as plain data.
+
+        Returns
+        -------
+        dict
+            Empty for ``conformal``. For ``mondrian``: the grouping columns,
+            the minimum group size, the numbers of calibration categories and
+            of categories with their own quantile, and the range of those
+            quantiles. For ``normalized``: the scale model, the cross-fitting
+            folds, the floor as a fraction and in log units, and the mean
+            absolute residual of the scale target.
+        """
+        fitted = _conformal_part(self.model)
+        if isinstance(fitted, MondrianConformalRegressor):
+            own = fitted.group_quantiles_
+            return {
+                "by": list(fitted.by),
+                "min_group_size": int(fitted.min_group_size),
+                "n_categories": len(fitted.group_sizes_),
+                "n_calibrated": len(own),
+                "quantile_min": float(own.min()) if len(own) else None,
+                "quantile_max": float(own.max()) if len(own) else None,
+            }
+        if isinstance(fitted, NormalizedConformalRegressor):
+            return {
+                "scale_model": self.scale_model,
+                "scale_folds": fitted.scale_folds,
+                "scale_floor": float(fitted.scale_floor),
+                "scale_floor_value": float(fitted.scale_floor_),
+                "mean_abs_residual": float(fitted.mean_abs_residual_),
+            }
+        return {}
+
     @property
     def fingerprints(self) -> dict[str, str | None]:
         """Digests of the extract and configuration, empty when not recorded."""
@@ -416,6 +480,8 @@ class ModelBundle:
             "version": self.version,
             "created": self.created,
             "transform": self.transform,
+            "interval_method": self.interval_method,
+            "interval": self.interval_details(),
             "alpha": self.alpha,
             "nominal_coverage": 1.0 - self.alpha,
             "quantile": self.quantile,
@@ -475,6 +541,7 @@ def fit_bundle(
     *,
     params: Mapping[str, Any] | None = None,
     metadata: Mapping[str, Any] | None = None,
+    method: str | None = None,
 ) -> ModelBundle:
     """Fit a model bundle on the given rows.
 
@@ -483,8 +550,8 @@ def fit_bundle(
     name : str
         Registered point model.
     config : Config
-        Pipeline configuration; ``intervals.alpha`` and
-        ``intervals.calibration_years`` set the calibration, and
+        Pipeline configuration; ``intervals`` sets the level, the
+        calibration years and the settings of the interval method, and
         ``target.transform`` the modelling scale.
     X : pandas.DataFrame
         Pre-release feature frame of the fitting rows, with ``release_year``
@@ -500,19 +567,37 @@ def fit_bundle(
         as tuned parameters.
     metadata : mapping, optional
         Provenance stored with the bundle.
+    method : str, optional
+        Interval method from :data:`vgsales.config.BUNDLE_INTERVAL_METHODS`;
+        defaults to ``intervals.bundle_method``.
 
     Returns
     -------
     ModelBundle
         The fitted bundle.
+
+    Raises
+    ------
+    ValueError
+        If ``method`` cannot be served.
+    ImportError
+        If the scale model of the ``normalized`` method is unavailable.
     """
     settings = config.intervals
-    conformal = SplitConformalRegressor(
-        make_model(name, config, **dict(params or {})),
-        alpha=settings.alpha,
-        calibration_years=settings.calibration_years,
-    )
-    model = with_target_transform(conformal, config.target.transform)
+    method = method or settings.bundle_method
+    if method not in BUNDLE_INTERVAL_METHODS:
+        raise ValueError(
+            f"a bundle serves one of {BUNDLE_INTERVAL_METHODS}, got {method!r}"
+        )
+    scale_model = settings.scale_model if method == "normalized" else None
+    if scale_model is not None and missing_dependency(scale_model):
+        raise ImportError(
+            f"scale model {scale_model!r} is unavailable: "
+            f"{missing_dependency(scale_model)}"
+        )
+    point = make_model(name, config, **dict(params or {}))
+    interval = conformal_interval(method, point, config)
+    model = with_target_transform(interval, config.target.transform)
     model.fit(X, np.asarray(y, dtype=np.float64))
     fitted = _conformal_part(model)
     return ModelBundle(
@@ -527,4 +612,6 @@ def fit_bundle(
         features=FeatureMetadata.from_frame(X),
         reference=_check_reference(reference),
         metadata=dict(metadata or {}),
+        interval_method=method,
+        scale_model=scale_model,
     )

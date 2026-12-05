@@ -25,6 +25,9 @@ all methods can be cross-validated on identical folds by
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
+
+:func:`conformal_interval` wraps any point model in one of the split
+conformal methods, as the serving bundle does with its own point model.
 """
 
 from __future__ import annotations
@@ -99,6 +102,76 @@ def interval_dependency(method: str, config: Config) -> str | None:
     return missing_dependency("lightgbm")
 
 
+def conformal_interval(
+    method: str,
+    point: BaseEstimator,
+    config: Config,
+    scale: BaseEstimator | None = None,
+) -> SplitConformalRegressor:
+    """Wrap a point model in a split conformal interval method.
+
+    Parameters
+    ----------
+    method : str
+        Name from :data:`POINT_MODEL_METHODS`.
+    point : estimator
+        Unfitted point model on the modelling scale.
+    config : Config
+        Pipeline configuration; ``intervals`` sets the level, the
+        calibration years and the parameters of the method.
+    scale : estimator, optional
+        Unfitted scale model of the ``normalized`` method. Defaults to
+        ``intervals.scale_model`` with its ``models.params``.
+
+    Returns
+    -------
+    SplitConformalRegressor
+        Unfitted interval model; the Mondrian, weighted and normalized
+        methods are subclasses.
+
+    Raises
+    ------
+    ValueError
+        If ``method`` does not wrap a point model.
+    """
+    if method not in POINT_MODEL_METHODS:
+        raise ValueError(
+            f"interval method {method!r} does not wrap a point model; choose "
+            f"from {POINT_MODEL_METHODS}"
+        )
+    settings = config.intervals
+    common = {"alpha": settings.alpha, "calibration_years": settings.calibration_years}
+    if method == "mondrian":
+        return MondrianConformalRegressor(
+            point,
+            by=settings.mondrian_by,
+            min_group_size=settings.min_group_size,
+            **common,
+        )
+    if method == "weighted":
+        classifier = make_domain_classifier(
+            settings.weighted_categorical,
+            settings.weighted_numeric,
+            C=settings.weighted_C,
+        )
+        return WeightedConformalRegressor(
+            point,
+            classifier=classifier,
+            clip=settings.weighted_clip,
+            min_batch=settings.weighted_min_batch,
+            **common,
+        )
+    if method == "normalized":
+        return NormalizedConformalRegressor(
+            point,
+            scale if scale is not None else make_model(settings.scale_model, config),
+            scale_folds=settings.scale_folds,
+            scale_floor=settings.scale_floor,
+            **common,
+        )
+    return SplitConformalRegressor(point, **common)
+
+
 def make_interval_model(method: str, config: Config) -> BaseEstimator:
     """Build the unfitted interval model of ``method`` from the configuration.
 
@@ -127,42 +200,9 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
     if hint is not None:
         raise ImportError(f"interval method {method!r} is unavailable: {hint}")
     settings = config.intervals
-    if method == "conformal":
-        return SplitConformalRegressor(
-            make_model(settings.point_model, config),
-            alpha=settings.alpha,
-            calibration_years=settings.calibration_years,
-        )
-    if method == "mondrian":
-        return MondrianConformalRegressor(
-            make_model(settings.point_model, config),
-            alpha=settings.alpha,
-            calibration_years=settings.calibration_years,
-            by=settings.mondrian_by,
-            min_group_size=settings.min_group_size,
-        )
-    if method == "weighted":
-        classifier = make_domain_classifier(
-            settings.weighted_categorical,
-            settings.weighted_numeric,
-            C=settings.weighted_C,
-        )
-        return WeightedConformalRegressor(
-            make_model(settings.point_model, config),
-            alpha=settings.alpha,
-            calibration_years=settings.calibration_years,
-            classifier=classifier,
-            clip=settings.weighted_clip,
-            min_batch=settings.weighted_min_batch,
-        )
-    if method == "normalized":
-        return NormalizedConformalRegressor(
-            make_model(settings.point_model, config),
-            make_model(settings.scale_model, config),
-            alpha=settings.alpha,
-            calibration_years=settings.calibration_years,
-            scale_folds=settings.scale_folds,
-            scale_floor=settings.scale_floor,
+    if method in POINT_MODEL_METHODS:
+        return conformal_interval(
+            method, make_model(settings.point_model, config), config
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     quantile = make_quantile_interval(settings.alpha, config.features, **params)

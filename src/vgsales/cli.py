@@ -23,10 +23,12 @@ all development years, and reports the spread of their fold scores and
 holdout forecasts across seeds.
 
 ``vgsales bundle`` builds the serving bundle of one model: the point model
-fitted on the earlier development years, with split conformal intervals
-calibrated on the latest ``intervals.calibration_years``. It scores the
-bundle once on the holdout, with the coverage of its intervals by release
-year, and saves it for the prediction service.
+fitted on the earlier development years, with split conformal, Mondrian or
+normalized conformal intervals (``intervals.bundle_method``, or
+``--interval-method``) calibrated on the latest
+``intervals.calibration_years``. It scores the bundle once on the holdout,
+with the coverage of its intervals by release year, and saves it for the
+prediction service.
 
 ``vgsales serve`` answers HTTP requests for forecasts and intervals from a
 saved bundle (:mod:`vgsales.serving.api`); it needs the serve extras.
@@ -122,7 +124,13 @@ import pandas as pd
 from sklearn.base import BaseEstimator
 
 from vgsales import __version__
-from vgsales.config import DEFAULT_CONFIG_PATH, Config, ExplainConfig, load_config
+from vgsales.config import (
+    BUNDLE_INTERVAL_METHODS,
+    DEFAULT_CONFIG_PATH,
+    Config,
+    ExplainConfig,
+    load_config,
+)
 from vgsales.data.grouping import title_key
 from vgsales.data.loading import load_raw
 from vgsales.data.platforms import platform_generation
@@ -638,10 +646,26 @@ def _print_bundle(bundle: ModelBundle) -> None:
         f"rows ({first_year}-{cal_start - 1}), calibrated on "
         f"{bundle.n_calibration} rows ({cal_start}-{cal_end})"
     )
-    print(
-        f"conformal quantile {bundle.quantile:.4f} on the {bundle.transform} "
-        f"scale for central {1 - bundle.alpha:.0%} intervals"
-    )
+    level = f"central {1 - bundle.alpha:.0%} intervals"
+    details = bundle.interval_details()
+    if bundle.interval_method == "mondrian":
+        print(
+            f"mondrian intervals by {', '.join(details['by'])}: "
+            f"{details['n_calibrated']} of {details['n_categories']} categories "
+            f"with their own quantile, pooled quantile {bundle.quantile:.4f} on "
+            f"the {bundle.transform} scale, for {level}"
+        )
+    elif bundle.interval_method == "normalized":
+        print(
+            f"normalized intervals with scale model {details['scale_model']}: "
+            f"quantile {bundle.quantile:.4f} of the normalized scores, scale "
+            f"floor {details['scale_floor_value']:.4f}, for {level}"
+        )
+    else:
+        print(
+            f"conformal quantile {bundle.quantile:.4f} on the {bundle.transform} "
+            f"scale for {level}"
+        )
 
 
 def _bundle(args: argparse.Namespace, config: Config) -> int:
@@ -666,8 +690,10 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
             dataset.reference,
             params=tuned.get(name),
             metadata=metadata,
+            method=args.interval_method,
         )
         _print_bundle(bundle)
+        tracker.log_params({"interval_method": bundle.interval_method})
         tracker.log_metrics({"quantile": bundle.quantile})
 
         X_test, y_test = dataset.holdout()
@@ -1593,6 +1619,11 @@ def _parser() -> argparse.ArgumentParser:
         "on the holdout",
     )
     bundle.add_argument("--model", help="point model (default: models.train)")
+    bundle.add_argument(
+        "--interval-method",
+        choices=BUNDLE_INTERVAL_METHODS,
+        help="interval method of the bundle (default: intervals.bundle_method)",
+    )
     bundle.add_argument("--output", type=Path, help="path of the saved bundle")
     bundle.add_argument("--tuned", action="store_true", help=tuned_help)
     bundle.set_defaults(handler=_bundle)

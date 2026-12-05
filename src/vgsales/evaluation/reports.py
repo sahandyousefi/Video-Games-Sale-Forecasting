@@ -2100,6 +2100,11 @@ def _bundle_design(summary: Mapping[str, Any]) -> str:
         f"released {cal_start} to {cal_end}. Rows of titles that also appear in "
         "the calibration years are left out of the fit."
     )
+    method = summary.get("interval_method", "conformal")
+    if method == "mondrian":
+        return f"{fit} {_mondrian_design(summary)}"
+    if method == "normalized":
+        return f"{fit} {_normalized_design(summary)}"
     if summary["transform"] == "log1p":
         band = (
             f"The conformal quantile of the absolute residuals on the "
@@ -2115,6 +2120,58 @@ def _bundle_design(summary: Mapping[str, Any]) -> str:
             "y_hat is [y_hat - q, y_hat + q], with the lower bound clipped at zero."
         )
     return f"{fit} {band}"
+
+
+def _scale_label(transform: str) -> str:
+    return "on the log(1 + sales) scale" if transform == "log1p" else "in million units"
+
+
+def _mondrian_design(summary: Mapping[str, Any]) -> str:
+    details = summary["interval"]
+    q, nominal = summary["quantile"], summary["nominal_coverage"]
+    text = (
+        "The interval is a Mondrian conformal interval: the conformal quantile "
+        f"of the absolute residuals {_scale_label(summary['transform'])} is "
+        f"computed within each category of {', '.join(details['by'])}. "
+        f"{details['n_calibrated']} of the {details['n_categories']} categories "
+        f"of the calibration years have at least {details['min_group_size']} "
+        "calibration rows and receive their own quantile"
+    )
+    if details["n_calibrated"]:
+        text += (
+            f", between {details['quantile_min']:.4f} and {details['quantile_max']:.4f}"
+        )
+    return (
+        f"{text}. Requests in the other categories, or in categories absent "
+        f"from the calibration years, receive the pooled quantile q = {q:.4f}. "
+        f"The central {nominal:.0%} interval of a request in category g spans "
+        "q_g on either side of the point forecast on that scale, is mapped "
+        "back to million units with the lower bound clipped at zero, and its "
+        "coverage guarantee holds within the category."
+    )
+
+
+def _normalized_design(summary: Mapping[str, Any]) -> str:
+    details = summary["interval"]
+    q, nominal = summary["quantile"], summary["nominal_coverage"]
+    folds = details["scale_folds"]
+    target = (
+        f"residuals cross-fitted over {folds} title folds"
+        if folds
+        else "in-sample residuals"
+    )
+    return (
+        "The interval is a normalized conformal interval: a scale model "
+        f"({details['scale_model']}) is fitted on the absolute {target} of the "
+        f"point model, {_scale_label(summary['transform'])}, and floored at "
+        f"{details['scale_floor']:.0%} of their mean "
+        f"({details['scale_floor_value']:.4f}). The conformal quantile of the "
+        f"calibration residuals divided by the scale is q = {q:.4f}, so the "
+        f"central {nominal:.0%} interval of a request x spans q sigma(x) on "
+        "either side of the point forecast on that scale and is mapped back to "
+        "million units with the lower bound clipped at zero. Its width varies "
+        "with the predicted scale sigma(x) of the request."
+    )
 
 
 def _labelled(frame: pd.DataFrame, columns: Sequence[tuple[str, str]]) -> pd.DataFrame:

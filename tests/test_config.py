@@ -289,6 +289,9 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.scale_model == "ridge"
     assert cfg.intervals.scale_folds == 3
     assert cfg.intervals.scale_floor == pytest.approx(0.05)
+    assert cfg.intervals.bundle_method == "conformal"
+    mondrian = config_from_dict({"intervals": {"bundle_method": "mondrian"}})
+    assert mondrian.intervals.bundle_method == "mondrian"
     in_sample = config_from_dict({"intervals": {"scale_folds": None}})
     assert in_sample.intervals.scale_folds is None
     assert IntervalConfig().weighted_numeric == SHIFT_NUMERIC
@@ -309,6 +312,8 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"quantile_params": {"quantile": 0.3}}}, ValueError),
         ({"intervals": {"level": 0.9}}, ValueError),
         ({"intervals": {"methods": []}}, ValueError),
+        ({"intervals": {"bundle_method": "weighted"}}, ValueError),
+        ({"intervals": {"bundle_method": "cqr"}}, ValueError),
         ({"intervals": {"methods": ["conformal", "conformal"]}}, ValueError),
         ({"intervals": {"point_model": ""}}, TypeError),
         ({"intervals": {"calibration_years": 0}}, ValueError),

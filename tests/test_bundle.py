@@ -16,6 +16,7 @@ from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.data.temporal import RELEASE_YEAR, apply_release_scope
 from vgsales.dataset import Dataset, prepare_dataset
 from vgsales.models.conformal import SplitConformalRegressor
+from vgsales.models.intervals import conformal_interval
 from vgsales.models.registry import make_model
 from vgsales.provenance import config_digest
 from vgsales.serving.bundle import (
@@ -256,6 +257,69 @@ def test_summary_is_plain_data(bundle: ModelBundle) -> None:
     assert summary["fingerprints"] == bundle.fingerprints
 
 
+@pytest.mark.parametrize("method", ["mondrian", "normalized"])
+def test_bundle_serves_the_configured_interval_method(
+    method: str, dataset: Dataset
+) -> None:
+    config = config_from_dict(
+        {
+            **SETTINGS,
+            "intervals": {
+                "bundle_method": method,
+                "calibration_years": 6,
+                "min_group_size": 10,
+                "scale_folds": None,
+            },
+        }
+    )
+    X, y = dataset.development()
+    bundle = fit_bundle("ridge", config, X, y, dataset.reference)
+    assert bundle.interval_method == method
+    point = make_model("ridge", config)
+    expected = conformal_interval(method, point, config).fit(X, np.log1p(y))
+    assert bundle.quantile == pytest.approx(expected.quantile_)
+    X_test, _ = dataset.holdout()
+    out = bundle.predict_features(X_test)
+    lower, upper = expected.predict_interval(X_test)
+    np.testing.assert_allclose(out["upper"], np.maximum(np.expm1(upper), 0.0))
+    np.testing.assert_allclose(out["lower"], np.maximum(np.expm1(lower), 0.0))
+    # Unlike split conformal intervals, the log width varies between releases.
+    assert np.unique(np.round(upper - lower, 10)).size > 1
+    summary = json.loads(json.dumps(bundle.summary()))
+    assert summary["interval_method"] == method
+    details = summary["interval"]
+    if method == "mondrian":
+        assert details["by"] == ["genre"]
+        assert details["min_group_size"] == 10
+        assert 0 < details["n_calibrated"] < details["n_categories"]
+        assert details["quantile_min"] <= details["quantile_max"]
+        assert bundle.scale_model is None
+    else:
+        assert details["scale_model"] == "ridge"
+        assert details["scale_folds"] is None
+        assert details["scale_floor_value"] == pytest.approx(
+            0.05 * details["mean_abs_residual"]
+        )
+
+
+def test_bundle_method_argument_and_unservable_methods(
+    dataset: Dataset, config: Config, bundle: ModelBundle
+) -> None:
+    X, y = dataset.development()
+    mondrian = fit_bundle("ridge", config, X, y, dataset.reference, method="mondrian")
+    assert mondrian.interval_method == "mondrian"
+    with pytest.raises(ValueError, match="a bundle serves one of"):
+        fit_bundle("ridge", config, X, y, dataset.reference, method="weighted")
+    assert bundle.interval_method == "conformal"
+    assert bundle.interval_details() == {}
+    # Bundles saved before the interval method was recorded load as conformal.
+    legacy = dataclasses.replace(bundle)
+    object.__delattr__(legacy, "interval_method")
+    object.__delattr__(legacy, "scale_model")
+    assert (legacy.interval_method, legacy.scale_model) == ("conformal", None)
+    assert legacy.summary()["interval_method"] == "conformal"
+
+
 def test_identity_transform_gives_additive_intervals(dataset: Dataset) -> None:
     config = config_from_dict({**SETTINGS, "target": {"transform": "identity"}})
     X, y = dataset.development()
@@ -330,3 +394,30 @@ def test_bundle_command_with_explicit_model_and_output(
     assert main([*argv, "--output", str(output)]) == 0
     assert f"saved {output}" in capsys.readouterr().out
     assert ModelBundle.load(output).model_name == "group_median"
+
+
+@pytest.mark.parametrize(
+    ("method", "printed", "described"),
+    [
+        ("mondrian", "mondrian intervals by genre", "Mondrian conformal interval"),
+        ("normalized", "normalized intervals with scale model ridge", "sigma(x)"),
+    ],
+)
+def test_bundle_command_with_an_interval_method(
+    method: str,
+    printed: str,
+    described: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    output = tmp_path / "bundle.joblib"
+    reports = tmp_path / "reports"
+    argv = ["bundle", "--synthetic", "900", "--interval-method", method]
+    argv += ["--output", str(output), "--report-dir", str(reports)]
+    assert main(argv) == 0
+    assert printed in capsys.readouterr().out
+    assert ModelBundle.load(output).interval_method == method
+    record = json.loads((reports / "bundle_ridge.json").read_text(encoding="utf-8"))
+    assert record["bundle"]["interval_method"] == method
+    markdown = (reports / "bundle_ridge.md").read_text(encoding="utf-8")
+    assert described in markdown

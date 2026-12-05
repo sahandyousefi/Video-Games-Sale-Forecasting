@@ -67,7 +67,7 @@ excluded by construction and covered by tests.
 | Prediction intervals | LightGBM quantile regression, split conformal intervals, conformalized quantile regression; coverage by release year and genre with Wilson intervals; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Gneiting and Raftery (2007) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
-| Serving | Bundle of the fitted model, its conformal quantile and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
+| Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
 | Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions | |
 | Tracking | Optional MLflow runs and model registry | |
 
@@ -200,7 +200,7 @@ make reproduce MODEL=lightgbm SYNTHETIC=3000 REPORT_DIR=reports/synthetic
 ### Serving
 
 ```bash
-vgsales bundle --model ridge
+vgsales bundle --model ridge --interval-method mondrian
 vgsales serve --bundle models/ridge_bundle.joblib
 curl -X POST http://127.0.0.1:8000/predict \
     -H "Content-Type: application/json" \
@@ -208,9 +208,14 @@ curl -X POST http://127.0.0.1:8000/predict \
          "publisher": "Ubisoft", "release_date": "2023-11-14"}'
 ```
 
-The response holds the point forecast `prediction` and the interval bounds
-`lower` and `upper` in millions of units, the nominal coverage, and the
-categories of the request that were not seen in fitting. `POST
+The bundle carries the interval method of `intervals.bundle_method`, or of
+`--interval-method`: split conformal intervals of constant log width,
+Mondrian intervals with one conformal quantile per category of
+`intervals.mondrian_by`, or normalized intervals whose width follows a
+fitted model of the residual scale. The response holds the point forecast
+`prediction` and the interval bounds `lower` and `upper` in millions of
+units, the nominal coverage, and the categories of the request that were
+not seen in fitting. `POST
 /predict/batch` forecasts up to 1,000 releases together, so that the
 releases of one title on several consoles count each other in the platform
 features, and `GET /health` reports the model, the fitting years and the

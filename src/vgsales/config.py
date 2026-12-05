@@ -18,6 +18,10 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default
 
 TARGET_TRANSFORMS = ("log1p", "identity")
 RETRANSFORMS = ("naive", "smearing")
+# Interval methods a serving bundle can carry. Weighted intervals need the
+# forecast batch at calibration time, and quantile regression and CQR have
+# their own point forecast, so neither fits a bundle around one point model.
+BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
 
 
 def _require_int(name: str, value: Any, minimum: int | None = None) -> None:
@@ -594,7 +598,10 @@ class IntervalConfig:
     ``models.params`` and fitted on the absolute residuals of the point
     model; the residuals are cross-fitted over ``scale_folds`` title folds,
     or in-sample when it is None, and the scale is floored at
-    ``scale_floor`` times their mean.
+    ``scale_floor`` times their mean. ``bundle_method``, one of
+    :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
+    bundle, built around the bundle's own point model with the settings
+    above.
     """
 
     alpha: float = 0.1
@@ -619,8 +626,14 @@ class IntervalConfig:
     scale_model: str = "ridge"
     scale_folds: int | None = 3
     scale_floor: float = 0.05
+    bundle_method: str = "conformal"
 
     def __post_init__(self) -> None:
+        if self.bundle_method not in BUNDLE_INTERVAL_METHODS:
+            raise ValueError(
+                f"intervals.bundle_method must be one of {BUNDLE_INTERVAL_METHODS}, "
+                f"got {self.bundle_method!r}"
+            )
         object.__setattr__(self, "methods", tuple(self.methods))
         object.__setattr__(self, "mondrian_by", tuple(self.mondrian_by))
         if not self.mondrian_by or not all(

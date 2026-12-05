@@ -251,6 +251,11 @@ intervals:
   scale_model: ridge
   scale_folds: 3
   scale_floor: 0.05
+  # Interval method of the serving bundle built by `vgsales bundle`, around
+  # the bundle's point model with the settings above: conformal, mondrian or
+  # normalized. Weighted intervals depend on the forecast batch, and quantile
+  # and cqr intervals have their own point forecast, so neither is served.
+  bundle_method: conformal
 
 explain:
   # Boosting models (gbm extras) fitted on all development years by

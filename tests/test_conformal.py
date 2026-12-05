@@ -20,6 +20,8 @@ from vgsales.models.conformal import (
 )
 from vgsales.models.intervals import (
     INTERVAL_METHODS,
+    POINT_MODEL_METHODS,
+    conformal_interval,
     interval_dependency,
     make_interval_model,
 )
@@ -315,6 +317,32 @@ def test_interval_methods_registry() -> None:
         for method in ("quantile", "cqr"):
             with pytest.raises(ImportError, match="lightgbm"):
                 make_interval_model(method, config)
+
+
+def test_conformal_interval_wraps_any_point_model() -> None:
+    config = config_from_dict(
+        {"intervals": {"mondrian_by": ["platform_family"], "scale_folds": None}}
+    )
+    point = OnX()
+    types = {
+        "conformal": SplitConformalRegressor,
+        "mondrian": MondrianConformalRegressor,
+        "weighted": WeightedConformalRegressor,
+        "normalized": NormalizedConformalRegressor,
+    }
+    assert set(types) == set(POINT_MODEL_METHODS)
+    for method, kind in types.items():
+        model = conformal_interval(method, point, config)
+        assert type(model) is kind
+        assert model.estimator is point
+        assert (model.alpha, model.calibration_years) == (0.1, 2)
+    assert conformal_interval("mondrian", point, config).by == ("platform_family",)
+    scale = OnX()
+    normalized = conformal_interval("normalized", point, config, scale=scale)
+    assert normalized.scale_estimator is scale
+    assert normalized.scale_folds is None
+    with pytest.raises(ValueError, match="does not wrap a point model"):
+        conformal_interval("cqr", point, config)
 
 
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
