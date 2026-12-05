@@ -126,6 +126,23 @@ def test_estimator_never_sees_validation_years(
         assert row["train_end"] < row["val_start"]
 
 
+def test_on_fold_receives_each_fitted_model(
+    data: tuple[pd.DataFrame, np.ndarray], splitter: ExpandingWindowSplit
+) -> None:
+    X, y = data
+    seen = []
+
+    def record(k: int, fold: Fold, model: BaseEstimator) -> None:
+        seen.append((k, int(X["release_year"].iloc[fold.val_idx].min()), model))
+
+    result = cross_validate(
+        MaxTrainYear(), X, y, splitter, target_transform="identity", on_fold=record
+    )
+    assert [k for k, _, _ in seen] == [0, 1, 2]
+    assert [start for _, start, _ in seen] == result.per_fold["val_start"].to_list()
+    assert [m.max_year_ for _, _, m in seen] == result.per_fold["train_end"].to_list()
+
+
 def test_target_transform_scales(
     data: tuple[pd.DataFrame, np.ndarray], splitter: ExpandingWindowSplit
 ) -> None:

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -226,6 +226,7 @@ def cross_validate(
     groups: ArrayLike | None = None,
     target_transform: str = "log1p",
     metrics: tuple[str, ...] = METRIC_NAMES,
+    on_fold: Callable[[int, Fold, BaseEstimator], None] | None = None,
 ) -> CVResult:
     """Evaluate an estimator on release-year folds.
 
@@ -248,6 +249,10 @@ def cross_validate(
         Scale on which the estimator is fitted.
     metrics : tuple of str, optional
         Metric names from :data:`vgsales.evaluation.metrics.METRIC_NAMES`.
+    on_fold : callable, optional
+        Called after each fit with the fold number, the fold and the fitted
+        model (wrapped with the target transform), for diagnostics that need
+        the fitted model of every fold.
 
     Returns
     -------
@@ -269,7 +274,10 @@ def cross_validate(
 
     rows, predictions = [], []
     for k, fold in enumerate(folds):
-        y_pred, elapsed = fit_fold(estimator, X, target, fold, target_transform)
+        model, elapsed = fit_fold_model(estimator, X, target, fold, target_transform)
+        y_pred = np.asarray(model.predict(X.iloc[fold.val_idx]), dtype=np.float64)
+        if on_fold is not None:
+            on_fold(k, fold, model)
         y_true = target[fold.val_idx]
         rows.append(
             {"fit_seconds": elapsed, **regression_metrics(y_true, y_pred, metrics)}
