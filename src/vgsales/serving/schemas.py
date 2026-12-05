@@ -6,6 +6,12 @@ the bundle then normalises the text as in cleaning and computes the
 pre-release features (:mod:`vgsales.serving.bundle`). Sales are in millions
 of units.
 
+Every forecast states how its interval was calibrated: the half-width on
+the modelling scale and, for a Mondrian bundle, the category of the release
+and whether it fell back to the pooled quantile, or, for a normalized
+bundle, the predicted residual scale. Responses name the interval method of
+the bundle.
+
 A batch holds up to :data:`MAX_BATCH` releases, forecast together, so that
 the releases of one title on several consoles count each other in the
 platform features. Every rejected request is answered with status 422 and an
@@ -53,6 +59,25 @@ class Forecast(BaseModel):
     lower: float = Field(ge=0.0, description="Lower bound of the interval")
     upper: float = Field(ge=0.0, description="Upper bound of the interval")
     nominal_coverage: float = Field(gt=0.0, lt=1.0)
+    half_width: float = Field(
+        ge=0.0,
+        description="Half-width of the interval on the modelling scale of the "
+        "bundle (log(1 + sales) for the log1p transform), before the bounds are "
+        "mapped back to units and clipped at zero",
+    )
+    category: str | None = Field(
+        default=None, description="Mondrian category of the release"
+    )
+    pooled: bool | None = Field(
+        default=None,
+        description="True when the Mondrian category had too few calibration "
+        "rows and the pooled quantile applies",
+    )
+    scale: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Predicted residual scale of a normalized interval",
+    )
     unseen_categories: dict[str, list[str]] = Field(
         default_factory=dict,
         description="Categories not seen during fitting; they are encoded "
@@ -65,6 +90,7 @@ class PredictResponse(BaseModel):
 
     model: str
     bundle_version: str
+    interval_method: str
     forecast: Forecast
 
 
@@ -73,6 +99,7 @@ class BatchResponse(BaseModel):
 
     model: str
     bundle_version: str
+    interval_method: str
     forecasts: list[Forecast]
 
 
@@ -111,6 +138,7 @@ class HealthResponse(BaseModel):
     model: str
     bundle_version: str
     created: str
+    interval_method: str
     nominal_coverage: float
     fitting_years: list[int]
     calibration_years: list[int]

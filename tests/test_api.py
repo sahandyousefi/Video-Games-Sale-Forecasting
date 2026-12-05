@@ -55,6 +55,7 @@ def test_health_describes_the_bundle(client: TestClient, bundle: ModelBundle) ->
     assert body["status"] == "ok"
     assert body["service_version"] == __version__
     assert body["model"] == "ridge"
+    assert body["interval_method"] == "conformal"
     assert body["nominal_coverage"] == pytest.approx(0.9)
     assert body["fitting_years"] == list(bundle.features.release_years)
     assert body["calibration_years"] == list(bundle.calibration_years)
@@ -75,13 +76,72 @@ def test_predict_matches_the_bundle(client: TestClient, bundle: ModelBundle) -> 
     payload = response.json()
     assert payload["model"] == "ridge"
     assert payload["bundle_version"] == bundle.version
+    assert payload["interval_method"] == "conformal"
     forecast = payload["forecast"]
     expected = bundle.predict(pd.DataFrame([body])).iloc[0]
     for key in ("prediction", "lower", "upper"):
         assert forecast[key] == pytest.approx(expected[key])
     assert forecast["lower"] <= forecast["prediction"] <= forecast["upper"]
     assert forecast["nominal_coverage"] == pytest.approx(0.9)
+    assert forecast["half_width"] == pytest.approx(bundle.quantile)
+    assert (forecast["category"], forecast["pooled"], forecast["scale"]) == (
+        None,
+        None,
+        None,
+    )
     assert forecast["unseen_categories"] == {}
+
+
+@pytest.fixture(scope="module")
+def mondrian_and_normalized() -> dict[str, ModelBundle]:
+    settings = {"calibration_years": 6, "min_group_size": 10, "scale_folds": None}
+    config = config_from_dict(
+        {"seed": 3, "split": {"min_train_years": 5}, "intervals": settings}
+    )
+    raw = make_synthetic(SyntheticSpec(n_titles=900), seed=3)
+    dataset = prepare_dataset(raw, config)
+    X, y = dataset.development()
+    return {
+        method: fit_bundle("ridge", config, X, y, dataset.reference, method=method)
+        for method in ("mondrian", "normalized")
+    }
+
+
+def test_forecasts_state_the_calibration_of_their_interval(
+    mondrian_and_normalized: dict[str, ModelBundle],
+) -> None:
+    mondrian = mondrian_and_normalized["mondrian"]
+    client = TestClient(create_app(mondrian))
+    assert client.get("/health").json()["interval_method"] == "mondrian"
+    fitted = mondrian.model.regressor_
+    calibrated = fitted.group_quantiles_.index
+    own = calibrated[0]
+    pooled = next(g for g in fitted.group_sizes_.index if g not in calibrated)
+    releases = [release(mondrian, genre=own), release(mondrian, genre=pooled)]
+    payload = client.post("/predict/batch", json={"releases": releases}).json()
+    assert payload["interval_method"] == "mondrian"
+    first, second = payload["forecasts"]
+    assert (first["category"], first["pooled"]) == (own, False)
+    assert first["half_width"] == pytest.approx(fitted.group_quantiles_[own])
+    assert (second["category"], second["pooled"]) == (pooled, True)
+    assert second["half_width"] == pytest.approx(mondrian.quantile)
+    assert first["scale"] is None
+
+    normalized = mondrian_and_normalized["normalized"]
+    payload = (
+        TestClient(create_app(normalized))
+        .post("/predict", json=release(normalized))
+        .json()
+    )
+    assert payload["interval_method"] == "normalized"
+    forecast = payload["forecast"]
+    assert forecast["scale"] > 0.0
+    assert forecast["half_width"] == pytest.approx(
+        normalized.quantile * forecast["scale"]
+    )
+    upper = np.log1p(forecast["upper"]) - np.log1p(forecast["prediction"])
+    assert upper == pytest.approx(forecast["half_width"])
+    assert forecast["category"] is None
 
 
 def test_optional_fields_and_unseen_categories(

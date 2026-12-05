@@ -2,10 +2,12 @@
 
 Endpoints:
 
-- ``GET /health``: the model, versions, nominal coverage, release years
-  and data and configuration fingerprints of the loaded bundle.
+- ``GET /health``: the model, versions, interval method, nominal coverage,
+  release years and data and configuration fingerprints of the loaded
+  bundle.
 - ``POST /predict``: the point forecast and central prediction interval of
-  one planned release (:class:`vgsales.serving.schemas.ReleaseRequest`).
+  one planned release (:class:`vgsales.serving.schemas.ReleaseRequest`),
+  with the calibration applied to its interval.
 - ``POST /predict/batch``: forecasts of up to
   :data:`vgsales.serving.schemas.MAX_BATCH` releases, in request order. The
   releases of a batch are featurised together, so a title launched on
@@ -38,7 +40,7 @@ from fastapi.responses import JSONResponse
 
 from vgsales import __version__
 from vgsales.provenance import CONFIG, DATA
-from vgsales.serving.bundle import InvalidRequest, ModelBundle
+from vgsales.serving.bundle import HALF_WIDTH, InvalidRequest, ModelBundle
 from vgsales.serving.schemas import (
     BatchRequest,
     BatchResponse,
@@ -105,6 +107,16 @@ def _bundle_errors(error: ValueError, batch: bool) -> list[ErrorDetail]:
     return [ErrorDetail(message=str(error), type="value_error")]
 
 
+def _interval_fields(terms: pd.Series) -> dict[str, Any]:
+    fields: dict[str, Any] = {"half_width": float(terms[HALF_WIDTH])}
+    if "category" in terms:
+        fields["category"] = str(terms["category"])
+        fields["pooled"] = bool(terms["pooled"])
+    if "scale" in terms:
+        fields["scale"] = float(terms["scale"])
+    return fields
+
+
 def _forecasts(
     bundle: ModelBundle, requests: Sequence[ReleaseRequest], batch: bool
 ) -> list[Forecast]:
@@ -115,6 +127,7 @@ def _forecasts(
         detail = [item.model_dump() for item in _bundle_errors(error, batch)]
         raise HTTPException(status_code=UNPROCESSABLE, detail=detail) from error
     predicted = bundle.predict_features(features)
+    terms = bundle.interval_terms(features)
     unseen = bundle.features.unseen_mask(features)
     nominal = 1.0 - bundle.alpha
     forecasts = []
@@ -126,6 +139,7 @@ def _forecasts(
                 lower=row.lower,
                 upper=row.upper,
                 nominal_coverage=nominal,
+                **_interval_fields(terms.iloc[position]),
                 unseen_categories={
                     column: [str(features[column].iloc[position])]
                     for column in unseen.columns[flags.to_numpy()]
@@ -171,6 +185,7 @@ def create_app(bundle: ModelBundle) -> FastAPI:
             model=bundle.model_name,
             bundle_version=bundle.version,
             created=bundle.created,
+            interval_method=bundle.interval_method,
             nominal_coverage=1.0 - bundle.alpha,
             fitting_years=list(bundle.features.release_years),
             calibration_years=list(bundle.calibration_years),
@@ -184,6 +199,7 @@ def create_app(bundle: ModelBundle) -> FastAPI:
         return PredictResponse(
             model=bundle.model_name,
             bundle_version=bundle.version,
+            interval_method=bundle.interval_method,
             forecast=forecast,
         )
 
@@ -192,6 +208,7 @@ def create_app(bundle: ModelBundle) -> FastAPI:
         return BatchResponse(
             model=bundle.model_name,
             bundle_version=bundle.version,
+            interval_method=bundle.interval_method,
             forecasts=_forecasts(bundle, request.releases, batch=True),
         )
 

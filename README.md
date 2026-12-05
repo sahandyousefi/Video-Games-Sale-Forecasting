@@ -212,14 +212,16 @@ The bundle carries the interval method of `intervals.bundle_method`, or of
 `--interval-method`: split conformal intervals of constant log width,
 Mondrian intervals with one conformal quantile per category of
 `intervals.mondrian_by`, or normalized intervals whose width follows a
-fitted model of the residual scale. The response holds the point forecast
-`prediction` and the interval bounds `lower` and `upper` in millions of
-units, the nominal coverage, and the categories of the request that were
-not seen in fitting. `POST
-/predict/batch` forecasts up to 1,000 releases together, so that the
-releases of one title on several consoles count each other in the platform
-features, and `GET /health` reports the model, the fitting years and the
-calibration years. Invalid requests are answered with status 422 and one
+fitted model of the residual scale. The response names the interval method
+and holds the point forecast `prediction` and the interval bounds `lower`
+and `upper` in millions of units, the nominal coverage, the half-width of
+the interval on the modelling scale, and the categories of the request that
+were not seen in fitting. A Mondrian forecast adds its category and whether
+the category fell back to the pooled quantile; a normalized forecast adds
+its predicted residual scale. `POST /predict/batch` forecasts up to 1,000
+releases together, so that the releases of one title on several consoles
+count each other in the platform features, and `GET /health` reports the
+model, the interval method, the fitting years and the calibration years. Invalid requests are answered with status 422 and one
 entry per failed check.
 
 The Docker image fits and serves the bundle with the same library versions:

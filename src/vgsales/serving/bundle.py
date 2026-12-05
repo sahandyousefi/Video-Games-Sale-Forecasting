@@ -96,6 +96,7 @@ REQUEST_COLUMNS: Final = (
     "critic_score",
 )
 PREDICTION_COLUMNS: Final = ("prediction", "lower", "upper")
+HALF_WIDTH: Final = "half_width"
 TEXT_COLUMNS: Final = ("title", *CATEGORICAL)
 
 
@@ -433,6 +434,40 @@ class ModelBundle:
             See :meth:`predict_features`.
         """
         return self.predict_features(self.build_features(requests))
+
+    def interval_terms(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Calibration applied to the interval of each row of a feature frame.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Feature frame, for example from :meth:`build_features`.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Index of ``X`` and the column :data:`HALF_WIDTH`, the half-width
+            :math:`h(x)` of the interval on the modelling scale. Mondrian
+            bundles add ``category`` and ``pooled`` (True when the category
+            has too few calibration rows and receives the pooled quantile);
+            normalized bundles add ``scale``, the floored scale
+            :math:`\\hat\\sigma(x)`.
+        """
+        self.features.check_columns(X)
+        X = X.loc[:, list(self.features.columns)]
+        fitted = _conformal_part(self.model)
+        if isinstance(fitted, MondrianConformalRegressor):
+            terms = {
+                HALF_WIDTH: fitted.interval_quantiles(X),
+                "category": fitted.categories(X),
+                "pooled": ~fitted.calibrated(X),
+            }
+        elif isinstance(fitted, NormalizedConformalRegressor):
+            scale = fitted.predict_scale(X)
+            terms = {HALF_WIDTH: fitted.quantile_ * scale, "scale": scale}
+        else:
+            terms = {HALF_WIDTH: np.full(len(X), fitted.quantile_)}
+        return pd.DataFrame(terms, index=X.index)
 
     def interval_details(self) -> dict[str, Any]:
         """Describe the calibration of the interval method as plain data.

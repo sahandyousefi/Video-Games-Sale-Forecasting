@@ -20,6 +20,7 @@ from vgsales.models.intervals import conformal_interval
 from vgsales.models.registry import make_model
 from vgsales.provenance import config_digest
 from vgsales.serving.bundle import (
+    HALF_WIDTH,
     PREDICTION_COLUMNS,
     REQUEST_COLUMNS,
     FeatureMetadata,
@@ -300,6 +301,38 @@ def test_bundle_serves_the_configured_interval_method(
         assert details["scale_floor_value"] == pytest.approx(
             0.05 * details["mean_abs_residual"]
         )
+
+
+def test_interval_terms_give_the_half_width_of_each_row(
+    dataset: Dataset, bundle: ModelBundle
+) -> None:
+    X_test, _ = dataset.holdout()
+    terms = bundle.interval_terms(X_test)
+    assert list(terms.columns) == [HALF_WIDTH]
+    assert terms.index.equals(X_test.index)
+    np.testing.assert_allclose(terms[HALF_WIDTH], bundle.quantile)
+    config = config_from_dict(
+        {**SETTINGS, "intervals": {"calibration_years": 6, "min_group_size": 10}}
+    )
+    X, y = dataset.development()
+    mondrian = fit_bundle("ridge", config, X, y, dataset.reference, method="mondrian")
+    terms = mondrian.interval_terms(X_test)
+    fitted = mondrian.model.regressor_
+    assert list(terms.columns) == [HALF_WIDTH, "category", "pooled"]
+    np.testing.assert_array_equal(terms["category"], X_test["genre"])
+    np.testing.assert_array_equal(terms["pooled"], ~fitted.calibrated(X_test))
+    np.testing.assert_allclose(terms[HALF_WIDTH], fitted.interval_quantiles(X_test))
+    normalized = fit_bundle(
+        "ridge", config, X, y, dataset.reference, method="normalized"
+    )
+    terms = normalized.interval_terms(X_test)
+    assert list(terms.columns) == [HALF_WIDTH, "scale"]
+    np.testing.assert_allclose(terms[HALF_WIDTH], normalized.quantile * terms["scale"])
+    out = normalized.predict_features(X_test)
+    # Forecasts below zero are clipped, so compare the unclipped rows only.
+    kept = out["prediction"] > 0
+    half_width = np.log1p(out["upper"]) - np.log1p(out["prediction"])
+    np.testing.assert_allclose(half_width[kept], terms[HALF_WIDTH][kept])
 
 
 def test_bundle_method_argument_and_unservable_methods(
