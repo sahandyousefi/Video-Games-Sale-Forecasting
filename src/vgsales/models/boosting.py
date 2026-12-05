@@ -24,6 +24,16 @@ in sums of hessians keep their scale. The early-stopping criterion stays the
 unweighted validation RMSE, since every validation row is a release of the
 latest years.
 
+Monotone constraints restrict the fitted function to be non-decreasing
+(direction :math:`+1`) or non-increasing (:math:`-1`) in a model column,
+with all other columns held fixed. ``monotone`` maps columns of the
+preprocessed matrix, such as ``critic_score``, to a direction; the three
+libraries then only accept splits whose child values respect the order and
+bound the values of later splits accordingly. A constraint encodes prior
+knowledge that the data may not identify where they are sparse, at the cost
+of bias when the true relation is not monotone. On imputed inputs it applies
+to the imputed column, and the missingness indicator keeps its own effect.
+
 Under cross-validation the estimator is fitted on the training rows of each
 outer fold, so the inner validation fold lies inside the outer training
 window and the outer validation years never influence :math:`M^*`. Under the
@@ -40,7 +50,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import ModuleType
 from typing import Any, ClassVar, Final
 
@@ -69,7 +79,9 @@ WRAPPER_PARAMS: Final = (
     "validation_years",
     "refit",
     "random_state",
+    "monotone",
 )
+MONOTONE_DIRECTIONS: Final = (-1, 1)
 
 
 def _require(module: str) -> ModuleType:
@@ -108,6 +120,48 @@ def _weight_kwargs(
     if total <= 0:
         raise ValueError("sample_weight must have a positive sum on every fit")
     return {"sample_weight": subset * (subset.size / total)}
+
+
+def check_monotone(monotone: Mapping[str, int] | None) -> dict[str, int]:
+    """Validate monotone constraints and return them as a plain dict.
+
+    Raises
+    ------
+    TypeError
+        If ``monotone`` is not a mapping of column names.
+    ValueError
+        If a direction is not one of :data:`MONOTONE_DIRECTIONS`.
+    """
+    if monotone is None:
+        return {}
+    if not isinstance(monotone, Mapping):
+        raise TypeError("monotone must map column names to 1 or -1")
+    checked = {}
+    for column, direction in monotone.items():
+        if not isinstance(column, str) or not column:
+            raise TypeError(f"monotone keys must be column names, got {column!r}")
+        if isinstance(direction, bool) or direction not in MONOTONE_DIRECTIONS:
+            raise ValueError(
+                f"monotone direction of {column!r} must be 1 or -1, got {direction!r}"
+            )
+        checked[column] = int(direction)
+    return checked
+
+
+def monotone_vector(names: Sequence[str], monotone: Mapping[str, int]) -> list[int]:
+    """Return the constraint of each model column: 1, -1 or 0 when free.
+
+    Raises
+    ------
+    ValueError
+        If a constrained column is not among ``names``.
+    """
+    unknown = sorted(set(monotone) - set(names))
+    if unknown:
+        raise ValueError(
+            f"monotone constraints name columns that are not model inputs: {unknown}"
+        )
+    return [int(monotone.get(name, 0)) for name in names]
 
 
 def chronological_order(X: pd.DataFrame) -> np.ndarray:
@@ -154,9 +208,12 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         inner validation fold is kept.
     random_state : int, default 0
         Seed of the booster.
+    monotone : mapping of str to int, optional
+        Direction of the monotone constraint (1 increasing, -1 decreasing)
+        of model columns, named as in the preprocessed matrix.
     params : mapping, optional
         Keyword arguments of the booster. They override
-        :attr:`default_params`.
+        :attr:`default_params`; constraints are set with ``monotone``.
 
     Attributes
     ----------
@@ -173,6 +230,9 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
     validation_rmse_ : float
         RMSE on the modelling scale of the inner validation fold at
         :math:`M^*`, or ``NaN`` when early stopping did not run.
+    monotone_constraints_ : list of int or None
+        Constraint of each model column passed to the booster, or None
+        without constraints.
     """
 
     default_params: ClassVar[dict[str, Any]] = {}
@@ -186,6 +246,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         validation_years: int = 2,
         refit: bool = True,
         random_state: int = 0,
+        monotone: Mapping[str, int] | None = None,
         params: Mapping[str, Any] | None = None,
     ) -> None:
         self.config = config
@@ -195,6 +256,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         self.validation_years = validation_years
         self.refit = refit
         self.random_state = random_state
+        self.monotone = monotone
         self.params = params
 
     def _make_preprocessor(self) -> Pipeline:
@@ -216,6 +278,22 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
     def _best_n_estimators(self, booster: Any) -> int:
         raise NotImplementedError
 
+    def _set_monotone(self, booster: Any, vector: list[int]) -> None:
+        booster.set_params(monotone_constraints=vector)
+
+    def _constrain(self, booster: Any, preprocessor: Pipeline, features: Any) -> None:
+        """Pass the monotone constraints, by model column, to the booster."""
+        monotone = check_monotone(self.monotone)
+        if not monotone:
+            self.monotone_constraints_ = None
+            return
+        if isinstance(features, pd.DataFrame):
+            names = list(features.columns)
+        else:
+            names = list(preprocessor.get_feature_names_out())
+        self.monotone_constraints_ = monotone_vector(names, monotone)
+        self._set_monotone(booster, self.monotone_constraints_)
+
     def _booster_params(self, fixed: Mapping[str, Any]) -> dict[str, Any]:
         """Merge default, user and fixed booster arguments.
 
@@ -223,7 +301,8 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         of rounds and the objective; ``params`` must not override them.
         """
         params = dict(self.params or {})
-        overlap = sorted(set(params) & (set(fixed) | set(WRAPPER_PARAMS)))
+        reserved = {*fixed, *WRAPPER_PARAMS, "monotone_constraints"}
+        overlap = sorted(set(params) & reserved)
         if overlap:
             raise ValueError(f"params must not set {overlap}")
         return {**self.default_params, **params, **fixed}
@@ -235,6 +314,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
             raise ValueError("validation_years must be >= 0")
         if not self.learning_rate > 0:
             raise ValueError("learning_rate must be positive")
+        check_monotone(self.monotone)
 
     def _inner_split(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray] | None:
         if self.validation_years == 0:
@@ -262,6 +342,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         self.preprocessor_ = self._make_preprocessor()
         features = self.preprocessor_.fit_transform(X, z)
         self.booster_ = self._make_booster(n_estimators, early_stopping=False)
+        self._constrain(self.booster_, self.preprocessor_, features)
         self._fit_booster(self.booster_, features, z, None, **_weight_kwargs(weights))
 
     def fit(
@@ -308,6 +389,7 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
             X_train = preprocessor.fit_transform(X.iloc[train_idx], z[train_idx])
             X_val = preprocessor.transform(X.iloc[val_idx])
             booster = self._make_booster(self.n_estimators, early_stopping=True)
+            self._constrain(booster, preprocessor, X_train)
             self._fit_booster(
                 booster,
                 X_train,
@@ -386,6 +468,10 @@ class XGBoostRegressor(TemporalBoostingRegressor):
 
     def _best_n_estimators(self, booster: Any) -> int:
         return int(booster.best_iteration) + 1
+
+    def _set_monotone(self, booster: Any, vector: list[int]) -> None:
+        # XGBoost reads positional constraints from a tuple literal string.
+        booster.set_params(monotone_constraints=f"({','.join(map(str, vector))})")
 
 
 class LightGBMRegressor(TemporalBoostingRegressor):

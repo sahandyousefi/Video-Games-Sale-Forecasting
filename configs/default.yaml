@@ -61,7 +61,9 @@ models:
   # is the maximum number of epochs; the number used is chosen by early
   # stopping on the last validation_years of each training window. Any model
   # except group_median and mlp also takes half_life, the half-life in years
-  # of exponential recency weights (see the recency section).
+  # of exponential recency weights (see the recency section). Boosting models
+  # also take monotone, which maps model columns to 1 (non-decreasing) or -1
+  # (non-increasing), for example {critic_score: 1}.
   params:
     group_median:
       min_count: 5

@@ -67,6 +67,18 @@ def test_boosting_parameters_come_from_the_config_and_the_seed() -> None:
     assert params["subsample"] == 0.8
     assert "random_state" not in model_params("ridge", config)
     assert model_params("mlp", config)["random_state"] == config.seed
+    constrained = config_from_dict(
+        {
+            "models": {
+                "evaluate": ["lightgbm"],
+                "train": "lightgbm",
+                "params": {"lightgbm": {"monotone": {"critic_score": 1}}},
+            }
+        }
+    )
+    model = make_model("lightgbm", constrained)
+    assert model.monotone == {"critic_score": 1}
+    assert "monotone" not in (model.params or {})
 
 
 @pytest.mark.parametrize("name", BOOSTING_NAMES)

@@ -23,8 +23,10 @@ from vgsales.models.boosting import (
     TemporalBoostingRegressor,
     XGBoostRegressor,
     _require,
+    check_monotone,
     chronological_order,
     make_boosting,
+    monotone_vector,
 )
 
 
@@ -45,6 +47,9 @@ class RecordingBooster:
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         return np.full(len(X), self.mean_)
+
+    def set_params(self, **params: Any) -> None:
+        self.set_params_ = params
 
 
 class RecordingRegressor(TemporalBoostingRegressor):
@@ -208,6 +213,66 @@ def test_factory_splits_wrapper_and_booster_arguments() -> None:
     assert isinstance(make_boosting("catboost"), CatBoostRegressor)
     with pytest.raises(ValueError, match="unknown boosting model"):
         make_boosting("adaboost")
+
+
+def test_monotone_constraints_are_validated_and_mapped_to_model_columns(
+    data: tuple[pd.DataFrame, np.ndarray],
+) -> None:
+    assert check_monotone(None) == {}
+    assert check_monotone({"critic_score": 1, "n_platforms": -1}) == {
+        "critic_score": 1,
+        "n_platforms": -1,
+    }
+    for bad, error in (
+        ({"critic_score": 2}, ValueError),
+        ({"critic_score": True}, ValueError),
+        ({"": 1}, TypeError),
+        ([("critic_score", 1)], TypeError),
+    ):
+        with pytest.raises(error):
+            check_monotone(bad)
+    assert monotone_vector(["a", "b", "c"], {"c": 1, "a": -1}) == [-1, 0, 1]
+    with pytest.raises(ValueError, match="not model inputs"):
+        monotone_vector(["a"], {"publisher": 1})
+
+    X, z = data
+    model = RecordingRegressor(monotone={"critic_score": 1}).fit(X, z)
+    names = list(model.preprocessor_.get_feature_names_out())
+    expected = [int(name == "critic_score") for name in names]
+    assert model.monotone_constraints_ == expected
+    assert model.booster_.set_params_ == {"monotone_constraints": expected}
+    assert RecordingRegressor().fit(X, z).monotone_constraints_ is None
+    assert clone(model).get_params()["monotone"] == {"critic_score": 1}
+    with pytest.raises(ValueError, match="not model inputs"):
+        RecordingRegressor(monotone={"title": 1}).fit(X, z)
+    with pytest.raises(ValueError, match="must not set"):
+        RecordingRegressor(params={"monotone_constraints": [1]}).fit(X, z)
+    factory = make_boosting("lightgbm", monotone={"critic_score": 1}, num_leaves=7)
+    assert factory.monotone == {"critic_score": 1}
+    assert factory.params == {"num_leaves": 7}
+
+
+@pytest.mark.parametrize("name", BOOSTING_NAMES)
+def test_libraries_fit_monotone_constraints(
+    name: str, data: tuple[pd.DataFrame, np.ndarray]
+) -> None:
+    pytest.importorskip(name)
+    X, z = data
+    params = {"n_estimators": 80, "early_stopping_rounds": 10, "random_state": 2}
+    model = make_boosting(name, monotone={"critic_score": 1}, **params).fit(X, z)
+    assert model.monotone_constraints_.count(1) == 1
+    rows = X.iloc[:40].assign(critic_missing=0)
+    grid = np.linspace(1.0, 10.0, 12)
+    paths = np.column_stack(
+        [model.predict(rows.assign(critic_score=score)) for score in grid]
+    )
+    assert (np.diff(paths, axis=1) >= -1e-9).all()
+    decreasing = make_boosting(name, monotone={"critic_score": -1}, **params)
+    decreasing.fit(X, z)
+    paths = np.column_stack(
+        [decreasing.predict(rows.assign(critic_score=score)) for score in grid]
+    )
+    assert (np.diff(paths, axis=1) <= 1e-9).all()
 
 
 def test_chronological_order_sorts_by_year_then_month_stably() -> None:

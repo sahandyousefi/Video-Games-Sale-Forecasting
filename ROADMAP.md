@@ -148,7 +148,8 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.7 Add optional monotone constraints for the boosting models, with the critic score as an increasing input, and compare constrained and unconstrained fits on the folds.
+- [ ] 14.7b Add a monotonicity check that measures how often the prediction path of a fitted model over a grid of one input decreases, and a comparison of constrained and unconstrained fits on identical folds with paired tests.
+- [ ] 14.7c Add a `monotone` configuration section and a `vgsales monotone` command that runs the comparison for the boosting models, with the critic score as an increasing input, and writes a report.
 - [ ] 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
@@ -245,3 +246,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-05: 14.5 Add a SHA-256 fingerprint of the raw extract and of the configuration to every report and bundle, and flag mixed fingerprints in `vgsales index`.
 - [x] 2026-12-05: 14.6a Let the bundle carry the configured interval method (split, Mondrian or normalized conformal) through `intervals.bundle_method` and `vgsales bundle --interval-method`, and record the method and its calibration in the bundle summary and report.
 - [x] 2026-12-05: 14.6b Report the interval method in the service responses, with the calibration applied to each forecast: the Mondrian category and whether it has its own quantile, or the normalized scale.
+- [x] 2026-12-05: 14.7a Add optional monotone constraints to the XGBoost, LightGBM and CatBoost wrappers, set by model column through `models.params`.

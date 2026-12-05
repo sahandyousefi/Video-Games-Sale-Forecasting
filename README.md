@@ -60,7 +60,7 @@ excluded by construction and covered by tests.
 |---|---|---|
 | Baselines | Global median, genre-by-console median, ridge regression | |
 | Encoders | Frequency encoding and a temporal target encoder that uses strictly earlier release years with shrinkage | |
-| Gradient boosting | XGBoost, LightGBM with native categorical splits, CatBoost with ordered target statistics in release order; rounds chosen by early stopping on an inner temporal fold | Chen and Guestrin (2016); Ke et al. (2017); Prokhorenkova et al. (2018) |
+| Gradient boosting | XGBoost, LightGBM with native categorical splits, CatBoost with ordered target statistics in release order; rounds chosen by early stopping on an inner temporal fold; optional monotone constraints by input column | Chen and Guestrin (2016); Ke et al. (2017); Prokhorenkova et al. (2018) |
 | Neural network | Entity-embedding MLP in PyTorch with AdamW, dropout, learning-rate scheduling and seeded training | Guo and Berkhahn (2016) |
 | Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment | Wilcoxon (1945); Holm (1979) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
