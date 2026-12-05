@@ -1,8 +1,9 @@
 """JSON and markdown reports of cross-validation, holdout and series scores.
 
 Every report carries the metadata needed to reproduce it: the package
-version, the data source, the configuration and the sizes and year ranges of
-the development and holdout sets. JSON files hold all metrics at full
+version, the data source, the configuration, the SHA-256 fingerprints of the
+extract and of the configuration (:mod:`vgsales.provenance`) and the sizes
+and year ranges of the development and holdout sets. JSON files hold all metrics at full
 precision, with undefined values (for example the spread of a single fold)
 written as ``null``. Markdown files hold the tables meant for reading. When
 two or more models are compared on two or more folds, the cross-validation
@@ -73,6 +74,7 @@ from vgsales.explain.permutation import (
 from vgsales.explain.tree_shap import importance_table
 from vgsales.models.intervals import METHOD_SUMMARIES
 from vgsales.monitoring.report import PREDICTION, DriftReport
+from vgsales.provenance import CONFIG, DATA, SHORT_LENGTH, short
 
 if TYPE_CHECKING:
     from vgsales.evaluation.recency import HalfLifeSelection
@@ -168,7 +170,29 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _source_lines(metadata: Mapping[str, Any], scores: bool = True) -> list[str]:
+def fingerprint_line(metadata: Mapping[str, Any]) -> str | None:
+    """Return the report line with the short data and configuration digests.
+
+    Returns
+    -------
+    str or None
+        Markdown list item with the first :data:`vgsales.provenance.SHORT_LENGTH`
+        digits of the data and configuration digests, and of the batch digest
+        when present; None when ``metadata`` holds no fingerprints.
+    """
+    digests = metadata.get("fingerprints")
+    if not digests:
+        return None
+    parts = [
+        f"data `{short(digests.get(DATA))}`",
+        f"configuration `{short(digests.get(CONFIG))}`",
+    ]
+    if digests.get("batch"):
+        parts.append(f"batch `{short(digests['batch'])}`")
+    return f"- Fingerprints (SHA-256, first {SHORT_LENGTH} digits): " + ", ".join(parts)
+
+
+def _header_lines(metadata: Mapping[str, Any]) -> list[str]:
     source = metadata.get("source", "unknown")
     lines = [f"- Source: {source}"]
     if source == SYNTHETIC:
@@ -180,6 +204,14 @@ def _source_lines(metadata: Mapping[str, Any], scores: bool = True) -> list[str]
         f"- Package version {metadata.get('version', 'unknown')}, "
         f"generated {metadata.get('created', _now())}"
     )
+    fingerprint = fingerprint_line(metadata)
+    if fingerprint:
+        lines.append(fingerprint)
+    return lines
+
+
+def _source_lines(metadata: Mapping[str, Any], scores: bool = True) -> list[str]:
+    lines = _header_lines(metadata)
     dataset = metadata.get("dataset")
     if dataset:
         dev, test = dataset["development"], dataset["holdout"]
@@ -882,17 +914,7 @@ def write_challenge_report(
 
 
 def _series_source_lines(metadata: Mapping[str, Any]) -> list[str]:
-    source = metadata.get("source", "unknown")
-    lines = [f"- Source: {source}"]
-    if source == SYNTHETIC:
-        lines.append(
-            "- The data are synthetic. Scores describe the generator and carry "
-            "no information about the market."
-        )
-    lines.append(
-        f"- Package version {metadata.get('version', 'unknown')}, "
-        f"generated {metadata.get('created', _now())}"
-    )
+    lines = _header_lines(metadata)
     series = metadata.get("series")
     if series:
         lines.append(

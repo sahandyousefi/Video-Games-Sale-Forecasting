@@ -18,6 +18,7 @@ from vgsales.dataset import prepare_dataset
 from vgsales.models.registry import is_available
 from vgsales.models.target import SmearedTargetRegressor
 from vgsales.models.weighting import RecencyWeightedRegressor
+from vgsales.provenance import file_digest
 from vgsales.tuning.store import load_tuned, read_tuned
 
 ROOT = DEFAULT_CONFIG_PATH.parents[1]
@@ -914,7 +915,11 @@ def test_drift_of_a_request_batch_with_a_bundle(
     assert rows["console"]["n_current"] == 40
     assert record["metadata"]["bundle_path"] == str(bundle)
     assert record["metadata"]["batch_path"] == str(batch)
+    assert record["metadata"]["fingerprints"]["batch"] == file_digest(batch)
     assert record["summary"]["current"] == "batch requests.csv"
+    assert "fitted on extract" not in out
+    markdown = (reports / "drift_report.md").read_text("utf-8")
+    assert f"batch `{file_digest(batch)[:12]}`" in markdown
 
 
 def test_drift_uses_the_default_bundle_and_warns_on_another_source(
@@ -929,7 +934,15 @@ def test_drift_uses_the_default_bundle_and_warns_on_another_source(
     assert main(["drift", *common, "--data", str(csv)]) == 0
     out = capsys.readouterr().out
     assert "warning: the bundle was fitted on synthetic" in out
+    # The same rows written to disk keep the fingerprint of the generated frame.
+    assert "fitted on extract" not in out
     assert "prediction" in out
+    make_synthetic(SyntheticSpec(n_titles=int(N_TITLES)), seed=4).to_csv(
+        csv, index=False
+    )
+    assert main(["drift", *common, "--data", str(csv)]) == 0
+    out = capsys.readouterr().out
+    assert f"reference rows come from extract {file_digest(csv)[:12]}" in out
 
 
 def test_drift_batch_needs_a_bundle(

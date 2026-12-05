@@ -10,6 +10,7 @@ from vgsales.evaluation.report_index import (
     PIPELINE,
     collect_figures,
     collect_reports,
+    fingerprint_notes,
     index_markdown,
     read_entry,
     write_index,
@@ -18,11 +19,25 @@ from vgsales.evaluation.report_index import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def report(directory: Path, name: str, title: str, source: str = "synthetic") -> Path:
+def report(
+    directory: Path,
+    name: str,
+    title: str,
+    source: str = "synthetic",
+    data: str | None = "65dd1530de86",
+    config: str = "0a1b2c3d4e5f",
+) -> Path:
     path = directory / name
+    fingerprints = (
+        f"- Fingerprints (SHA-256, first 12 digits): data `{data}`, "
+        f"configuration `{config}`\n"
+        if data
+        else ""
+    )
     path.write_text(
         f"# {title}\n\n- Source: {source}\n"
-        "- Package version 0.1.0, generated 2026-12-03T10:00:00Z\n\nBody.\n",
+        "- Package version 0.1.0, generated 2026-12-03T10:00:00Z\n"
+        f"{fingerprints}\nBody.\n",
         encoding="utf-8",
     )
     return path
@@ -60,6 +75,10 @@ def test_read_entry_parses_the_report_header(tmp_path: Path) -> None:
         "synthetic",
     )
     assert (entry.version, entry.created) == ("0.1.0", "2026-12-03T10:00:00Z")
+    assert (entry.data_fingerprint, entry.config_fingerprint) == (
+        "65dd1530de86",
+        "0a1b2c3d4e5f",
+    )
     bare = tmp_path / "challenge_a_vs_b.md"
     bare.write_text("no header\n", encoding="utf-8")
     entry = read_entry(bare)
@@ -69,6 +88,7 @@ def test_read_entry_parses_the_report_header(tmp_path: Path) -> None:
         "unknown",
         "unknown",
     )
+    assert (entry.data_fingerprint, entry.config_fingerprint) == ("unknown",) * 2
 
 
 def test_index_lists_reports_figures_and_mixed_sources(tmp_path: Path) -> None:
@@ -103,6 +123,34 @@ def test_index_lists_reports_figures_and_mixed_sources(tmp_path: Path) -> None:
     ]
 
 
+def test_index_flags_mixed_and_missing_fingerprints(tmp_path: Path) -> None:
+    report(tmp_path, "cv_comparison.md", "Model comparison")
+    report(tmp_path, "holdout_ridge.md", "Holdout", data="111111111111")
+    report(tmp_path, "seed_stability.md", "Seeds", config="222222222222")
+    report(tmp_path, "drift_report.md", "Drift", data=None)
+    entries = collect_reports(tmp_path)
+    notes = fingerprint_notes(entries)
+    assert notes == [
+        "The reports were computed from 2 different extracts (111111111111, "
+        "65dd1530de86); results computed from different extracts are not "
+        "comparable.",
+        "The reports were computed from 2 different configurations "
+        "(0a1b2c3d4e5f, 222222222222); results computed from different "
+        "configurations are not comparable.",
+        "1 of 4 reports carry no fingerprint and cannot be checked against the "
+        "others: drift_report.md.",
+    ]
+    markdown = index_markdown(tmp_path, created="2026-12-03T12:00:00Z")
+    assert all(f"- {note}" in markdown for note in notes)
+    assert "| extract | config |" in markdown
+    assert "| 111111111111 | 0a1b2c3d4e5f |" in markdown
+    same = tmp_path / "same"
+    same.mkdir()
+    report(same, "cv_comparison.md", "Model comparison")
+    report(same, "holdout_ridge.md", "Holdout")
+    assert fingerprint_notes(collect_reports(same)) == []
+
+
 def test_index_needs_reports(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no reports"):
         index_markdown(tmp_path)
@@ -134,9 +182,14 @@ def test_index_command_indexes_the_reports_of_a_run(
     capsys.readouterr()
     assert main(["index", "--report-dir", str(reports)]) == 0
     out = capsys.readouterr().out
-    assert "ablation   ablation_ridge.md  (synthetic)" in out
+    assert "ablation   ablation_ridge.md  (synthetic; data " in out
+    entries = collect_reports(reports)
+    assert len({(e.data_fingerprint, e.config_fingerprint) for e in entries}) == 1
+    assert "unknown" not in (entries[0].data_fingerprint, entries[0].config_fingerprint)
     index = (reports / INDEX_MARKDOWN).read_text(encoding="utf-8")
     assert index.index("ablation_ridge.md") < index.index("challenge_group_median")
+    assert "different extracts" not in index
+    assert "carry no fingerprint" not in index
     assert main(["index", "--report-dir", str(tmp_path / "missing")]) == 1
 
 

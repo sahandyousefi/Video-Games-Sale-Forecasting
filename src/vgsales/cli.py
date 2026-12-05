@@ -80,13 +80,17 @@ Because the folds that select the parameters are the folds that
 optimistically biased. The holdout score of ``train --tuned`` is not.
 
 ``vgsales index`` lists the markdown reports of the report directory in
-the order of the pipeline, with their data source, package version and
-creation time, and writes the list to ``index.md``. ``make reproduce`` runs
-the pipeline in order and ends with it.
+the order of the pipeline, with their data source, package version,
+creation time and fingerprints, and writes the list to ``index.md``. It
+flags directories whose reports come from more than one extract or
+configuration. ``make reproduce`` runs the pipeline in order and ends with
+it.
 
 All other commands read the extract from ``data.raw_path`` unless ``--data`` or
 ``--synthetic`` is given, and write JSON and markdown reports to
-``output.report_dir``. Scores computed on synthetic data describe the
+``output.report_dir``. Every report, saved model and bundle records the
+SHA-256 fingerprints of the extract and of the configuration
+(:mod:`vgsales.provenance`). Scores computed on synthetic data describe the
 generator, not the market; they are labelled as such and written only to an
 explicit ``--report-dir``. For the same reason, parameters tuned on synthetic
 data are saved only to an explicit ``--output-dir``.
@@ -96,7 +100,8 @@ with one nested run per model, ``tune`` and ``bundle`` log one run each, and
 ``train`` logs its run with the holdout scores and the fitted model, which it
 registers as a new version of ``tracking.registered_model``. Every run is
 tagged with the command and the data source, so that runs on synthetic data
-can be filtered out.
+can be filtered out, and with the fingerprints of the extract and the
+configuration.
 """
 
 from __future__ import annotations
@@ -230,6 +235,7 @@ from vgsales.monitoring.report import (
     DriftSettings,
     drift_report,
 )
+from vgsales.provenance import DATA, file_digest, fingerprints, short
 from vgsales.serving.bundle import ModelBundle, fit_bundle
 from vgsales.tracking import (
     Tracker,
@@ -335,6 +341,7 @@ def _metadata(config: Config, dataset: Dataset, source: str) -> dict[str, Any]:
         "source": source,
         "version": __version__,
         "config": config.to_dict(),
+        "fingerprints": fingerprints(dataset.fingerprint, config),
         "dataset": dataset.summary(),
     }
 
@@ -362,6 +369,10 @@ def _run_tags(command: str, source: str, model: str | None = None) -> dict[str, 
 def _log_inputs(tracker: Tracker, config: Config, dataset: Dataset) -> None:
     tracker.log_params(config.to_dict())
     tracker.log_params(dataset.summary(), prefix="dataset")
+    digests = fingerprints(dataset.fingerprint, config)
+    tracker.set_tags(
+        {f"{key}_sha256": digest for key, digest in digests.items() if digest}
+    )
 
 
 def _model_params(
@@ -743,6 +754,20 @@ def _print_drift(report: DriftReport) -> None:
     print(f"flagged input columns: {flagged}")
 
 
+def _check_bundle_data(bundle: ModelBundle, dataset: Dataset, source: str) -> None:
+    if bundle.metadata.get("source", source) != source:
+        print(
+            f"warning: the bundle was fitted on {bundle.metadata['source']}, "
+            f"the reference rows come from {source}"
+        )
+    fitted = bundle.metadata.get("fingerprints", {}).get(DATA)
+    if fitted and dataset.fingerprint and fitted != dataset.fingerprint:
+        print(
+            f"warning: the bundle was fitted on extract {short(fitted)}, the "
+            f"reference rows come from extract {short(dataset.fingerprint)}"
+        )
+
+
 def _drift(args: argparse.Namespace, config: Config) -> int:
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
@@ -751,11 +776,8 @@ def _drift(args: argparse.Namespace, config: Config) -> int:
         if args.batch is not None:
             raise ValueError("--batch needs a bundle to compute the request features")
         print("no bundle: prediction drift is skipped (see `vgsales bundle`)")
-    elif bundle.metadata.get("source", source) != source:
-        print(
-            f"warning: the bundle was fitted on {bundle.metadata['source']}, "
-            f"the reference rows come from {source}"
-        )
+    else:
+        _check_bundle_data(bundle, dataset, source)
     X_ref, _ = dataset.development()
     if args.batch is not None:
         X_cur = bundle.build_features(pd.read_csv(args.batch))
@@ -788,6 +810,7 @@ def _drift(args: argparse.Namespace, config: Config) -> int:
             metadata["bundle_path"] = str(bundle_path)
         if args.batch is not None:
             metadata["batch_path"] = str(args.batch)
+            metadata["fingerprints"]["batch"] = file_digest(args.batch)
         paths = write_drift_report(report, directory, metadata)
         print("\nwrote " + ", ".join(str(path) for path in paths))
     if args.fail_on is not None:
@@ -803,7 +826,8 @@ def _series_data(args: argparse.Namespace, config: Config) -> tuple[SeriesData, 
         raw = make_synthetic(SyntheticSpec(n_titles=args.synthetic), seed=config.seed)
         return prepare_series(raw, config), SYNTHETIC
     path = Path(args.data or config.data.raw_path)
-    return prepare_series(load_raw(path), config), str(path)
+    series = prepare_series(load_raw(path), config, fingerprint=file_digest(path))
+    return series, str(path)
 
 
 def _forecasters(
@@ -870,6 +894,7 @@ def _series(args: argparse.Namespace, config: Config) -> int:
             "source": source,
             "version": __version__,
             "config": config.to_dict(),
+            "fingerprints": fingerprints(data.fingerprint, config),
             "series": summary,
         }
         if skipped:
@@ -1306,7 +1331,10 @@ def _index(args: argparse.Namespace, config: Config) -> int:
     directory = Path(args.report_dir or config.output.report_dir)
     path = write_index(directory)
     for entry in collect_reports(directory):
-        print(f"{entry.command or 'other':<10} {entry.path.name}  ({entry.source})")
+        print(
+            f"{entry.command or 'other':<10} {entry.path.name}  ({entry.source}; "
+            f"data {entry.data_fingerprint}, config {entry.config_fingerprint})"
+        )
     print(f"\nwrote {path}")
     return 0
 

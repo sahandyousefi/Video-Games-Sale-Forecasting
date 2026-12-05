@@ -2,11 +2,14 @@
 
 ``make reproduce`` runs the commands of the pipeline in order and ends with
 ``vgsales index``, which lists the markdown reports of the report directory
-in the order of the pipeline, with the title, data source, package version
-and creation time read from each report, the JSON file that holds its full
-results, and the figures. The index also flags reports that come from more
-than one data source or package version, which happens when a directory
-mixes runs.
+in the order of the pipeline, with the title, data source, package version,
+creation time and fingerprints of the extract and the configuration read
+from each report (:mod:`vgsales.provenance`), the JSON file that holds its
+full results, and the figures. The index also flags reports that come from
+more than one data source, package version, extract or configuration, which
+happens when a directory mixes runs. Two runs on the same path can read
+different extracts, and two runs with the same configuration file can use
+different values after an edit; only the fingerprints tell these apart.
 """
 
 from __future__ import annotations
@@ -44,6 +47,12 @@ _SKIPPED: Final = {INDEX_MARKDOWN, "README.md"}
 _SOURCE = re.compile(r"^- Source: (.+)$", re.MULTILINE)
 _VERSION = re.compile(r"^- Package version (\S+), generated (\S+)$", re.MULTILINE)
 _TITLE = re.compile(r"^# (.+)$", re.MULTILINE)
+_FINGERPRINTS = re.compile(
+    r"^- Fingerprints \(SHA-256[^)]*\): data `([0-9a-f]+|unknown)`, "
+    r"configuration `([0-9a-f]+|unknown)`",
+    re.MULTILINE,
+)
+UNKNOWN: Final = "unknown"
 
 
 @dataclass(frozen=True)
@@ -63,6 +72,9 @@ class ReportEntry:
         Read from the report; ``unknown`` when absent.
     data : Path or None
         JSON file with the full results, when present.
+    data_fingerprint, config_fingerprint : str
+        Short digests of the extract and the configuration read from the
+        report; ``unknown`` when absent.
     """
 
     path: Path
@@ -73,6 +85,8 @@ class ReportEntry:
     version: str
     created: str
     data: Path | None
+    data_fingerprint: str = UNKNOWN
+    config_fingerprint: str = UNKNOWN
 
 
 def _match(stem: str) -> tuple[int, str, str]:
@@ -83,7 +97,7 @@ def _match(stem: str) -> tuple[int, str, str]:
 
 
 def read_entry(path: Path) -> ReportEntry:
-    """Read the title, source, version and creation time of a report.
+    """Read the title, source, version, creation time and fingerprints.
 
     Parameters
     ----------
@@ -100,16 +114,19 @@ def read_entry(path: Path) -> ReportEntry:
     title = _TITLE.search(text)
     source = _SOURCE.search(text)
     version = _VERSION.search(text)
+    fingerprints = _FINGERPRINTS.search(text)
     data = path.with_name(f"{data_stem}.json")
     return ReportEntry(
         path=path,
         step=step,
         command=command,
         title=title.group(1).strip() if title else path.stem,
-        source=source.group(1).strip() if source else "unknown",
-        version=version.group(1) if version else "unknown",
-        created=version.group(2) if version else "unknown",
+        source=source.group(1).strip() if source else UNKNOWN,
+        version=version.group(1) if version else UNKNOWN,
+        created=version.group(2) if version else UNKNOWN,
         data=data if data.is_file() else None,
+        data_fingerprint=fingerprints.group(1) if fingerprints else UNKNOWN,
+        config_fingerprint=fingerprints.group(2) if fingerprints else UNKNOWN,
     )
 
 
@@ -165,9 +182,51 @@ def index_table(entries: list[ReportEntry], directory: str | Path) -> pd.DataFra
             "source": [entry.source for entry in entries],
             "version": [entry.version for entry in entries],
             "generated": [entry.created for entry in entries],
+            "extract": [entry.data_fingerprint for entry in entries],
+            "config": [entry.config_fingerprint for entry in entries],
             "data": [link(entry.data) for entry in entries],
         }
     )
+
+
+def fingerprint_notes(entries: list[ReportEntry]) -> list[str]:
+    """Describe mixed or missing fingerprints among the entries.
+
+    Parameters
+    ----------
+    entries : list of ReportEntry
+        Entries of one report directory.
+
+    Returns
+    -------
+    list of str
+        One note per finding: more than one extract, more than one
+        configuration, and reports without fingerprints. Empty when every
+        report carries the same two fingerprints.
+    """
+    notes = []
+    for attribute, kind in (
+        ("data_fingerprint", "extracts"),
+        ("config_fingerprint", "configurations"),
+    ):
+        digests = sorted({getattr(entry, attribute) for entry in entries} - {UNKNOWN})
+        if len(digests) > 1:
+            notes.append(
+                f"The reports were computed from {len(digests)} different "
+                f"{kind} ({', '.join(digests)}); results computed from "
+                f"different {kind} are not comparable."
+            )
+    missing = [
+        entry.path.name
+        for entry in entries
+        if UNKNOWN in (entry.data_fingerprint, entry.config_fingerprint)
+    ]
+    if missing:
+        notes.append(
+            f"{len(missing)} of {len(entries)} reports carry no fingerprint and "
+            "cannot be checked against the others: " + ", ".join(missing) + "."
+        )
+    return notes
 
 
 def index_markdown(directory: str | Path, created: str | None = None) -> str:
@@ -215,6 +274,7 @@ def index_markdown(directory: str | Path, created: str | None = None) -> str:
             + ", ".join(versions)
             + ")."
         )
+    notes += fingerprint_notes(entries)
     if "synthetic" in sources:
         notes.append(
             "Reports with source synthetic describe the generator and carry no "

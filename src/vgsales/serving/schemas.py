@@ -101,6 +101,9 @@ class HealthResponse(BaseModel):
     ``fitting_years`` spans the release years of all rows given to the
     bundle; the latest of them, ``calibration_years``, calibrate the
     interval and the earlier ones fit the point model.
+    ``data_fingerprint`` and ``config_fingerprint`` are the SHA-256 digests
+    of the extract and of the configuration the bundle was built from, null
+    for bundles that do not record them.
     """
 
     status: Literal["ok"] = "ok"
@@ -111,3 +114,5 @@ class HealthResponse(BaseModel):
     nominal_coverage: float
     fitting_years: list[int]
     calibration_years: list[int]
+    data_fingerprint: str | None = None
+    config_fingerprint: str | None = None

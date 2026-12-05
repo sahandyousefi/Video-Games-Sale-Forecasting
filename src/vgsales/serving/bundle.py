@@ -15,7 +15,9 @@ release into a point forecast and a prediction interval:
 - the release reference (normalised title, console and release date of every
   loaded release), from which the platform features of a request are
   computed exactly as for the training rows;
-- the package version and the provenance of the fitting data.
+- the package version and the provenance of the fitting data, including
+  the SHA-256 fingerprints of the extract and of the configuration
+  (:mod:`vgsales.provenance`).
 
 For a request with point prediction :math:`\hat z` on the log scale, the
 bundle returns :math:`\hat y = e^{\hat z} - 1` and the interval
@@ -402,6 +404,11 @@ class ModelBundle:
         """
         return self.predict_features(self.build_features(requests))
 
+    @property
+    def fingerprints(self) -> dict[str, str | None]:
+        """Digests of the extract and configuration, empty when not recorded."""
+        return dict(self.metadata.get("fingerprints") or {})
+
     def summary(self) -> dict[str, Any]:
         """Describe the bundle as plain Python types."""
         return {
@@ -417,6 +424,7 @@ class ModelBundle:
             "n_calibration": self.n_calibration,
             "features": self.features.to_dict(),
             "n_reference": len(self.reference),
+            "fingerprints": self.fingerprints,
         }
 
     def save(self, path: str | Path) -> Path:

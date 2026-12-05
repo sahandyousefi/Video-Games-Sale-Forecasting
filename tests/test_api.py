@@ -1,3 +1,4 @@
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,14 @@ def test_health_describes_the_bundle(client: TestClient, bundle: ModelBundle) ->
     assert body["nominal_coverage"] == pytest.approx(0.9)
     assert body["fitting_years"] == list(bundle.features.release_years)
     assert body["calibration_years"] == list(bundle.calibration_years)
+    assert body["data_fingerprint"] is None
+    digests = {"data": "a" * 64, "config": "b" * 64}
+    traced = dataclasses.replace(bundle, metadata={"fingerprints": digests})
+    body = TestClient(create_app(traced)).get("/health").json()
+    assert (body["data_fingerprint"], body["config_fingerprint"]) == (
+        "a" * 64,
+        "b" * 64,
+    )
 
 
 def test_predict_matches_the_bundle(client: TestClient, bundle: ModelBundle) -> None:

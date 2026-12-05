@@ -13,7 +13,9 @@
    rows whose title also appears in the holdout.
 
 No statistic of the target is computed here. Everything learned from the
-target happens inside the estimators, fold by fold.
+target happens inside the estimators, fold by fold. The prepared data carry
+the SHA-256 fingerprint of the extract they come from
+(:mod:`vgsales.provenance`).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from vgsales.data.temporal import (
     apply_release_scope,
 )
 from vgsales.features.prerelease import GROUP_COLUMN, build_prerelease_features
+from vgsales.provenance import file_digest, frame_digest
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,8 @@ class Dataset:
         Normalised ``title``, ``console`` and ``release_date`` of every
         loaded release, tracked or not, from which the platform features are
         estimated.
+    fingerprint : str or None
+        SHA-256 digest of the raw extract, None when unknown.
     """
 
     features: pd.DataFrame
@@ -73,6 +78,7 @@ class Dataset:
     cleaning: CleaningReport
     scope: TemporalReport
     reference: pd.DataFrame
+    fingerprint: str | None = None
 
     @property
     def groups(self) -> pd.Series:
@@ -116,7 +122,11 @@ def _release_reference(loaded: pd.DataFrame) -> pd.DataFrame:
 
 
 def prepare_dataset(
-    raw: pd.DataFrame, config: Config, *, strict: bool = True
+    raw: pd.DataFrame,
+    config: Config,
+    *,
+    strict: bool = True,
+    fingerprint: str | None = None,
 ) -> Dataset:
     """Turn a raw or loaded extract into the modelling dataset.
 
@@ -130,6 +140,10 @@ def prepare_dataset(
         sections are used.
     strict : bool, default True
         Passed to the schema coercion.
+    fingerprint : str, optional
+        Digest of the extract, such as the file digest of the CSV it was
+        read from. Defaults to the digest of ``raw``
+        (:func:`vgsales.provenance.frame_digest`).
 
     Returns
     -------
@@ -142,6 +156,7 @@ def prepare_dataset(
         If no row survives cleaning and scoping, or the holdout leaves no
         development rows.
     """
+    fingerprint = fingerprint or frame_digest(raw)
     loaded, _ = coerce_raw(raw, strict=strict)
     cleaned, cleaning = clean(loaded, strict=strict)
     scoped, scope = apply_release_scope(cleaned, config.data)
@@ -164,6 +179,7 @@ def prepare_dataset(
         cleaning=cleaning,
         scope=scope,
         reference=reference,
+        fingerprint=fingerprint,
     )
 
 
@@ -184,10 +200,12 @@ def load_dataset(
     Returns
     -------
     Dataset
-        See :func:`prepare_dataset`.
+        See :func:`prepare_dataset`; the fingerprint is the digest of the
+        file's bytes.
     """
-    raw = load_raw(config.data.raw_path if path is None else path, strict=strict)
-    return prepare_dataset(raw, config, strict=strict)
+    path = Path(config.data.raw_path if path is None else path)
+    raw = load_raw(path, strict=strict)
+    return prepare_dataset(raw, config, strict=strict, fingerprint=file_digest(path))
 
 
 @dataclass(frozen=True)
@@ -201,11 +219,14 @@ class SeriesData:
         one column per segment (:func:`vgsales.data.series.to_wide`).
     snapshot : str
         Snapshot date of the extract in ISO format.
+    fingerprint : str or None
+        SHA-256 digest of the raw extract, None when unknown.
     """
 
     sales: pd.DataFrame
     counts: pd.DataFrame
     snapshot: str
+    fingerprint: str | None = None
 
     def summary(self) -> dict[str, Any]:
         """Return the range, number of segments and number of titles."""
@@ -220,7 +241,11 @@ class SeriesData:
 
 
 def prepare_series(
-    raw: pd.DataFrame, config: Config, *, strict: bool = True
+    raw: pd.DataFrame,
+    config: Config,
+    *,
+    strict: bool = True,
+    fingerprint: str | None = None,
 ) -> SeriesData:
     """Aggregate a raw or loaded extract into monthly segment series.
 
@@ -238,12 +263,15 @@ def prepare_series(
         Pipeline configuration; the ``data`` and ``series`` sections are used.
     strict : bool, default True
         Passed to the schema coercion.
+    fingerprint : str, optional
+        Digest of the extract, as for :func:`prepare_dataset`.
 
     Returns
     -------
     SeriesData
         Wide monthly sales and title counts.
     """
+    fingerprint = fingerprint or frame_digest(raw)
     loaded, _ = coerce_raw(raw, strict=strict)
     cleaned, _ = clean(loaded, strict=strict)
     scoped, scope = apply_release_scope(cleaned, config.data)
@@ -261,4 +289,5 @@ def prepare_series(
         sales=to_wide(series),
         counts=to_wide(series, value=N_TITLES),
         snapshot=scope.snapshot,
+        fingerprint=fingerprint,
     )

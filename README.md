@@ -184,8 +184,10 @@ vgsales evaluate --synthetic 3000 --models global_median group_median ridge
 
 `make reproduce` runs the steps above except the search, in this order, and
 ends with `vgsales index`, which writes `reports/index.md`: every report in
-pipeline order with its data source, package version and creation time. It
-needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
+pipeline order with its data source, package version, creation time and the
+SHA-256 fingerprints of the extract and of the configuration it was computed
+from. The index flags a directory whose reports come from more than one
+extract or configuration. It needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
 selected model and the model it is compared with, `TUNED=--tuned` applies
 saved parameters, and `SYNTHETIC=N_TITLES` runs the pipeline on the
 generator, with models saved under a `synthetic_` prefix:
@@ -254,6 +256,7 @@ bundle inside it and queries the service.
 |   |-- cli.py                 command-line entry point
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout
+|   |-- provenance.py          SHA-256 fingerprints of the extract and configuration
 |   |-- tracking.py            optional MLflow tracking
 |   |-- data/                  schema, loading, cleaning, splits, series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, windows

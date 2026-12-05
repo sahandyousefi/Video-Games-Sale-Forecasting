@@ -17,6 +17,7 @@ from vgsales.data.temporal import RELEASE_YEAR, apply_release_scope
 from vgsales.dataset import Dataset, prepare_dataset
 from vgsales.models.conformal import SplitConformalRegressor
 from vgsales.models.registry import make_model
+from vgsales.provenance import config_digest
 from vgsales.serving.bundle import (
     PREDICTION_COLUMNS,
     REQUEST_COLUMNS,
@@ -252,6 +253,7 @@ def test_summary_is_plain_data(bundle: ModelBundle) -> None:
     assert summary["nominal_coverage"] == pytest.approx(0.9)
     assert summary["features"]["n_rows"] == bundle.features.n_rows
     assert summary["n_reference"] == len(bundle.reference)
+    assert summary["fingerprints"] == bundle.fingerprints
 
 
 def test_identity_transform_gives_additive_intervals(dataset: Dataset) -> None:
@@ -297,6 +299,10 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     dataset = prepare_dataset(
         make_synthetic(SyntheticSpec(n_titles=900), seed=3), load_config(config)
     )
+    assert bundle.fingerprints == {
+        "data": dataset.fingerprint,
+        "config": config_digest(load_config(config)),
+    }
     X_test, y_test = dataset.holdout()
     predicted = bundle.predict_features(X_test)
     covered = (y_test >= predicted["lower"]) & (y_test <= predicted["upper"])
@@ -311,6 +317,7 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     markdown = (reports / "bundle_ridge.md").read_text(encoding="utf-8")
     assert markdown.startswith("# Serving bundle: ridge")
     assert "The data are synthetic" in markdown
+    assert f"data `{dataset.fingerprint[:12]}`" in markdown
     assert f"q = {bundle.quantile:.4f}" in markdown
     assert "## Coverage by release year" in markdown
 

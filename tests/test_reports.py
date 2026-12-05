@@ -41,6 +41,7 @@ from vgsales.evaluation.reports import (
     cv_record,
     diagnostic_sections,
     diagnostic_table,
+    fingerprint_line,
     interval_markdown,
     markdown_table,
     pit_summary,
@@ -190,6 +191,25 @@ def test_real_source_has_no_synthetic_note(
     results, metadata = setup
     text = cv_markdown(results, {**metadata, "source": "data/raw/vgchartz-2024.csv"})
     assert "synthetic" not in text
+
+
+def test_reports_show_short_fingerprints(
+    setup: tuple[dict[str, CVResult], dict], tmp_path: Path
+) -> None:
+    results, metadata = setup
+    digests = {"data": "a" * 64, "config": "b" * 64}
+    metadata = {**metadata, "fingerprints": digests}
+    text = cv_markdown(results, metadata)
+    assert (
+        "- Fingerprints (SHA-256, first 12 digits): data `aaaaaaaaaaaa`, "
+        "configuration `bbbbbbbbbbbb`\n"
+    ) in text
+    assert "Fingerprints" not in cv_markdown(results, {**metadata, "fingerprints": {}})
+    line = fingerprint_line({"fingerprints": {**digests, "batch": "c" * 64}})
+    assert line is not None and line.endswith(", batch `cccccccccccc`")
+    json_path, _ = write_cv_report(results, tmp_path, metadata)
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert record["metadata"]["fingerprints"] == digests
 
 
 def test_write_cv_report(
