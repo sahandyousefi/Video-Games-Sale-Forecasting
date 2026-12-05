@@ -5,7 +5,11 @@ from sklearn.pipeline import Pipeline
 
 from vgsales.config import config_from_dict, load_config
 from vgsales.models.baselines import BASELINE_NAMES
-from vgsales.models.boosting import BOOSTING_NAMES, TemporalBoostingRegressor
+from vgsales.models.boosting import (
+    BOOSTING_NAMES,
+    TemporalBoostingRegressor,
+    make_boosting,
+)
 from vgsales.models.neural import NEURAL_NAMES
 from vgsales.models.registry import (
     MODEL_NAMES,
@@ -76,7 +80,10 @@ def test_boosting_parameters_come_from_the_config_and_the_seed() -> None:
             }
         }
     )
-    model = make_model("lightgbm", constrained)
+    params = model_params("lightgbm", constrained)
+    assert params["monotone"] == {"critic_score": 1}
+    # Built as the registry builds it, without the check for the library.
+    model = make_boosting("lightgbm", constrained.features, **params)
     assert model.monotone == {"critic_score": 1}
     assert "monotone" not in (model.params or {})
 
