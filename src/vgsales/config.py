@@ -484,6 +484,69 @@ class StabilityConfig:
             )
 
 
+def _default_constraints() -> dict[str, int]:
+    return {"critic_score": 1}
+
+
+def _default_fixed() -> dict[str, Any]:
+    return {"critic_missing": 0}
+
+
+@dataclass(frozen=True)
+class MonotoneConfig:
+    """Constrained against unconstrained fits in ``vgsales monotone``.
+
+    Each model of ``models`` is cross-validated on the expanding-window
+    folds without monotone constraints and with ``constraints``, which map
+    model columns to 1 (non-decreasing) or -1 (non-increasing). The
+    prediction paths of ``column``, one of the constrained columns, are
+    checked on the validation rows of every fold over ``n_grid`` quantiles
+    of its training values, with the columns of ``fixed`` held at their
+    values (:mod:`vgsales.evaluation.monotonicity`); ``metric`` compares the
+    two fits. That the models take constraints is checked when the command
+    runs.
+    """
+
+    models: tuple[str, ...] = ("xgboost", "lightgbm", "catboost")
+    constraints: dict[str, int] = field(default_factory=_default_constraints)
+    column: str = "critic_score"
+    fixed: dict[str, Any] = field(default_factory=_default_fixed)
+    n_grid: int = 20
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "models", tuple(self.models))
+        if not self.models:
+            raise ValueError("monotone.models must name at least one model")
+        if not all(isinstance(m, str) and m for m in self.models):
+            raise TypeError("monotone.models must be model names")
+        if len(set(self.models)) != len(self.models):
+            raise ValueError(f"monotone.models has duplicates: {self.models}")
+        if not isinstance(self.constraints, Mapping) or not self.constraints:
+            raise ValueError("monotone.constraints must map at least one column")
+        for column, direction in self.constraints.items():
+            if isinstance(direction, bool) or direction not in (-1, 1):
+                raise ValueError(
+                    f"monotone.constraints.{column} must be 1 or -1, got {direction!r}"
+                )
+        assert_no_leakage(tuple(self.constraints))
+        object.__setattr__(self, "constraints", dict(self.constraints))
+        if self.column not in self.constraints:
+            raise ValueError(
+                f"monotone.column {self.column!r} must be one of the constraints"
+            )
+        if not isinstance(self.fixed, Mapping):
+            raise TypeError("monotone.fixed must map columns to values")
+        if self.column in self.fixed:
+            raise ValueError("monotone.fixed must not hold monotone.column")
+        object.__setattr__(self, "fixed", dict(self.fixed))
+        _require_int("monotone.n_grid", self.n_grid, 2)
+        if self.metric not in METRIC_NAMES:
+            raise ValueError(
+                f"monotone.metric must be one of {METRIC_NAMES}, got {self.metric!r}"
+            )
+
+
 def _default_ablation_groups() -> dict[str, tuple[str, ...]]:
     return {
         "platform": ("console", "platform_age_years"),
@@ -851,6 +914,7 @@ class Config:
     recency: RecencyConfig = RecencyConfig()
     challenger: ChallengerConfig = ChallengerConfig()
     stability: StabilityConfig = StabilityConfig()
+    monotone: MonotoneConfig = field(default_factory=MonotoneConfig)
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     explain: ExplainConfig = ExplainConfig()
@@ -874,6 +938,7 @@ _SECTIONS: dict[str, type] = {
     "recency": RecencyConfig,
     "challenger": ChallengerConfig,
     "stability": StabilityConfig,
+    "monotone": MonotoneConfig,
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "explain": ExplainConfig,

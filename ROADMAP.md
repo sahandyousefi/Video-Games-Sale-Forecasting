@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, stability, ablation, intervals, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, stability, monotone, ablation, intervals, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -22,7 +22,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -148,7 +148,6 @@ carry no fingerprint of the data they were computed from. This phase scores
 full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
-- [ ] 14.7c Add a `monotone` configuration section and a `vgsales monotone` command that runs the comparison for the boosting models, with the critic score as an increasing input, and writes a report.
 - [ ] 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
@@ -247,3 +246,4 @@ adds controls on the stability and provenance of the results.
 - [x] 2026-12-05: 14.6b Report the interval method in the service responses, with the calibration applied to each forecast: the Mondrian category and whether it has its own quantile, or the normalized scale.
 - [x] 2026-12-05: 14.7a Add optional monotone constraints to the XGBoost, LightGBM and CatBoost wrappers, set by model column through `models.params`.
 - [x] 2026-12-05: 14.7b Add a monotonicity check that measures how often the prediction path of a fitted model over a grid of one input decreases, and a comparison of constrained and unconstrained fits on identical folds with paired tests.
+- [x] 2026-12-05: 14.7c Add a `monotone` configuration section and a `vgsales monotone` command that runs the comparison for the boosting models, with the critic score as an increasing input, and writes a report.

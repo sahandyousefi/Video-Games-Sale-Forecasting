@@ -272,6 +272,42 @@ def test_stability_section() -> None:
             config_from_dict({"stability": raw})
 
 
+def test_monotone_section() -> None:
+    cfg = load_config()
+    assert cfg.monotone.models == ("xgboost", "lightgbm", "catboost")
+    assert cfg.monotone.constraints == {"critic_score": 1}
+    assert cfg.monotone.column == "critic_score"
+    assert cfg.monotone.fixed == {"critic_missing": 0}
+    assert (cfg.monotone.n_grid, cfg.monotone.metric) == (20, "rmsle")
+    custom = config_from_dict(
+        {
+            "monotone": {
+                "models": ["lightgbm"],
+                "constraints": {"critic_score": 1, "n_platforms": 1},
+                "column": "n_platforms",
+                "fixed": {},
+            }
+        }
+    )
+    assert custom.monotone.column == "n_platforms"
+    assert custom.monotone.fixed == {}
+    for raw, error in (
+        ({"models": []}, ValueError),
+        ({"models": ["xgboost", "xgboost"]}, ValueError),
+        ({"constraints": {}}, ValueError),
+        ({"constraints": {"critic_score": 0}}, ValueError),
+        ({"constraints": {"critic_score": True}}, ValueError),
+        ({"constraints": {"na_sales": 1}, "column": "na_sales"}, ValueError),
+        ({"column": "n_platforms"}, ValueError),
+        ({"fixed": {"critic_score": 5}}, ValueError),
+        ({"fixed": [1]}, TypeError),
+        ({"n_grid": 1}, ValueError),
+        ({"metric": "auc"}, ValueError),
+    ):
+        with pytest.raises(error):
+            config_from_dict({"monotone": raw})
+
+
 def test_interval_section_defaults() -> None:
     cfg = load_config()
     assert cfg.intervals.alpha == pytest.approx(0.1)

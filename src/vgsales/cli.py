@@ -22,6 +22,12 @@ holdout rows and for the uncensored ones, with percentile intervals.
 all development years, and reports the spread of their fold scores and
 holdout forecasts across seeds.
 
+``vgsales monotone`` cross-validates the boosting models of
+``monotone.models`` with and without the monotone constraints of
+``monotone.constraints`` on the same expanding-window folds, and checks the
+prediction paths of ``monotone.column`` on the validation rows. It never
+reads the holdout.
+
 ``vgsales bundle`` builds the serving bundle of one model: the point model
 fitted on the earlier development years, with split conformal, Mondrian or
 normalized conformal intervals (``intervals.bundle_method``, or
@@ -166,6 +172,7 @@ from vgsales.evaluation.interval_cv import (
 )
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
+from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
@@ -181,6 +188,7 @@ from vgsales.evaluation.reports import (
     write_drift_report,
     write_holdout_report,
     write_interval_report,
+    write_monotone_report,
     write_recency_report,
     write_series_report,
     write_shap_report,
@@ -1353,6 +1361,81 @@ def _seeds(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _monotone_models(
+    args: argparse.Namespace, config: Config
+) -> tuple[list[str], list[str]]:
+    names = list(args.models or config.monotone.models)
+    for name in names:
+        if get_spec(name).family != "boosting":
+            raise ValueError(
+                f"{name!r} takes no monotone constraints; choose boosting models"
+            )
+    if args.models:
+        for name in names:
+            hint = missing_dependency(name)
+            if hint is not None:
+                raise ImportError(f"model {name!r} is unavailable: {hint}")
+        return names, []
+    available = [name for name in names if is_available(name)]
+    skipped = [name for name in names if name not in available]
+    for name in skipped:
+        print(f"skipped {name}: {missing_dependency(name)}")
+    if not available:
+        raise ValueError("none of the configured boosting models is available")
+    return available, skipped
+
+
+def _monotone(args: argparse.Namespace, config: Config) -> int:
+    settings = config.monotone
+    names, skipped = _monotone_models(args, config)
+    tuned = _tuned_params(args, config, names)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    folds = ExpandingWindowSplit.from_config(
+        config.split, group_column=GROUP_COLUMN
+    ).folds(X)
+    comparisons = {
+        name: compare_monotone(
+            build_model(name, config, tuned.get(name)),
+            settings.constraints,
+            X,
+            y,
+            folds,
+            column=settings.column,
+            fixed=settings.fixed,
+            n_grid=settings.n_grid,
+            target_transform=config.target.transform,
+        )
+        for name in names
+    }
+    table = monotone_table(comparisons, settings.metric)
+    columns = ["mean", "pooled", "delta_mean", "n_better", "p_value"]
+    columns += ["violating_rows", "mean_drop", "max_drop"]
+    print(
+        f"\n{settings.metric} without and with monotone constraints, and paths of "
+        f"{settings.column} on the validation rows (drops on the modelling scale):"
+    )
+    print(table.loc[:, columns].to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if skipped:
+            metadata["skipped_models"] = skipped
+        if tuned:
+            metadata["tuned_params"] = tuned
+        paths = write_monotone_report(
+            comparisons,
+            settings.metric,
+            settings.n_grid,
+            directory,
+            fixed=settings.fixed,
+            metadata=metadata,
+        )
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _index(args: argparse.Namespace, config: Config) -> int:
     directory = Path(args.report_dir or config.output.report_dir)
     path = write_index(directory)
@@ -1755,6 +1838,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     seeds.add_argument("--tuned", action="store_true", help=tuned_help)
     seeds.set_defaults(handler=_seeds)
+
+    monotone = commands.add_parser(
+        "monotone",
+        parents=[common],
+        help="compare boosting models with and without monotone constraints",
+    )
+    monotone.add_argument(
+        "--models", nargs="+", help="boosting models (default: monotone.models)"
+    )
+    monotone.add_argument("--tuned", action="store_true", help=tuned_help)
+    monotone.set_defaults(handler=_monotone)
 
     index = commands.add_parser(
         "index", help="write an index of the reports in the report directory"

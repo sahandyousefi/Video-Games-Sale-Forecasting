@@ -398,3 +398,19 @@ def compare_monotone(
         direction=direction,
         monotone=constraints,
     )
+
+
+def monotone_table(
+    comparisons: Mapping[str, MonotoneComparison], metric: str
+) -> pd.DataFrame:
+    """Stack the tables of several models, indexed by ``model`` and ``variant``.
+
+    Raises
+    ------
+    ValueError
+        If ``comparisons`` is empty.
+    """
+    if not comparisons:
+        raise ValueError("comparisons must not be empty")
+    tables = {name: result.table(metric) for name, result in comparisons.items()}
+    return pd.concat(tables, names=["model"])

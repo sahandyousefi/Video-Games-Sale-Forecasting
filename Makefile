@@ -22,7 +22,7 @@ TUNED ?=
 SOURCE_ARGS = $(if $(SYNTHETIC),--synthetic $(SYNTHETIC)) --report-dir $(REPORT_DIR)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift recency seeds tune reproduce docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve series intervals explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -73,6 +73,9 @@ recency:
 seeds:
 	$(PYTHON) -m vgsales seeds
 
+monotone:
+	$(PYTHON) -m vgsales monotone
+
 tune:
 	$(PYTHON) -m vgsales tune --model $(MODEL)
 
@@ -82,6 +85,7 @@ reproduce:
 	$(PYTHON) -m vgsales evaluate $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales recency $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales ablation --model $(MODEL) $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales monotone $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales train --model $(MODEL) $(TUNED) \
 		--output $(MODEL_PREFIX).joblib $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales challenge --champion $(CHAMPION) --challenger $(MODEL) \

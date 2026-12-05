@@ -63,7 +63,8 @@ models:
   # except group_median and mlp also takes half_life, the half-life in years
   # of exponential recency weights (see the recency section). Boosting models
   # also take monotone, which maps model columns to 1 (non-decreasing) or -1
-  # (non-increasing), for example {critic_score: 1}.
+  # (non-increasing), for example {critic_score: 1}; `vgsales monotone`
+  # compares constrained and unconstrained fits.
   params:
     group_median:
       min_count: 5
@@ -174,6 +175,24 @@ stability:
   # metric first. Models whose library is not installed are skipped.
   models: [xgboost, lightgbm, catboost]
   n_seeds: 5
+  metric: rmsle
+
+monotone:
+  # `vgsales monotone` cross-validates each model (boosting models whose
+  # library is installed) on the expanding-window folds without monotone
+  # constraints and with constraints, which map model columns to 1
+  # (non-decreasing) or -1 (non-increasing). On the validation rows of every
+  # fold it checks the prediction paths of column over n_grid quantiles of
+  # its training values, with the columns of fixed held at their values, and
+  # compares the two fits on metric. Never reads the holdout. A constraint is
+  # applied by setting monotone in models.params.
+  models: [xgboost, lightgbm, catboost]
+  constraints:
+    critic_score: 1
+  column: critic_score
+  fixed:
+    critic_missing: 0
+  n_grid: 20
   metric: rmsle
 
 ablation:

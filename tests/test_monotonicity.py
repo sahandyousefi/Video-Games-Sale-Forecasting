@@ -1,4 +1,6 @@
+import json
 from collections.abc import Mapping
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,9 +19,15 @@ from vgsales.evaluation.monotonicity import (
     compare_monotone,
     constrained_pair,
     monotone_parameter,
+    monotone_table,
     prediction_paths,
     value_grid,
     violation_summary,
+)
+from vgsales.evaluation.reports import (
+    MONOTONE_JSON,
+    MONOTONE_MARKDOWN,
+    write_monotone_report,
 )
 from vgsales.models.boosting import make_boosting
 from vgsales.models.registry import make_model
@@ -162,6 +170,46 @@ def test_compare_monotone_pairs_scores_and_violations(
         comparison.table("mase")
     with pytest.raises(ValueError, match="not among the constraints"):
         compare_monotone(SlopeOnX(), {"x": 1}, X, y, cv, column="shift")
+
+
+def test_monotone_report(toy: tuple[pd.DataFrame, np.ndarray], tmp_path: Path) -> None:
+    X, y = toy
+    cv = ExpandingWindowSplit(n_splits=3, min_train_years=5)
+    comparison = compare_monotone(SlopeOnX(), {"x": 1}, X, y, cv, column="x")
+    comparisons = {"slope": comparison, "other": comparison}
+    stacked = monotone_table(comparisons, "rmsle")
+    assert stacked.index.names == ["model", "variant"]
+    assert len(stacked) == 4
+    with pytest.raises(ValueError, match="must not be empty"):
+        monotone_table({}, "rmsle")
+    metadata = {"source": "synthetic", "version": "0.0.0"}
+    json_path, md_path = write_monotone_report(
+        {"slope": comparison},
+        "rmsle",
+        20,
+        tmp_path,
+        fixed={"shift": 0},
+        metadata=metadata,
+    )
+    assert (json_path.name, md_path.name) == (MONOTONE_JSON, MONOTONE_MARKDOWN)
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert record["constraints"] == {"x": 1}
+    assert record["fixed"] == {"shift": 0}
+    table = record["models"]["slope"]["table"]
+    assert table[UNCONSTRAINED]["violating_rows"] == 1.0
+    assert table[UNCONSTRAINED]["delta_mean"] is None
+    assert len(record["models"]["slope"]["fold_scores"][CONSTRAINED]) == 3
+    markdown = md_path.read_text(encoding="utf-8")
+    for text in (
+        "# Monotone constraints",
+        "constraints x non-decreasing",
+        "quantiles of the training values of x, with shift at 0",
+        "smallest attainable p-value is 0.2500",
+        "| slope | constrained |",
+        "0 of 3",
+        "The data are synthetic",
+    ):
+        assert text in markdown
 
 
 def test_constrained_boosting_has_no_violations() -> None:

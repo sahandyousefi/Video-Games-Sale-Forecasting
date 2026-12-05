@@ -34,6 +34,7 @@ PIPELINE: Final = (
     ("tuning_*", "tune", None),
     ("recency_selection", "recency", None),
     ("ablation_*", "ablation", None),
+    ("monotone_comparison", "monotone", None),
     ("holdout_*", "train", None),
     ("challenge_*", "challenge", None),
     ("seed_stability", "seeds", None),

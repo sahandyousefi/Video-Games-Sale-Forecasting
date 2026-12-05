@@ -107,6 +107,7 @@ Source: `vgsales bundle --model <name>`, written to
 | Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
+| Boosting models with and without a non-decreasing critic score effect, with the monotonicity of their prediction paths | `vgsales monotone` | `reports/monotone_comparison.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -162,6 +163,7 @@ vgsales tune --model lightgbm                    # Optuna search, saved to confi
 vgsales evaluate --tuned                         # compare again with tuned parameters
 vgsales recency --tuned                          # half-life of recency weights on the folds
 vgsales ablation --model lightgbm --tuned        # refit without each feature group
+vgsales monotone --tuned                         # constrained against unconstrained fits
 vgsales train --model lightgbm --tuned           # refit on development years, score holdout
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
 vgsales seeds --tuned                            # spread of scores across seeds

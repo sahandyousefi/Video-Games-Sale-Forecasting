@@ -200,6 +200,46 @@ def test_seeds_needs_seeded_and_available_models(
     assert "unavailable" in capsys.readouterr().err
 
 
+def test_monotone_needs_boosting_models(
+    small_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["monotone", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--models", "ridge"]) == 1
+    assert "takes no monotone constraints" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
+def test_monotone_compares_constrained_and_unconstrained_fits(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "monotone.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "models:\n  params:\n    lightgbm:\n      n_estimators: 40\n"
+        "      early_stopping_rounds: 10\n"
+        "monotone:\n  models: [lightgbm]\n  n_grid: 8\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["monotone", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "rmsle without and with monotone constraints" in out
+    assert "lightgbm unconstrained" in out
+    record = json.loads((reports / "monotone_comparison.json").read_text("utf-8"))
+    assert record["constraints"] == {"critic_score": 1}
+    assert record["fixed"] == {"critic_missing": 0}
+    assert len(record["folds"]) == 3
+    table = record["models"]["lightgbm"]["table"]
+    assert table["constrained"]["violating_rows"] == 0.0
+    assert table["constrained"]["n_folds"] == 3
+    assert len(record["models"]["lightgbm"]["violations"]) == 6
+    markdown = (reports / "monotone_comparison.md").read_text("utf-8")
+    assert markdown.startswith("# Monotone constraints")
+    assert "critic_score non-decreasing" in markdown
+    assert "with critic_missing at 0" in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_seeds_reports_the_spread_across_seeds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
