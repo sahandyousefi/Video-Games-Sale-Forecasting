@@ -34,8 +34,11 @@ features:
   # One-hot encoded; categories rarer than min_category_count are pooled.
   categorical: [console, genre]
   # Encoded by training frequency and by the target mean of earlier years.
-  high_cardinality: [publisher, developer]
+  # franchise_key is derived from the title, so a sequel is encoded by the
+  # sales of earlier entries of its franchise.
+  high_cardinality: [publisher, developer, franchise_key]
   # Produced by vgsales.features.prerelease; missing values are imputed.
+  # franchise_gap_years is missing for the first entry of a franchise.
   numeric:
     - release_year
     - release_month
@@ -46,6 +49,9 @@ features:
     - is_port
     - critic_score
     - critic_missing
+    - prior_franchise_titles
+    - franchise_gap_years
+    - is_sequel
   min_category_count: 5
   target_encoding_smoothing: 20.0
 
@@ -210,6 +216,11 @@ ablation:
     season: [release_month, release_quarter, holiday_season]
     critic: [critic_score, critic_missing]
     footprint: [n_platforms, is_port]
+    franchise:
+      - franchise_key
+      - prior_franchise_titles
+      - franchise_gap_years
+      - is_sequel
   variants:
     launch_day: [critic, footprint]
   metric: rmsle

@@ -433,6 +433,7 @@ def test_ablation_section_defaults() -> None:
         "season",
         "critic",
         "footprint",
+        "franchise",
     ]
     assert ablation.groups["trend"] == ("release_year",)
     assert ablation.variants == {"launch_day": ("critic", "footprint")}

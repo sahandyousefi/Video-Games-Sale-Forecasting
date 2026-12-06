@@ -35,7 +35,7 @@ def test_ablate_removes_columns_from_every_block() -> None:
     features = FeatureConfig()
     reduced = ablate(features, ["genre", "publisher", "critic_score"])
     assert reduced.categorical == ("console",)
-    assert reduced.high_cardinality == ("developer",)
+    assert reduced.high_cardinality == ("developer", "franchise_key")
     assert "critic_score" not in reduced.numeric
     assert len(configured_columns(reduced)) == len(configured_columns(features)) - 3
     assert ablate(features, []) == features

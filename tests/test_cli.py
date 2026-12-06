@@ -288,7 +288,7 @@ def test_ablation_reports_every_feature_group(
     for label in ("without platform", "without trend", "launch_day"):
         assert label in out
     record = json.loads((reports / "ablation_ridge.json").read_text("utf-8"))
-    assert len(record["ablations"]) == 1 + 7 + 1
+    assert len(record["ablations"]) == 1 + 8 + 1
     assert len(record["folds"]) == 3
     assert (reports / "ablation_ridge.md").is_file()
     assert main([*argv, "--model", "group_median"]) == 1
@@ -924,8 +924,9 @@ def test_drift_compares_the_holdout_with_the_development_years(
     record = json.loads((reports / "drift_report.json").read_text("utf-8"))
     columns = [row["column"] for row in record["columns"]]
     assert "release_year" not in columns
+    assert "franchise_key" not in columns
     assert "prediction" not in columns
-    assert {"console", "publisher", "critic_score"} <= set(columns)
+    assert {"console", "publisher", "critic_score", "is_sequel"} <= set(columns)
     assert record["summary"]["current"].startswith("holdout years")
     assert record["metadata"]["source"] == "synthetic"
     markdown = (reports / "drift_report.md").read_text("utf-8")

@@ -403,7 +403,13 @@ def test_catboost_uses_release_order_for_ordered_statistics(
     ).fit(X, z)
     params = model.booster_.get_params()
     assert params["has_time"] is True
-    assert params["cat_features"] == ["console", "genre", "publisher", "developer"]
+    assert params["cat_features"] == [
+        "console",
+        "genre",
+        "publisher",
+        "developer",
+        "franchise_key",
+    ]
     curve = model.booster_.get_evals_result()["validation"]["RMSE"]
     assert model.n_estimators_ == int(np.argmin(curve)) + 1
     assert model.booster_.tree_count_ == model.n_estimators_

@@ -229,7 +229,7 @@ from vgsales.explain.tree_shap import (
     plot_shap_importance,
     plot_shap_summary,
 )
-from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.features.prerelease import FRANCHISE_COLUMN, GROUP_COLUMN
 from vgsales.models.forecasting import SeriesForecaster, make_forecaster
 from vgsales.models.intervals import interval_dependency, make_interval_model
 from vgsales.models.registry import (
@@ -771,7 +771,13 @@ def _drift_bundle(
 def _drift_columns(config: Config) -> tuple[list[str], list[str]]:
     features = config.features
     numeric = [column for column in features.numeric if column != RELEASE_YEAR]
-    return numeric, [*features.categorical, *features.high_cardinality]
+    # New releases bring new franchises, so the franchise key shifts by design.
+    categorical = [
+        column
+        for column in (*features.categorical, *features.high_cardinality)
+        if column != FRANCHISE_COLUMN
+    ]
+    return numeric, categorical
 
 
 def _years(label: str, X: pd.DataFrame) -> str:

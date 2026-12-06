@@ -32,6 +32,9 @@ Feature definitions, for a row with release date :math:`d`, release year
 - ``franchise_gap_years``: years between :math:`d` and the latest first
   release among those titles, missing when there is none.
 - ``is_sequel``: 1 if ``prior_franchise_titles`` is positive.
+- ``franchise_key``: the franchise :math:`f` itself, a high-cardinality
+  category for the frequency and temporal target encoders, so that a
+  sequel is encoded by the sales of earlier entries of its franchise.
 
 The platform and franchise features are estimated from the rows of a
 reference frame. By default this is the frame itself, which after cleaning
@@ -53,6 +56,7 @@ from vgsales.data.schema import CATEGORICAL, assert_no_leakage
 from vgsales.data.temporal import RELEASE_YEAR
 
 GROUP_COLUMN: Final = "title_key"
+FRANCHISE_COLUMN: Final = "franchise_key"
 HOLIDAY_MONTHS: Final = (11, 12)
 DAYS_PER_YEAR: Final = 365.25
 
@@ -70,7 +74,12 @@ NUMERIC_FEATURES: Final = (
     *CRITIC_FEATURES,
     *FRANCHISE_FEATURES,
 )
-FEATURE_COLUMNS: Final = (*CATEGORICAL, RELEASE_YEAR, *NUMERIC_FEATURES)
+FEATURE_COLUMNS: Final = (
+    *CATEGORICAL,
+    FRANCHISE_COLUMN,
+    RELEASE_YEAR,
+    *NUMERIC_FEATURES,
+)
 OUTPUT_COLUMNS: Final = (*FEATURE_COLUMNS, GROUP_COLUMN)
 
 _REFERENCE_COLUMNS: Final = ("title", "console", "release_date")
@@ -271,8 +280,8 @@ def build_prerelease_features(
     -------
     pandas.DataFrame
         Columns :data:`OUTPUT_COLUMNS` with the index of ``frame``: the
-        categorical inputs, ``release_year``, the numeric features and the
-        ``title_key`` group label used for splitting.
+        categorical inputs, ``franchise_key``, ``release_year``, the numeric
+        features and the ``title_key`` group label used for splitting.
 
     Raises
     ------
@@ -292,6 +301,7 @@ def build_prerelease_features(
     out = pd.concat(
         [
             frame.loc[:, list(CATEGORICAL)],
+            franchise_key(frame["title"]).rename(FRANCHISE_COLUMN),
             frame["release_date"].dt.year.astype("int64").rename(RELEASE_YEAR),
             calendar,
             platform_age(frame, reference),

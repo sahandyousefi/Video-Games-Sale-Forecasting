@@ -117,7 +117,7 @@ class FeatureConfig:
     """
 
     categorical: tuple[str, ...] = ("console", "genre")
-    high_cardinality: tuple[str, ...] = ("publisher", "developer")
+    high_cardinality: tuple[str, ...] = ("publisher", "developer", "franchise_key")
     numeric: tuple[str, ...] = (
         "release_year",
         "release_month",
@@ -128,6 +128,9 @@ class FeatureConfig:
         "is_port",
         "critic_score",
         "critic_missing",
+        "prior_franchise_titles",
+        "franchise_gap_years",
+        "is_sequel",
     )
     min_category_count: int = 5
     target_encoding_smoothing: float = 20.0
@@ -556,6 +559,12 @@ def _default_ablation_groups() -> dict[str, tuple[str, ...]]:
         "season": ("release_month", "release_quarter", "holiday_season"),
         "critic": ("critic_score", "critic_missing"),
         "footprint": ("n_platforms", "is_port"),
+        "franchise": (
+            "franchise_key",
+            "prior_franchise_titles",
+            "franchise_gap_years",
+            "is_sequel",
+        ),
     }
 
 

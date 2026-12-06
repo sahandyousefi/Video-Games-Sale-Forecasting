@@ -161,7 +161,6 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.3 Encode the franchise key with the frequency and temporal target encoders, so that a release receives the shrunken mean log sales of franchise releases in strictly earlier years of the training rows, and add the franchise features to the default configuration and the ablation groups.
 - [ ] 15.4 Add forecast combination: an equal-weight average of registered models and a stacked combination with non-negative weights fitted on out-of-fold predictions of inner temporal folds.
 - [ ] 15.5 Add a Gaussian predictive distribution on the log scale from a point model and a fitted scale model, scored by the closed-form CRPS and the continuous PIT with the Kolmogorov-Smirnov test in `vgsales intervals`.
 - [ ] 15.6 Add LightGBM quantile regression on a grid of levels with rearrangement, scored by $\mathrm{CRPS}_K$ on the grid.
@@ -268,3 +267,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-06: 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 - [x] 2026-12-06: 15.1 Add a franchise key that removes sequel numbering (arabic and roman numerals, release years) and subtitles from the normalised title, with tests on typical title patterns.
 - [x] 2026-12-06: 15.2 Add franchise features from release metadata (number of earlier releases of the franchise, years since its latest earlier release, sequel indicator), and an option of the synthetic generator that groups titles into franchises with a shared quality.
+- [x] 2026-12-06: 15.3 Encode the franchise key with the frequency and temporal target encoders, so that a release receives the shrunken mean log sales of franchise releases in strictly earlier years of the training rows, and add the franchise features to the default configuration and the ablation groups.

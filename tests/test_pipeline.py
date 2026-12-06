@@ -59,7 +59,11 @@ def test_output_is_finite_and_named(data: tuple[pd.DataFrame, np.ndarray]) -> No
     assert len(out) == len(X)
     assert np.isfinite(out.to_numpy(dtype=float)).all()
     names = set(out.columns)
-    encoded = {"publisher_freq", "developer_freq", "publisher_te", "developer_te"}
+    encoded = {
+        f"{column}_{kind}"
+        for column in ("publisher", "developer", "franchise_key")
+        for kind in ("freq", "te")
+    }
     assert encoded <= names
     assert {"critic_score", "critic_missing", "release_year"} <= names
     assert any(name.startswith("console_") for name in names)
@@ -212,6 +216,46 @@ def test_native_preprocessor_keeps_raw_categories_and_missing_values(
     )
     with pytest.raises(ValueError, match="na_sales"):
         make_native_preprocessor(config).fit(probe.assign(na_sales=1.0))
+
+
+def test_sequels_are_encoded_by_earlier_entries_of_their_franchise() -> None:
+    records = [
+        ("Halo", "2001-11-15", 5.0),
+        ("Halo 2", "2004-11-09", 8.0),
+        ("Halo 2", "2004-12-01", 2.0),
+        ("Halo 3: ODST", "2009-09-22", 6.0),
+        ("Halo: Reach", "2009-09-14", 9.0),
+        ("Tetris", "2001-06-14", 30.0),
+    ]
+    titles, dates, sales = zip(*records, strict=True)
+    n = len(records)
+    frame = pd.DataFrame(
+        {
+            "title": list(titles),
+            "console": ["XB", "XB", "PC", "X360", "X360", "GB"],
+            "genre": ["Shooter"] * (n - 1) + ["Puzzle"],
+            "publisher": ["P"] * n,
+            "developer": ["D"] * n,
+            "critic_score": [np.nan] * n,
+            "release_date": pd.to_datetime(list(dates)),
+        }
+    )
+    X = build_prerelease_features(frame)
+    z = np.log1p(np.array(sales))
+    config = FeatureConfig(
+        categorical=(),
+        high_cardinality=("franchise_key",),
+        numeric=("release_year",),
+        target_encoding_smoothing=0.0,
+    )
+    pre = make_preprocessor(config, impute=False).set_output(transform="pandas")
+    encoded = pre.fit_transform(X, z)["franchise_key_te"]
+    assert X["franchise_key"].tolist()[:5] == ["halo"] * 5
+    assert np.isnan(encoded.iloc[0]) and np.isnan(encoded.iloc[5])
+    assert encoded.iloc[1] == pytest.approx(z[0])
+    assert encoded.iloc[2] == pytest.approx(z[0])
+    # Both 2009 entries see the 2001 and 2004 rows, not each other.
+    assert encoded.iloc[3] == encoded.iloc[4] == pytest.approx(z[:3].mean())
 
 
 def test_guard_errors() -> None:

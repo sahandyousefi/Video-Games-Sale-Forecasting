@@ -34,19 +34,17 @@ def test_output_shapes_and_dtypes(data: tuple[pd.DataFrame, np.ndarray]) -> None
         *config.categorical,
         *config.high_cardinality,
     )
-    assert arrays.categorical.shape == (len(X), 4)
+    n_embedded = len(config.categorical) + len(config.high_cardinality)
+    assert arrays.categorical.shape == (len(X), n_embedded)
     assert arrays.categorical.dtype == np.int64
     assert arrays.numeric.dtype == np.float32
     assert arrays.numeric.shape == (len(X), encoder.n_numeric_)
     assert np.isfinite(arrays.numeric).all()
     names = list(encoder.numeric_features_)
-    assert names[:4] == [
-        "publisher_freq",
-        "developer_freq",
-        "publisher_te",
-        "developer_te",
-    ]
-    assert names[4:] == list(config.numeric)
+    high = config.high_cardinality
+    encodings = [f"{c}_freq" for c in high] + [f"{c}_te" for c in high]
+    assert names[: len(encodings)] == encodings
+    assert names[len(encodings) :] == list(config.numeric)
     for j, size in enumerate(encoder.cardinalities_):
         assert arrays.categorical[:, j].min() >= 0
         assert arrays.categorical[:, j].max() < size
@@ -120,7 +118,8 @@ def test_numeric_block_may_be_empty(data: tuple[pd.DataFrame, np.ndarray]) -> No
     config = replace(FeatureConfig(), numeric=())
     arrays = TabularEncoder(config, high_cardinality_encodings=False).fit_transform(X)
     assert arrays.numeric.shape == (len(X), 0)
-    assert arrays.categorical.shape == (len(X), 4)
+    n_embedded = len(config.categorical) + len(config.high_cardinality)
+    assert arrays.categorical.shape == (len(X), n_embedded)
 
 
 def test_leakage_columns_are_rejected(data: tuple[pd.DataFrame, np.ndarray]) -> None:
