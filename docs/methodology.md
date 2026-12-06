@@ -1,8 +1,9 @@
 # Methodology
 
 This document describes the forecasting task, the validation design, the
-models and the uncertainty, explanation and monitoring methods implemented in
-the `vgsales` package. Module paths refer to `src/vgsales/`. Default values
+models, the uncertainty, explanation and monitoring methods, and the controls
+on the stability and provenance of results implemented in the `vgsales`
+package. Module paths refer to `src/vgsales/`. Default values
 are those of `configs/default.yaml`.
 
 ## 1. Problem statement
@@ -73,8 +74,10 @@ all modelling choices are made on the development rows ($t_i \le T - h$).
 Model comparison, tuning and interval calibration never read the holdout.
 Its targets are used to score the final model (`vgsales train`, `vgsales
 bundle`), to compare a challenger with the served model (`vgsales
-challenge`, section 7.4) and for permutation importance (`vgsales explain
---holdout`); its inputs serve as the default batch of the drift report.
+challenge`, section 7.4), to measure the spread of holdout scores across
+seeds (`vgsales seeds`, section 7.7) and for permutation importance
+(`vgsales explain --holdout`); its inputs serve as the default batch of the
+drift report.
 
 ### 4.2 Expanding-window cross-validation
 
@@ -328,6 +331,29 @@ candidate improves on them. The selection uses the folds that also score it,
 so the selected score is optimistic in the same way as that of a tuned
 model. A selected half-life is applied as `models.params.<model>.half_life`.
 
+### 6.7 Monotone constraints
+
+A boosting model can be constrained to move in one direction with a model
+column $j$ while the other columns are held fixed. Writing
+$x^{(j \leftarrow a)}$ for $x$ with column $j$ set to $a$, direction
+$d_j \in \{-1, 1\}$ requires
+
+$$
+d_j \left\{ \hat z(x^{(j \leftarrow a)}) - \hat z(x^{(j \leftarrow b)})
+\right\} \ge 0 \qquad \text{for all } x \text{ and } a > b.
+$$
+
+XGBoost, LightGBM and CatBoost enforce this during tree growth: a split on
+column $j$ is accepted only when its child values respect the order, and
+the values of later splits below it are bounded accordingly. Constraints are
+set by column of the preprocessed matrix in
+`models.params.<model>.monotone`, for example `{critic_score: 1}`. On an
+imputed column the constraint applies to the imputed values, and the
+missingness indicator keeps an unconstrained effect. A constraint encodes
+prior knowledge where the data are sparse, such as the extremes of the
+critic score, and biases the fit when the true relation is not monotone.
+Section 7.6 describes the check that informs the choice.
+
 ## 7. Evaluation
 
 ### 7.1 Metrics
@@ -421,6 +447,66 @@ the platform footprint together (section 13, item 4), and its score
 estimates the accuracy of a forecast made before reviews and ports are known.
 CatBoost orders its rows by release year (section 6.3), so ablations of the
 release year are rejected for it.
+
+### 7.6 Monotonicity of fitted models
+
+`vgsales monotone` measures how often an unconstrained boosting model
+breaks the prior of section 6.7 and what the constraint costs in accuracy,
+on the expanding-window folds of the development years only.
+
+For a fitted model $\hat z$, the validation rows $x_1, \dots, x_n$ of a
+fold, the column $j$ = `monotone.column` (the critic score) and a grid
+$a_1 < \dots < a_G$ of $G$ = `monotone.n_grid` (20) quantiles of its
+training values, the individual conditional expectation path of row $i$
+(Goldstein et al., 2015) is $p_{il} = \hat z(x_i^{(j \leftarrow a_l)})$.
+The columns of `monotone.fixed` are held at given values along the path; the
+missingness indicator of the critic score is set to zero, so that every path
+describes a release with a known score. With direction $d$ and step changes
+$\Delta_{il} = p_{i,l+1} - p_{il}$, a step violates the constraint when
+$d\,\Delta_{il} < -\tau$, with tolerance $\tau = 10^{-9}$. The report gives
+the share of rows with at least one violating step, the share of violating
+steps, the largest drop $\max_{i,l} \max(0, -d\,\Delta_{il})$ and the mean
+over rows of the total drop $\sum_l \max(0, -d\,\Delta_{il})$, on the log
+scale, where a drop of 0.1 is a fall of about 10% in $1 + y$.
+
+The model with the constraints of `monotone.constraints` and the
+unconstrained model are fitted on the same training rows and scored on the
+same validation rows, and their per-fold differences of `monotone.metric`
+are tested with the Wilcoxon signed-rank test as in section 7.3. Violations
+in the unconstrained fit together with a difference near zero favour the
+constraint, since it removes behaviour that contradicts the prior at no
+measurable cost; a clear loss of accuracy indicates that the relation is
+not monotone in the data or that the column interacts with others. Paths
+vary one input at a time and can visit values that are rare for a given
+release, and a path without violations on the grid may still decrease
+between grid points.
+
+### 7.7 Seed stability
+
+The boosting models subsample rows and columns, CatBoost draws random
+permutations, and the network depends on its initialisation, dropout masks
+and batch order, so their scores are random given the data. `vgsales seeds`
+refits each model of `stability.models` with $S$ = `stability.n_seeds` (5)
+consecutive seeds starting at `seed`, on identical folds. With $m_{ks}$ the
+score of fold $k$ under seed $s$ and $\bar m_s = K^{-1} \sum_k m_{ks}$, the
+report gives the mean of $\bar m_s$ over seeds; its standard deviation
+across seeds, the seed sd, which is the noise in the fold mean that section
+7.3 compares between models; the mean over folds of the standard deviation
+of $m_{ks}$ across seeds; and, for comparison, the standard deviation across
+folds of the seed-averaged scores, which is the variation between blocks of
+release years.
+
+Each seed also fits the model on all development years and forecasts the
+holdout. With $\hat z_{is}$ the forecast of row $i$ under seed $s$, the
+report summarises the spread $d_i = \mathrm{sd}_s(\hat z_{is})$ over the
+holdout rows by its mean, median, 90th percentile and maximum, next to the
+mean and standard deviation of the holdout score across seeds. On the log
+scale a spread of 0.05 is about 5% of $1 + \hat y$. A difference between two
+models smaller than their seed sd is within the seed noise, and averaging
+the forecasts of several seeds reduces that noise. Folds, preprocessing and
+data are the same for every seed, so the spread is a lower bound on the
+uncertainty of a score, not a confidence interval. The holdout is read to
+measure the spread, not to select a model.
 
 ## 8. Hyperparameter optimisation
 
@@ -517,7 +603,10 @@ training window places the calibration set as close as possible to the years
 being forecast, but under drift the guarantee does not hold, and coverage on
 the holdout is measured empirically by `vgsales bundle`. Sections 9.5 and 9.6
 describe two variants that weaken the exchangeability requirement, by
-category and by the attributes of the forecast batch.
+category and by the attributes of the forecast batch, and section 9.7 a
+variant whose width varies with the release under the same requirement.
+Section 9.8 scores the quantiles that the methods define jointly rather
+than one interval at a time.
 
 ### 9.5 Mondrian conformal intervals
 
@@ -573,6 +662,114 @@ interval report gives the share of such rows and the Kish effective size of
 the calibration weights, which shows how many calibration rows the weighted
 quantile rests on.
 
+### 9.7 Normalized conformal intervals
+
+The intervals of sections 9.2 and 9.5 have the same width on the log scale
+for every release of a category, although the residual spread of a sequel
+in an established franchise and of a new title from a small publisher
+differ. Normalized conformal prediction (Lei et al., 2018) divides the score
+by a fitted scale. A point model $\hat\mu$ and a scale model
+$\hat\sigma > 0$ are fitted on $\mathcal{D}_1$, the scores on
+$\mathcal{D}_2$ are
+
+$$
+s_i = \frac{|z_i - \hat\mu(x_i)|}{\hat\sigma(x_i)},
+$$
+
+and with $\hat q$ their conformal quantile the interval is
+$[\hat\mu(x) - \hat q\,\hat\sigma(x), \hat\mu(x) + \hat q\,\hat\sigma(x)]$.
+Neither model depends on $\mathcal{D}_2$, so the marginal guarantee of
+section 9.2 holds unchanged. The scale model only redistributes width
+across releases: the closer $\hat\sigma$ follows the conditional spread of
+the residuals, the closer coverage within groups of releases comes to the
+nominal level. A constant factor in $\hat\sigma$ is absorbed by $\hat q$.
+
+The scale model (`intervals.scale_model`, ridge regression by default) is a
+registered regressor fitted on the absolute residuals
+$r_i = |z_i - \hat\mu(x_i)|$ of $\mathcal{D}_1$, an estimate of the
+conditional mean absolute deviation. In-sample residuals of a flexible point
+model are small where it has fitted noise, so the residuals are cross-fitted:
+$\mathcal{D}_1$ is divided into `intervals.scale_folds` (3) folds by title,
+and each fold receives the residuals of a point model fitted on the other
+folds. These folds are not temporal, because their residuals only estimate
+the relative spread; the interval is centred on $\hat\mu$ fitted on all of
+$\mathcal{D}_1$. A regression on absolute residuals is not constrained to be
+positive, so the scale is floored,
+
+$$
+\hat\sigma(x) = \max\{\hat s(x),\; c\,\bar r\},
+$$
+
+with $\hat s$ the fitted scale model, $\bar r$ the mean absolute residual of
+$\mathcal{D}_1$ and $c$ = `intervals.scale_floor` (0.05). For every fold the
+interval report gives the ratio of the 90th to the 10th percentile of
+$\hat\sigma$ over the validation rows, which measures how much the width
+varies, and the share of rows at the floor.
+
+### 9.8 Scores of the predictive distribution
+
+Coverage and the interval score assess one level. The continuous ranked
+probability score of a predictive distribution $F$ (Matheson and Winkler,
+1976; Gneiting and Raftery, 2007),
+
+$$
+\mathrm{CRPS}(F, y) = \int_{-\infty}^{\infty}
+\left(F(x) - \mathbf{1}\{y \le x\}\right)^2 dx
+= 2 \int_0^1 \rho_\tau\left(y - F^{-1}(\tau)\right) d\tau,
+$$
+
+assesses all levels at once, in the units of $y$, and reduces to the
+absolute error for a point forecast. The quantile form is given by Laio and
+Tamea (2007) and Gneiting and Ranjan (2011). When $F_i$ is known through
+quantiles $q_{i1} \le \dots \le q_{iK}$ at levels
+$\tau_1 < \dots < \tau_K$, `evaluation.probabilistic` replaces the integral
+by the mean over the levels,
+
+$$
+\mathrm{CRPS}_K(F_i, y_i) = \frac{2}{K} \sum_{k=1}^{K}
+\rho_{\tau_k}(y_i - q_{ik}),
+$$
+
+which converges to the CRPS on the grid $\tau_k = k / (K + 1)$ as $K$
+grows. Every interval method of this section defines three quantiles of a
+release: the bounds at $\alpha/2$ and $1 - \alpha/2$ and the point forecast,
+taken as the median. Quantile regression estimates the median directly; for
+the conformal methods it is the back-transformed forecast of a model fitted
+with squared error on $z$, which is the median when the residuals are
+symmetric on that scale. With $K = 3$,
+
+$$
+\mathrm{CRPS}_3 = \frac{2}{3}\left(\frac{1}{2}\,|y - \hat y|
++ \frac{\alpha}{2}\, S_\alpha(l, u; y)\right),
+$$
+
+the weighted interval score of Bracher et al. (2021) with one interval,
+which adds the absolute error of the median to the interval score.
+`vgsales intervals` reports it on both scales (`crps3_log` and `crps3`). It
+is a proper score of the three quantiles, not the CRPS of a distribution,
+and compares forecasts at the same levels only. For a Gaussian forecast
+$N(\mu, \sigma^2)$ of $z$ the module also provides the closed form of
+Gneiting et al. (2005),
+
+$$
+\mathrm{CRPS} = \sigma\left\{\omega\left[2\Phi(\omega) - 1\right]
++ 2\varphi(\omega) - \frac{1}{\sqrt{\pi}}\right\},
+\qquad \omega = \frac{z - \mu}{\sigma}.
+$$
+
+The probability integral transform $u_i = F_i(y_i)$ is uniform on
+$[0, 1]$ when the forecasts are probabilistically calibrated and $F_i$ is
+continuous (Dawid, 1984; Gneiting, Balabdaoui and Raftery, 2007). For three
+quantiles the PIT is known up to one of four bins, whose probabilities under
+calibration are $\alpha/2$, $(1 - \alpha)/2$, $(1 - \alpha)/2$ and
+$\alpha/2$. Quantiles are equivariant under $z \mapsto e^z - 1$, so the bins
+are the same on both scales. The interval report gives the shares of the
+pooled out-of-fold rows in each bin with Pearson's chi-square test of
+uniformity. Excess mass in the outer bins indicates intervals that are too
+narrow, and an imbalance between the two middle bins a biased median, which
+coverage alone does not separate. The test treats rows as independent while
+releases of one year share market shocks, so its p-values are approximate.
+
 ## 10. Explanations
 
 `vgsales explain` computes TreeSHAP values (Lundberg and Lee, 2017) of the
@@ -619,15 +816,24 @@ of Hyndman and Koehler (2006) with the in-sample seasonal naive scale.
 ### 12.1 Model bundle and service
 
 `vgsales bundle` fits the point model on the earlier development years,
-calibrates split conformal intervals on the latest
-`intervals.calibration_years`, scores the bundle once on the holdout and
-saves the fitted pipeline with its conformal quantile, the categories seen in
-fitting and the release metadata needed to compute the platform features of
-new requests. The FastAPI service (`serving.api`) answers single and batch
-requests with a point forecast, an interval and the list of categories not
-seen in fitting. Bundles are pickled with joblib and must be loaded from
-trusted locations with the library versions that wrote them, which is why
-`make docker-bundle` fits the bundle inside the service image.
+calibrates the interval method `intervals.bundle_method` (or
+`--interval-method`) on the latest `intervals.calibration_years`, scores the
+bundle once on the holdout and saves the fitted pipeline with its
+calibration, the categories seen in fitting and the release metadata needed
+to compute the platform features of new requests. The served method is split
+conformal (section 9.2, the default), Mondrian (section 9.5) or normalized
+(section 9.7), with half-width on the log scale $\hat q$, $\hat q_g$ for a
+category with its own quantile, or $\hat q\,\hat\sigma(x)$. Weighted
+intervals depend on the forecast batch, and the quantile-based methods have
+their own point forecast, so neither is served. The FastAPI service
+(`serving.api`) answers single and batch requests with a point forecast, an
+interval and the calibration applied to it: the half-width, the Mondrian
+category and whether it fell back to the pooled quantile, or the predicted
+scale. Responses also list the categories not seen in fitting, and `/health`
+returns the interval method, the fitting and calibration years and the
+fingerprints of section 12.3. Bundles are pickled with joblib and must be
+loaded from trusted locations with the library versions that wrote them,
+which is why `make docker-bundle` fits the bundle inside the service image.
 
 ### 12.2 Drift monitoring
 
@@ -664,6 +870,25 @@ p-value is below 0.05, so a flag requires both an effect of practical size and
 evidence beyond sampling error. The release year is not monitored, since a
 later batch differs from the reference in this column by construction.
 
+### 12.3 Provenance
+
+Every report and every bundle records two SHA-256 digests (`provenance`).
+The data fingerprint is the digest of the bytes of the raw extract, which
+can be compared with a checksum of the download with `sha256sum`. For a frame
+that never touched the disk, such as the output of the synthetic generator,
+it is the digest of the CSV serialisation without index and with `\n` line
+endings, which equals the digest of the same frame written to a file in that
+form. The configuration fingerprint is the digest of the configuration
+serialised as canonical JSON (sorted keys, no whitespace), so comments and
+key order in the YAML file leave it unchanged while any changed value
+changes it. Tuned parameters applied with `--tuned` are recorded separately.
+Reports show the first 12 hexadecimal digits of each digest; JSON files and
+bundles keep the full digest. `vgsales index` reads the fingerprints of every
+report in a directory and adds a note when the reports were computed from
+more than one extract or configuration, or when a report carries no
+fingerprint, since results computed from different inputs are not
+comparable.
+
 ## 13. Assumptions and limitations
 
 1. Selection. Only tracked titles are modelled, and tracking favours
@@ -696,6 +921,17 @@ later batch differs from the reference in this column by construction.
    are independent of the attributes. Under heteroscedastic errors it
    corrects the average bias of a slate of releases but not the bias of an
    individual forecast.
+8. Predictive distributions. Each interval method defines three quantiles
+   of a release, so $\mathrm{CRPS}_3$ and the PIT histogram (section 9.8)
+   assess calibration at those levels only, not of a full distribution. The
+   median of the conformal methods is the back-transformed conditional mean
+   of $z$, which is a median only when the residuals are symmetric on the log
+   scale. Normalized intervals (section 9.7) adapt the width to the release,
+   but their guarantee remains marginal.
+9. Randomness of the fit. The seed check of section 7.7 varies only the
+   randomness inside the fit; differences between models are also subject to
+   the choice of folds and to sampling variation of the releases, which it
+   does not measure.
 
 ## 14. Results
 
@@ -707,9 +943,11 @@ Results to be filled from a full run on the VGChartz extract:
 | Naive and smeared retransformation | `vgsales evaluate --smearing` | `reports/cv_comparison.md` |
 | Half-life of recency weights | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
+| Monotone constraints on the critic score | `vgsales monotone` | `reports/monotone_comparison.md` |
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
-| Interval methods, including Mondrian and weighted intervals | `vgsales intervals` | `reports/interval_comparison.md` |
+| Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals | `vgsales intervals` | `reports/interval_comparison.md` |
 | Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
@@ -717,9 +955,9 @@ Results to be filled from a full run on the VGChartz extract:
 
 `make reproduce` runs these commands in this order and writes
 `reports/index.md`, which lists every report with its data source, package
-version and creation time. The test suite and the examples in
-`reports/examples/` use the synthetic generator, whose numbers carry no
-information about the market.
+version, creation time and fingerprints (section 12.3). The test suite and
+the examples in `reports/examples/` use the synthetic generator, whose
+numbers carry no information about the market.
 
 ## References
 
@@ -731,6 +969,10 @@ Mining.
 Bergstra, J., Bardenet, R., Bengio, Y., and Kégl, B. (2011). Algorithms for
 hyper-parameter optimization. Advances in Neural Information Processing
 Systems 24.
+
+Bracher, J., Ray, E. L., Gneiting, T., and Reich, N. G. (2021). Evaluating
+epidemic forecasts in an interval format. PLOS Computational Biology, 17(2),
+e1008618.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
@@ -752,6 +994,10 @@ Press.
 Davison, A. C. and Hinkley, D. V. (1997). Bootstrap Methods and their
 Application. Cambridge University Press.
 
+Dawid, A. P. (1984). Present position and potential developments: Some
+personal views. Statistical theory: The prequential approach. Journal of the
+Royal Statistical Society: Series A, 147(2), 278-292.
+
 Demšar, J. (2006). Statistical comparisons of classifiers over multiple data
 sets. Journal of Machine Learning Research, 7, 1-30.
 
@@ -769,9 +1015,26 @@ are useful: Learning a variable's importance by studying an entire class of
 prediction models simultaneously. Journal of Machine Learning Research,
 20(177), 1-81.
 
+Gneiting, T., Balabdaoui, F., and Raftery, A. E. (2007). Probabilistic
+forecasts, calibration and sharpness. Journal of the Royal Statistical
+Society: Series B, 69(2), 243-268.
+
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
+
+Gneiting, T., Raftery, A. E., Westveld, A. H., and Goldman, T. (2005).
+Calibrated probabilistic forecasting using ensemble model output statistics
+and minimum CRPS estimation. Monthly Weather Review, 133(5), 1098-1118.
+
+Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
+threshold- and quantile-weighted scoring rules. Journal of Business and
+Economic Statistics, 29(3), 411-422.
+
+Goldstein, A., Kapelner, A., Bleich, J., and Pitkin, E. (2015). Peeking
+inside the black box: Visualizing statistical learning with plots of
+individual conditional expectation. Journal of Computational and Graphical
+Statistics, 24(1), 44-65.
 
 Golovin, D., Solnik, B., Moitra, S., Kochanski, G., Karro, J., and Sculley, D.
 (2017). Google Vizier: A service for black-box optimization. Proceedings of
@@ -806,6 +1069,10 @@ distribuzione. Giornale dell'Istituto Italiano degli Attuari, 4, 83-91.
 Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 46(1), 33-50.
 
+Laio, F. and Tamea, S. (2007). Verification tools for probabilistic forecasts
+of continuous hydrological variables. Hydrology and Earth System Sciences,
+11(4), 1267-1277.
+
 Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
 American Statistical Association, 113(523), 1094-1111.
@@ -815,6 +1082,9 @@ International Conference on Learning Representations.
 
 Lundberg, S. M. and Lee, S.-I. (2017). A unified approach to interpreting
 model predictions. Advances in Neural Information Processing Systems 30.
+
+Matheson, J. E. and Winkler, R. L. (1976). Scoring rules for continuous
+probability distributions. Management Science, 22(10), 1087-1096.
 
 Nadeau, C. and Bengio, Y. (2003). Inference for the generalization error.
 Machine Learning, 52(3), 239-281.

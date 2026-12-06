@@ -16,11 +16,11 @@ carry no information about the market.
 | Package | `vgsales` 0.1.0, bundle format 1 |
 | Task | Regression of lifetime global unit sales of one (title, console) release, in millions of units |
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
-| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network, optionally fitted with exponential recency weights (`half_life`, section 6.6) |
+| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network, optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows (section 9.2); Mondrian and weighted conformal intervals (sections 9.5 and 9.6) are evaluated on the folds but not served |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals and the quantile-based methods are evaluated on the folds but not served |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, and the release dates of the title on other consoles; features as in section 5 |
-| Artifact | A joblib file holding the fitted pipeline, the conformal quantile, the categories seen in fitting, the release reference used for the platform features, and the configuration and data summary of the run |
+| Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, and SHA-256 fingerprints of the extract and the configuration (section 12.3) |
 | License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
 | Questions | Issues on the GitHub repository |
 
@@ -91,6 +91,8 @@ recorded for every row and used to split the evaluation.
 | RMSE, MAE, median absolute error, $R^2$ | millions of units | Error on the best-selling titles that dominate revenue |
 | Coverage, shares below and above | interval | Calibration of the interval against $1 - \alpha$ |
 | Mean width, interval score $S_\alpha$ | both | Sharpness and a proper score of the interval (Gneiting and Raftery, 2007) |
+| $\mathrm{CRPS}_3$ | both | Proper score of the lower bound, median and upper bound together, equal to the weighted interval score of Bracher et al. (2021) with one interval (section 9.8) |
+| PIT histogram, chi-square test | quantile bins | Calibration of the median and of both bounds; separates a biased median from an interval of the wrong width (section 9.8) |
 
 Variation is reported as the fold mean and standard deviation, the pooled
 value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
@@ -99,7 +101,10 @@ release year and by genre. With five folds the smallest attainable two-sided
 p-value is 0.0625, so the tests describe the consistency of a ranking across
 years rather than significance at conventional levels. Differences between
 the served model and a challenger on the holdout carry percentile intervals
-from a paired bootstrap over title groups (section 7.4).
+from a paired bootstrap over title groups (section 7.4). The seed check
+(section 7.7) gives the standard deviation of the fold mean across seeds for
+the boosting models; a difference between two models below it is within the
+seed noise.
 
 The task has no decision threshold. Users who act on a threshold, for
 example a minimum expected volume, should evaluate the forecast at that
@@ -112,9 +117,11 @@ threshold on the holdout before relying on it.
   earlier years with titles purged across the boundary (sections 4.2 and
   4.3).
 - Holdout: the latest `split.holdout_years` (3) release years with observed
-  sales. It is read once, by `vgsales train` and `vgsales bundle`, after the
-  model and its parameters have been fixed. With the default settings the
-  right-censored releases fall in the holdout years; they are scored
+  sales. It does not enter model selection, tuning or interval calibration.
+  Its targets are read only after the model and its parameters have been
+  fixed, by `vgsales train`, `vgsales bundle`, `vgsales challenge`,
+  `vgsales seeds` and `vgsales explain --holdout`. With the default settings
+  the right-censored releases fall in the holdout years; they are scored
   separately.
 
 The evaluation rows pass through the same cleaning, release scope and
@@ -158,8 +165,10 @@ also lists the holdout coverage by release year.
 
 ### 7.3 Disaggregated interval coverage
 
-Coverage of each interval method by release year and by genre on the
-cross-validation folds, with Wilson intervals and a reliability figure.
+Coverage of each interval method by release year, genre and console
+generation on the cross-validation folds, with Wilson intervals and a
+reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram of
+each method and, for normalized intervals, the spread of the predicted scale.
 Results to be filled from a full run. Source: `vgsales intervals`,
 `reports/interval_comparison.md`.
 
@@ -190,6 +199,25 @@ The effect is the RMSLE without the group minus the RMSLE of the full model
 on each fold. The `launch_day` row gives the accuracy expected when the
 critic score and the platform footprint are not yet known. Source:
 `vgsales ablation --model <name>`, `reports/ablation_<name>.md`.
+
+### 7.7 Monotone constraints
+
+| Model | Violating rows (unconstrained) | Max drop (log) | RMSLE difference (constrained minus unconstrained) | Wilcoxon p |
+|---|---|---|---|---|
+| Results to be filled from a full run | | | | |
+
+Share of validation releases whose prediction path over the critic score
+decreases at least once, and the accuracy cost of constraining the boosting
+models to be non-decreasing in it (section 7.6). Source: `vgsales monotone`,
+`reports/monotone_comparison.md`.
+
+### 7.8 Seed stability
+
+| Model | RMSLE fold mean | Seed sd | Fold sd | Holdout RMSLE (mean $\pm$ sd) | Mean forecast sd (log) |
+|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | |
+
+Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
 
 ## 8. Ethical considerations
 
@@ -237,8 +265,21 @@ critic score and the platform footprint are not yet known. Source:
 7. Load bundles only from trusted locations and with the library versions
    that wrote them, since joblib unpickles arbitrary objects. Build the
    service image with `make docker-bundle`, which fits the bundle inside it.
+8. Check that the reports behind a decision share one data and one
+   configuration fingerprint. `vgsales index` notes mixed or missing
+   fingerprints, and `/health` returns those of the served bundle.
+9. Treat differences between boosting models that are smaller than their
+   seed standard deviation (section 7.7) as ties. Apply a monotone
+   constraint only when the comparison of section 7.6 shows no loss of
+   accuracy. Prefer a normalized bundle when the coverage of split conformal
+   intervals varies across genres or console generations and the normalized
+   intervals reduce that variation at a similar interval score.
 
 ## References
+
+Bracher, J., Ray, E. L., Gneiting, T., and Reich, N. G. (2021). Evaluating
+epidemic forecasts in an interval format. PLOS Computational Biology, 17(2),
+e1008618.
 
 Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
 Journal of the American Statistical Association, 78(383), 605-610.
