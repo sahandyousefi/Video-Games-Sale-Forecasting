@@ -24,7 +24,7 @@ release years that the model has not seen.
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
 |   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
-|   |-- data/                  schema, loading, cleaning, splits, profiling, platform taxonomies, aggregate series, synthetic data
+|   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, quantile regression, conformal, Mondrian, weighted and normalized conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
@@ -161,7 +161,6 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.1 Add a franchise key that removes sequel numbering (arabic and roman numerals, release years) and subtitles from the normalised title, with tests on typical title patterns.
 - [ ] 15.2 Add franchise features from release metadata (number of earlier releases of the franchise, years since its latest earlier release, sequel indicator), and an option of the synthetic generator that groups titles into franchises with a shared quality.
 - [ ] 15.3 Encode the franchise key with the frequency and temporal target encoders, so that a release receives the shrunken mean log sales of franchise releases in strictly earlier years of the training rows, and add the franchise features to the default configuration and the ablation groups.
 - [ ] 15.4 Add forecast combination: an equal-weight average of registered models and a stacked combination with non-negative weights fitted on out-of-fold predictions of inner temporal folds.
@@ -268,3 +267,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-05: 14.7b Add a monotonicity check that measures how often the prediction path of a fitted model over a grid of one input decreases, and a comparison of constrained and unconstrained fits on identical folds with paired tests.
 - [x] 2026-12-05: 14.7c Add a `monotone` configuration section and a `vgsales monotone` command that runs the comparison for the boosting models, with the critic score as an increasing input, and writes a report.
 - [x] 2026-12-06: 14.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+- [x] 2026-12-06: 15.1 Add a franchise key that removes sequel numbering (arabic and roman numerals, release years) and subtitles from the normalised title, with tests on typical title patterns.
