@@ -4,8 +4,9 @@ The test suite and CI use this generator because the real file cannot be
 redistributed. It reproduces the column layout, the raw CSV representation
 (dates as ISO strings), the multi-platform structure of titles, the dependence
 of tracking on title size, and the high missingness of sales and critic
-scores. Effect sizes are arbitrary, so metrics computed on this data carry no
-information about the real market.
+scores. Optionally, titles are grouped into franchises whose entries share a
+quality effect and are named like sequels. Effect sizes are arbitrary, so
+metrics computed on this data carry no information about the real market.
 """
 
 from __future__ import annotations
@@ -72,9 +73,12 @@ class SyntheticSpec:
     p_developer_missing: float = 0.005
     p_region_missing: float = 0.15
     snapshot: str = "2024-06-30"
+    franchise_share: float = 0.0
+    n_franchises: int = 20
 
     def __post_init__(self) -> None:
-        if self.n_titles < 1 or self.n_publishers < 1 or self.n_developers < 1:
+        counts = (self.n_titles, self.n_publishers, self.n_developers)
+        if min(counts) < 1 or self.n_franchises < 1:
             raise ValueError("counts must be positive")
         if not _MIN_YEAR <= self.start_year <= self.end_year <= _MAX_YEAR:
             raise ValueError(
@@ -87,6 +91,7 @@ class SyntheticSpec:
             self.p_release_missing,
             self.p_developer_missing,
             self.p_region_missing,
+            self.franchise_share,
         )
         if not all(0.0 <= p <= 1.0 for p in probabilities):
             raise ValueError("probabilities must lie in [0, 1]")
@@ -102,6 +107,16 @@ def _random_date(rng: np.random.Generator, year: int) -> date:
     return date(year, 1, 1) + timedelta(days=int(rng.integers(0, 365)))
 
 
+def _franchise_titles(entries: dict[int, list[tuple[int, int]]]) -> dict[int, str]:
+    """Name the entries of each franchise in release order, as sequels."""
+    names = {}
+    for franchise, members in entries.items():
+        for position, (_, title) in enumerate(sorted(members), start=1):
+            suffix = f" {position}" if position > 1 else ""
+            names[title] = f"Saga F{franchise:03d}{suffix}"
+    return names
+
+
 def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataFrame:
     """Generate a synthetic frame in the raw VGChartz layout.
 
@@ -109,6 +124,13 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
     platform effects, a latent title quality and a platform lifecycle term,
     with Gaussian noise. Larger titles are more likely to have tracked sales,
     which mimics the selection in the real data.
+
+    With ``spec.franchise_share`` above zero, each title joins one of
+    ``spec.n_franchises`` franchises with that probability. Members share a
+    franchise effect added to their quality and are named ``"Saga F003"``,
+    ``"Saga F003 2"`` and so on in order of release year. The franchise draws
+    use a generator of their own, so a share of zero reproduces the frame
+    generated without franchises.
 
     Parameters
     ----------
@@ -127,6 +149,14 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
     spec = spec or SyntheticSpec()
     rng = np.random.default_rng(seed)
     snapshot = date.fromisoformat(spec.snapshot)
+    franchise_rng = np.random.default_rng([seed, 1])
+    franchise_of = np.where(
+        franchise_rng.random(spec.n_titles) < spec.franchise_share,
+        franchise_rng.integers(0, spec.n_franchises, spec.n_titles),
+        -1,
+    )
+    franchise_effect = franchise_rng.normal(0.0, 1.0, spec.n_franchises)
+    entries: dict[int, list[tuple[int, int]]] = {}
 
     publishers = [f"Publisher {i:02d}" for i in range(spec.n_publishers)]
     publisher_weights = _zipf_weights(spec.n_publishers)
@@ -143,6 +173,7 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
     )
 
     rows: list[dict[str, object]] = []
+    row_titles: list[int] = []
     for t in range(spec.n_titles):
         year = int(rng.integers(spec.start_year, spec.end_year + 1))
         available = [p for p, (a, b) in PLATFORM_WINDOWS.items() if a <= year <= b]
@@ -157,6 +188,10 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
             dev = int(rng.integers(0, spec.n_developers))
         genre = str(rng.choice(GENRES))
         quality = float(rng.normal())
+        franchise = int(franchise_of[t])
+        if franchise >= 0:
+            quality += float(franchise_effect[franchise])
+            entries.setdefault(franchise, []).append((year, t))
 
         for platform in platforms:
             first, last = PLATFORM_WINDOWS[str(platform)]
@@ -217,5 +252,10 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
             if rng.random() < spec.p_developer_missing:
                 row["developer"] = np.nan
             rows.append(row)
+            row_titles.append(t)
 
+    names = _franchise_titles(entries)
+    for row, t in zip(rows, row_titles, strict=True):
+        if t in names:
+            row["title"] = names[t]
     return pd.DataFrame(rows, columns=list(RAW_COLUMNS))

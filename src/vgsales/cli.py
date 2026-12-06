@@ -216,6 +216,7 @@ from vgsales.explain.local import (
 )
 from vgsales.explain.permutation import (
     PermutationResult,
+    column_groups,
     compare_rankings,
     grouped_shap_importance,
     permutation_importance,
@@ -1164,10 +1165,13 @@ def _holdout_permutation(
     config: Config,
 ) -> PermutationResult:
     X_test, y_test = dataset.holdout()
+    features = config.features
+    configured = {*features.categorical, *features.high_cardinality, *features.numeric}
     result = permutation_importance(
         model,
         X_test,
         y_test,
+        groups=column_groups([c for c in X_test.columns if c in configured]),
         n_repeats=config.explain.n_repeats,
         random_state=config.seed,
     )

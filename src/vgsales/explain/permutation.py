@@ -20,7 +20,9 @@ answer different questions and need not agree.
 
 Columns that are linked by construction are permuted together, so that the
 permuted rows remain coherent: the critic score with its missingness
-indicator, and the release month with its quarter and holiday flag. Other
+indicator, the release month with its quarter and holiday flag, and the
+three franchise features, which are functions of the same earlier entries.
+Other
 correlated columns are permuted separately, which creates rows outside the
 joint distribution on which the model extrapolates (Hooker et al., 2021).
 
@@ -46,11 +48,12 @@ from vgsales.evaluation.metrics import (
     regression_metrics,
 )
 from vgsales.explain.tree_shap import ShapExplanation
-from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.features.prerelease import FRANCHISE_FEATURES, GROUP_COLUMN
 
 LINKED_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     "critic_score": ("critic_score", "critic_missing"),
     "release_month": ("release_month", "release_quarter", "holiday_season"),
+    "prior_franchise_titles": FRANCHISE_FEATURES,
 }
 
 

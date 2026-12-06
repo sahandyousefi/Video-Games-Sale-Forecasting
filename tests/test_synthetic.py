@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from vgsales.data import schema
+from vgsales.data.grouping import franchise_key
 from vgsales.data.synthetic import PLATFORM_WINDOWS, SyntheticSpec, make_synthetic
 
 
@@ -80,6 +81,8 @@ def test_sales_missing_rows_have_no_regional_values(frame: pd.DataFrame) -> None
         {"start_year": 1970},
         {"p_sales_observed": 1.5},
         {"snapshot": "2024-02-30"},
+        {"franchise_share": -0.1},
+        {"n_franchises": 0},
     ],
 )
 def test_invalid_spec_raises(kwargs: dict) -> None:
@@ -90,3 +93,26 @@ def test_invalid_spec_raises(kwargs: dict) -> None:
 def test_critic_scores_are_one_decimal(frame: pd.DataFrame) -> None:
     scores = frame["critic_score"].dropna().to_numpy()
     assert np.allclose(scores, np.round(scores, 1))
+
+
+def test_zero_franchise_share_reproduces_default_frame() -> None:
+    spec = SyntheticSpec(n_titles=80, franchise_share=0.0, n_franchises=5)
+    expected = make_synthetic(SyntheticSpec(n_titles=80), seed=2)
+    pd.testing.assert_frame_equal(make_synthetic(spec, seed=2), expected)
+
+
+def test_franchise_entries_are_numbered_in_release_order() -> None:
+    spec = SyntheticSpec(n_titles=300, franchise_share=0.5, n_franchises=6)
+    raw = make_synthetic(spec, seed=4)
+    saga = raw[raw["title"].str.startswith("Saga ")]
+    assert 0.3 < saga["title"].nunique() / raw["title"].nunique() < 0.7
+    keys = franchise_key(saga["title"]).groupby(saga["title"]).first()
+    assert keys.nunique() <= 6
+    entry = saga["title"].str.extract(r" (\d+)$")[0].fillna("1").astype(int)
+    position = entry.groupby(saga["title"]).first()
+    year = pd.to_datetime(saga["release_date"]).dt.year
+    first_year = year.groupby(saga["title"]).min()
+    for _, titles in keys.groupby(keys):
+        order = position.loc[titles.index].sort_values()
+        assert order.tolist() == list(range(1, len(order) + 1))
+        assert first_year.loc[order.index].dropna().is_monotonic_increasing

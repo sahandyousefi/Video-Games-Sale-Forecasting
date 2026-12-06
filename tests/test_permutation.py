@@ -54,6 +54,11 @@ def test_column_groups_join_linked_columns() -> None:
     }
     assert column_groups(["genre"], {}) == {"genre": ("genre",)}
     assert set(LINKED_COLUMNS["critic_score"]) == {"critic_score", "critic_missing"}
+    franchise = column_groups(["is_sequel", "franchise_gap_years", "genre"])
+    assert franchise == {
+        "prior_franchise_titles": ("is_sequel", "franchise_gap_years"),
+        "genre": ("genre",),
+    }
     with pytest.raises(ValueError, match="linked more than once"):
         column_groups(columns, {"a": ["console"], "b": ["console"]})
 

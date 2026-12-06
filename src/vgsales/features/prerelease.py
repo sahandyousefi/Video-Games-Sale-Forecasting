@@ -26,11 +26,19 @@ Feature definitions, for a row with release date :math:`d`, release year
   imputer of the preprocessing pipeline.
 - ``critic_missing``: 1 if ``critic_score`` is missing. Coverage of critic
   scores is low and related to title size, so missingness is informative.
+- ``prior_franchise_titles``: number of other titles of the franchise
+  :math:`f` of the row (:func:`vgsales.data.grouping.franchise_key`) whose
+  first release falls in a year before :math:`t`.
+- ``franchise_gap_years``: years between :math:`d` and the latest first
+  release among those titles, missing when there is none.
+- ``is_sequel``: 1 if ``prior_franchise_titles`` is positive.
 
-The platform features are estimated from the rows of a reference frame. By
-default this is the frame itself, which after cleaning holds tracked titles
-only; passing the loaded frame before cleaning as ``reference`` also counts
-untracked releases.
+The platform and franchise features are estimated from the rows of a
+reference frame. By default this is the frame itself, which after cleaning
+holds tracked titles only; passing the loaded frame before cleaning as
+``reference`` also counts untracked releases. Franchise entries of the same
+year as the row are not counted, so that the features agree with target
+statistics that use strictly earlier release years.
 """
 
 from __future__ import annotations
@@ -40,7 +48,7 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
-from vgsales.data.grouping import title_key
+from vgsales.data.grouping import franchise_key, title_key
 from vgsales.data.schema import CATEGORICAL, assert_no_leakage
 from vgsales.data.temporal import RELEASE_YEAR
 
@@ -51,7 +59,17 @@ DAYS_PER_YEAR: Final = 365.25
 CALENDAR_FEATURES: Final = ("release_month", "release_quarter", "holiday_season")
 PLATFORM_FEATURES: Final = ("platform_age_years", "n_platforms", "is_port")
 CRITIC_FEATURES: Final = ("critic_score", "critic_missing")
-NUMERIC_FEATURES: Final = (*CALENDAR_FEATURES, *PLATFORM_FEATURES, *CRITIC_FEATURES)
+FRANCHISE_FEATURES: Final = (
+    "prior_franchise_titles",
+    "franchise_gap_years",
+    "is_sequel",
+)
+NUMERIC_FEATURES: Final = (
+    *CALENDAR_FEATURES,
+    *PLATFORM_FEATURES,
+    *CRITIC_FEATURES,
+    *FRANCHISE_FEATURES,
+)
 FEATURE_COLUMNS: Final = (*CATEGORICAL, RELEASE_YEAR, *NUMERIC_FEATURES)
 OUTPUT_COLUMNS: Final = (*FEATURE_COLUMNS, GROUP_COLUMN)
 
@@ -176,6 +194,63 @@ def platform_counts(frame: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFram
     )
 
 
+def franchise_history(frame: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """Describe the earlier entries of each row's franchise.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows to describe, with ``title`` and datetime ``release_date``.
+    reference : pandas.DataFrame
+        Rows that define the titles of each franchise and their first
+        release dates.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns :data:`FRANCHISE_FEATURES` with the index of ``frame``.
+        Rows without a usable title have no earlier entries.
+    """
+    launches = (
+        pd.DataFrame(
+            {
+                "franchise": franchise_key(reference["title"]).to_numpy(),
+                "other": title_key(reference["title"]).to_numpy(),
+                "launch": reference["release_date"].to_numpy(),
+            }
+        )
+        .dropna()
+        .groupby(["franchise", "other"], as_index=False)["launch"]
+        .min()
+    )
+    date = pd.Series(frame["release_date"].to_numpy())
+    rows = pd.DataFrame(
+        {
+            "row": np.arange(len(frame)),
+            "franchise": franchise_key(frame["title"]).to_numpy(),
+            "key": title_key(frame["title"]).to_numpy(),
+            "year": date.dt.year.to_numpy(),
+        }
+    )
+    pairs = rows.merge(launches, on="franchise", how="inner")
+    earlier = pairs[
+        (pairs["other"] != pairs["key"]) & (pairs["launch"].dt.year < pairs["year"])
+    ]
+    position = pd.RangeIndex(len(frame))
+    grouped = earlier.groupby("row")
+    count = grouped.size().reindex(position, fill_value=0).to_numpy()
+    latest = grouped["launch"].max().reindex(position)
+    gap = (date - latest).dt.days.astype("float64") / DAYS_PER_YEAR
+    return pd.DataFrame(
+        {
+            "prior_franchise_titles": count.astype("int64"),
+            "franchise_gap_years": gap.to_numpy(),
+            "is_sequel": (count > 0).astype("int64"),
+        },
+        index=frame.index,
+    )
+
+
 def build_prerelease_features(
     frame: pd.DataFrame, reference: pd.DataFrame | None = None
 ) -> pd.DataFrame:
@@ -187,10 +262,10 @@ def build_prerelease_features(
         Cleaned and release-scoped rows with the categorical columns,
         ``title``, ``critic_score`` and datetime ``release_date``.
     reference : pandas.DataFrame, optional
-        Rows used to estimate platform launch dates and the platforms of each
-        title. Must have ``title``, ``console`` and datetime
-        ``release_date``; rows without a release date are ignored. Defaults
-        to ``frame``.
+        Rows used to estimate platform launch dates, the platforms of each
+        title and the earlier entries of each franchise. Must have ``title``,
+        ``console`` and datetime ``release_date``; rows without a release
+        date are ignored. Defaults to ``frame``.
 
     Returns
     -------
@@ -223,6 +298,7 @@ def build_prerelease_features(
             platform_counts(frame, reference),
             critic.rename("critic_score"),
             critic.isna().astype("int64").rename("critic_missing"),
+            franchise_history(frame, reference),
             title_key(frame["title"]).rename(GROUP_COLUMN),
         ],
         axis=1,

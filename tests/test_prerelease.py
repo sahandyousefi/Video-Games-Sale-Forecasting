@@ -8,10 +8,12 @@ from vgsales.data.schema import LEAKAGE_COLUMNS, REGIONAL_SALES, TARGET
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.data.temporal import apply_release_scope
 from vgsales.features.prerelease import (
+    FRANCHISE_FEATURES,
     NUMERIC_FEATURES,
     OUTPUT_COLUMNS,
     build_prerelease_features,
     calendar_features,
+    franchise_history,
     platform_age,
     platform_counts,
 )
@@ -97,6 +99,57 @@ def test_platform_counts_with_wider_reference(small: pd.DataFrame) -> None:
     out = platform_counts(small, reference)
     assert out.loc[4, "n_platforms"] == 2
     assert out.loc[4, "is_port"] == 1
+
+
+@pytest.fixture
+def saga() -> pd.DataFrame:
+    return _rows(
+        [
+            ("Halo", "XB", "2001-11-15"),
+            ("Halo 2", "XB", "2004-11-09"),
+            ("Halo 2", "PC", "2007-05-31"),
+            ("Halo 3: ODST", "X360", "2009-09-22"),
+            ("Halo: Reach", "X360", "2010-09-14"),
+            ("Halo Wars", "X360", "2009-02-26"),
+            ("Tetris", "GB", "1989-06-14"),
+        ]
+    )
+
+
+def test_franchise_history_counts_earlier_titles(saga: pd.DataFrame) -> None:
+    out = franchise_history(saga, saga)
+    assert tuple(out.columns) == FRANCHISE_FEATURES
+    # Halo Wars has its own key; ODST and Wars share 2009, so neither counts
+    # the other, and the PC port of Halo 2 does not count Halo 2 itself.
+    assert out["prior_franchise_titles"].tolist() == [0, 1, 1, 2, 3, 0, 0]
+    assert out["is_sequel"].tolist() == [0, 1, 1, 1, 1, 0, 0]
+    gap = out["franchise_gap_years"]
+    assert gap.iloc[[0, 5, 6]].isna().all()
+    days = (pd.Timestamp("2010-09-14") - pd.Timestamp("2009-09-22")).days
+    assert gap.iloc[4] == pytest.approx(days / 365.25)
+    days = (pd.Timestamp("2007-05-31") - pd.Timestamp("2001-11-15")).days
+    assert gap.iloc[2] == pytest.approx(days / 365.25)
+
+
+def test_franchise_history_uses_reference_and_handles_missing_titles(
+    saga: pd.DataFrame,
+) -> None:
+    frame = saga.iloc[[4]].assign(title=["Halo: Reach"])
+    out = franchise_history(frame, saga.iloc[[0, 6]])
+    assert out["prior_franchise_titles"].tolist() == [1]
+    untitled = saga.assign(title=[None] * len(saga))
+    out = franchise_history(untitled, saga)
+    assert (out["prior_franchise_titles"] == 0).all()
+    assert out["franchise_gap_years"].isna().all()
+
+
+def test_franchise_features_ignore_future_entries() -> None:
+    raw = make_synthetic(SyntheticSpec(n_titles=400, franchise_share=0.5), seed=8)
+    scoped, _ = apply_release_scope(clean(raw)[0], load_config().data)
+    past = scoped[scoped["release_year"] <= 2012]
+    on_all = build_prerelease_features(scoped).loc[past.index]
+    pd.testing.assert_frame_equal(on_all, build_prerelease_features(past))
+    assert on_all["is_sequel"].sum() > 0
 
 
 def test_builder_output_layout(small: pd.DataFrame) -> None:
