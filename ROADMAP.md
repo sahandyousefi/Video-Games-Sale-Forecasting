@@ -149,6 +149,27 @@ full predictive distributions, adds release-specific interval widths, and
 adds controls on the stability and provenance of the results.
 
 
+## Phase 15: Franchise history, forecast combination and distributional forecasts
+
+The features describe a release by its platform, genre, studio and calendar
+position, but not by the history of the franchise it belongs to, although
+the sales of earlier entries are known before a sequel is released. Model
+comparison selects a single model, while combined forecasts are often more
+accurate than the best of their components. The interval methods define
+three quantiles of a release, so the CRPS and the PIT are only approximated,
+and no interval method corrects its level after a shift in coverage between
+release years. This phase adds franchise features, forecast combination,
+full predictive distributions and an adaptive conformal method.
+
+- [ ] 15.1 Add a franchise key that removes sequel numbering (arabic and roman numerals, release years) and subtitles from the normalised title, with tests on typical title patterns.
+- [ ] 15.2 Add franchise features from release metadata (number of earlier releases of the franchise, years since its latest earlier release, sequel indicator), and an option of the synthetic generator that groups titles into franchises with a shared quality.
+- [ ] 15.3 Encode the franchise key with the frequency and temporal target encoders, so that a release receives the shrunken mean log sales of franchise releases in strictly earlier years of the training rows, and add the franchise features to the default configuration and the ablation groups.
+- [ ] 15.4 Add forecast combination: an equal-weight average of registered models and a stacked combination with non-negative weights fitted on out-of-fold predictions of inner temporal folds.
+- [ ] 15.5 Add a Gaussian predictive distribution on the log scale from a point model and a fitted scale model, scored by the closed-form CRPS and the continuous PIT with the Kolmogorov-Smirnov test in `vgsales intervals`.
+- [ ] 15.6 Add LightGBM quantile regression on a grid of levels with rearrangement, scored by $\mathrm{CRPS}_K$ on the grid.
+- [ ] 15.7 Add adaptive conformal inference (Gibbs and Candès, 2021), which updates the miscoverage level after each release year, and compare its coverage by year with split conformal intervals.
+- [ ] 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
