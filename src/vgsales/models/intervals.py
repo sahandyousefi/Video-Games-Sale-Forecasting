@@ -22,6 +22,12 @@ all methods can be cross-validated on identical folds by
   calibration residuals divided by the prediction of
   ``intervals.scale_model``, fitted on the absolute residuals of the point
   model (:mod:`vgsales.models.normalized`).
+- ``gaussian``: a Gaussian predictive distribution of the modelling-scale
+  target around the same point model, with the scale model of the
+  ``normalized`` method and its factor estimated on the calibration years
+  (:mod:`vgsales.models.gaussian`). Its interval is the central Gaussian
+  interval, and the full distribution is scored by
+  :func:`vgsales.evaluation.interval_cv.cross_validate_intervals`.
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -41,6 +47,7 @@ from vgsales.models.conformal import (
     ConformalQuantileRegressor,
     SplitConformalRegressor,
 )
+from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import make_quantile_interval
@@ -56,8 +63,11 @@ INTERVAL_METHODS: Final = (
     "mondrian",
     "weighted",
     "normalized",
+    "gaussian",
     "cqr",
 )
+# Methods built from intervals.point_model and intervals.scale_model.
+SCALE_MODEL_METHODS: Final = ("normalized", "gaussian")
 POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted", "normalized")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
@@ -72,6 +82,10 @@ METHOD_SUMMARIES: Final = {
     "normalized": "split conformal interval around the point model whose width "
     "is proportional to a fitted model of the absolute residual, calibrated on "
     "the latest training years",
+    "gaussian": "Gaussian predictive distribution of log(1 + sales) around the "
+    "point model, with a standard deviation proportional to a fitted model of "
+    "the absolute residual and its factor estimated on the latest training "
+    "years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -93,7 +107,7 @@ def interval_dependency(method: str, config: Config) -> str | None:
         If ``method`` is unknown or the point or scale model is not registered.
     """
     _check_method(method)
-    if method == "normalized":
+    if method in SCALE_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model, config) or (
             missing_dependency(config.intervals.scale_model, config)
         )
@@ -203,6 +217,15 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
     if method in POINT_MODEL_METHODS:
         return conformal_interval(
             method, make_model(settings.point_model, config), config
+        )
+    if method == "gaussian":
+        return GaussianRegressor(
+            make_model(settings.point_model, config),
+            make_model(settings.scale_model, config),
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            scale_folds=settings.scale_folds,
+            scale_floor=settings.scale_floor,
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     quantile = make_quantile_interval(settings.alpha, config.features, **params)

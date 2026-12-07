@@ -42,6 +42,20 @@ pooled out-of-fold rows also give the PIT histogram of the three quantiles
 :math:`\alpha / 2` expected under calibration, with a chi-square test.
 The two middle bins separate a biased median from a miscalibrated width.
 
+Models that also give a full predictive distribution of
+:math:`z = \log(1 + y)`, through ``predict_distribution(X)`` returning the
+mean and standard deviation of a Gaussian
+(:class:`vgsales.models.gaussian.GaussianRegressor`), are scored by the
+closed-form CRPS of that distribution on the ``log1p`` scale
+(``crps_log``). Unlike :math:`\mathrm{CRPS}_3`, it is the score of the
+whole distribution, so it is comparable between such methods but not with
+the three-quantile values of the others. The pooled rows give its
+continuous PIT :math:`u_i = \Phi((z_i - \hat\mu_i) / \hat\sigma_i)`,
+summarized by a histogram on equal bins and tested for uniformity with the
+one-sample Kolmogorov-Smirnov test
+(:meth:`IntervalCVResult.distribution_pit_histogram`). The distribution is
+only scored when the model is fitted on the ``log1p`` scale.
+
 Interval models that expose ``interval_diagnostics(X)``, such as
 :class:`vgsales.models.weighted_conformal.WeightedConformalRegressor`, are
 asked for it with the validation rows of each fold as the forecast batch.
@@ -77,6 +91,10 @@ from vgsales.evaluation.intervals import INTERVAL_METRICS, interval_metrics
 from vgsales.evaluation.metrics import regression_metrics
 from vgsales.evaluation.probabilistic import (
     chi_square_uniformity,
+    gaussian_crps,
+    gaussian_pit,
+    ks_uniformity,
+    pit_histogram,
     quantile_crps_metrics,
     quantile_pit_histogram,
 )
@@ -84,6 +102,9 @@ from vgsales.models.quantile import interval_levels, predict_sales_interval
 
 POINT_METRICS: Final = ("rmsle", "mae_log")
 CRPS_METRICS: Final = ("crps3_log", "crps3")
+DISTRIBUTION_METRICS: Final = ("crps_log",)
+DISTRIBUTION_COLUMNS: Final = ("mean_log", "std_log")
+PIT_BINS: Final = 10
 PRIMARY_INTERVAL_METRIC: Final = "interval_score_log"
 PREDICTION_COLUMNS: Final = (FOLD_COLUMN, "y_true", "y_pred", "lower", "upper")
 
@@ -102,7 +123,9 @@ class IntervalCVResult:
         interval metrics and the point metrics.
     predictions : pandas.DataFrame
         Out-of-fold predictions indexed by the index labels of ``X``, with
-        the columns of :data:`PREDICTION_COLUMNS` on the original scale.
+        the columns of :data:`PREDICTION_COLUMNS` on the original scale and,
+        for a model with a predictive distribution, its mean and standard
+        deviation on the ``log1p`` scale (:data:`DISTRIBUTION_COLUMNS`).
     alpha : float
         Nominal miscoverage of the intervals.
     metrics : tuple of str
@@ -121,8 +144,38 @@ class IntervalCVResult:
     @property
     def point_metrics(self) -> tuple[str, ...]:
         """Names of the point metric columns."""
-        distributional = (*INTERVAL_METRICS, *CRPS_METRICS)
+        distributional = (*INTERVAL_METRICS, *CRPS_METRICS, *DISTRIBUTION_METRICS)
         return tuple(m for m in self.metrics if m not in distributional)
+
+    @property
+    def has_distribution(self) -> bool:
+        """Whether the predictions hold a Gaussian predictive distribution."""
+        return set(DISTRIBUTION_COLUMNS) <= set(self.predictions.columns)
+
+    def distribution_pit(self) -> np.ndarray:
+        """Continuous PIT values of the pooled out-of-fold rows.
+
+        Raises
+        ------
+        ValueError
+            If the model gave no predictive distribution.
+        """
+        if not self.has_distribution:
+            raise ValueError("the results hold no predictive distribution")
+        frame = self.predictions
+        return gaussian_pit(
+            np.log1p(frame["y_true"].to_numpy(dtype=np.float64)),
+            frame["mean_log"],
+            frame["std_log"],
+        )
+
+    def distribution_pit_histogram(self, n_bins: int = PIT_BINS) -> pd.DataFrame:
+        """Histogram of :meth:`distribution_pit` on ``n_bins`` equal bins."""
+        return pit_histogram(self.distribution_pit(), n_bins)
+
+    def distribution_pit_test(self) -> dict[str, float]:
+        """Kolmogorov-Smirnov test of :meth:`distribution_pit` for uniformity."""
+        return ks_uniformity(self.distribution_pit())
 
     def pooled(self) -> dict[str, float]:
         """Metrics of all out-of-fold intervals and predictions together."""
@@ -139,6 +192,11 @@ class IntervalCVResult:
                     frame["upper"],
                     self.alpha,
                 )
+            )
+        if set(DISTRIBUTION_METRICS) <= set(self.metrics):
+            z_true = np.log1p(frame["y_true"].to_numpy(dtype=np.float64))
+            scores["crps_log"] = gaussian_crps(
+                z_true, frame["mean_log"], frame["std_log"]
             )
         if self.point_metrics:
             scores.update(
@@ -277,6 +335,34 @@ def fold_diagnostics(model: BaseEstimator, X: pd.DataFrame) -> dict[str, float]:
     return {name: float(value) for name, value in method(X).items()}
 
 
+def predict_log_distribution(
+    model: BaseEstimator, X: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return the predictive distribution of a fitted model for ``X``, if any.
+
+    Parameters
+    ----------
+    model : estimator
+        Fitted interval model, bare or wrapped by
+        :func:`vgsales.models.target.with_target_transform`.
+    X : pandas.DataFrame
+        Forecast rows.
+
+    Returns
+    -------
+    tuple of numpy.ndarray or None
+        Mean and standard deviation of the Gaussian predictive distribution
+        on the modelling scale, or None when the inner model has no
+        ``predict_distribution`` method.
+    """
+    inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
+    method = getattr(inner, "predict_distribution", None)
+    if method is None:
+        return None
+    mean, std = method(X)
+    return np.asarray(mean, dtype=np.float64), np.asarray(std, dtype=np.float64)
+
+
 def _score_fold(
     y_true: np.ndarray,
     y_pred: np.ndarray,
@@ -351,6 +437,7 @@ def cross_validate_intervals(
     point_metrics = tuple(point_metrics)
 
     rows, predictions, diagnostics = [], [], {}
+    distributional = False
     for k, fold in enumerate(folds):
         model, elapsed = fit_fold_model(estimator, X, target, fold, target_transform)
         X_val = X.iloc[fold.val_idx]
@@ -358,28 +445,29 @@ def cross_validate_intervals(
         y_pred = np.asarray(model.predict(X_val), dtype=np.float64)
         lower, upper = predict_sales_interval(model, X_val)
         scores = _score_fold(y_true, y_pred, lower, upper, alpha, point_metrics)
+        columns = {"y_true": y_true, "y_pred": y_pred, "lower": lower, "upper": upper}
+        distribution = None
+        if target_transform == "log1p":
+            distribution = predict_log_distribution(model, X_val)
+        if distribution is not None:
+            distributional = True
+            mean, std = distribution
+            scores["crps_log"] = gaussian_crps(np.log1p(y_true), mean, std)
+            columns.update(zip(DISTRIBUTION_COLUMNS, distribution, strict=True))
         extra = fold_diagnostics(model, X_val)
         diagnostics.update(dict.fromkeys(extra))
         rows.append({"fit_seconds": elapsed, **scores, **extra})
         predictions.append(
-            pd.DataFrame(
-                {
-                    FOLD_COLUMN: k,
-                    "y_true": y_true,
-                    "y_pred": y_pred,
-                    "lower": lower,
-                    "upper": upper,
-                },
-                index=X.index[fold.val_idx],
-            )
+            pd.DataFrame({FOLD_COLUMN: k, **columns}, index=X.index[fold.val_idx])
         )
 
     per_fold = pd.concat([describe_folds(folds), pd.DataFrame(rows)], axis=1)
+    extra_metrics = DISTRIBUTION_METRICS if distributional else ()
     return IntervalCVResult(
         per_fold=per_fold,
         predictions=pd.concat(predictions),
         alpha=alpha,
-        metrics=(*INTERVAL_METRICS, *CRPS_METRICS, *point_metrics),
+        metrics=(*INTERVAL_METRICS, *CRPS_METRICS, *extra_metrics, *point_metrics),
         diagnostics=tuple(diagnostics),
     )
 
@@ -498,3 +586,33 @@ def pit_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame:
     if not frames:
         raise ValueError("results must not be empty")
     return pd.concat(frames, ignore_index=True)
+
+
+def distribution_pit_table(
+    results: Mapping[str, IntervalCVResult], n_bins: int = PIT_BINS
+) -> pd.DataFrame | None:
+    """Stack the continuous PIT histograms of the methods with a distribution.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+    n_bins : int, default 10
+        Number of equal-width bins.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        As for :func:`pit_table`, with ``n_bins`` rows per method and the
+        Kolmogorov-Smirnov test in place of the chi-square test, or None
+        when no method gives a predictive distribution.
+    """
+    frames = []
+    for name, result in results.items():
+        if not result.has_distribution:
+            continue
+        histogram = result.distribution_pit_histogram(n_bins)
+        frame = histogram.assign(**result.distribution_pit_test())
+        frame.insert(0, "method", name)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True) if frames else None

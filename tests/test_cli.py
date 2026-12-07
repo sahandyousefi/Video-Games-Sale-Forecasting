@@ -754,6 +754,39 @@ def test_intervals_report_the_normalized_scale(
     assert "Scale P90/P10" in scale and "Effective size" not in scale
 
 
+def test_intervals_score_the_gaussian_distribution(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "gaussian.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "gaussian"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "crps_log_pooled" in out
+    assert "continuous PIT shares of the predictive distributions:" in out
+    assert "predictive scale by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    gaussian = record["methods"]["gaussian"]
+    assert gaussian["summary"]["pooled"]["crps_log"] > 0
+    assert gaussian["distribution_pit"]["test"]["name"] == "kolmogorov_smirnov"
+    assert len(gaussian["distribution_pit"]["histogram"]) == 10
+    assert "distribution_pit" not in record["methods"]["conformal"]
+    assert all(fold["scale_factor"] > 0 for fold in gaussian["per_fold"])
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "CRPS log pooled" in markdown
+    section = markdown.split("## Predictive distributions")[1].split("## ")[0]
+    assert "KS statistic" in section
+    assert "| gaussian |" in section and "| conformal |" not in section
+    assert "## Predictive scale" in markdown
+    assert "- gaussian: Gaussian predictive distribution" in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_skip_the_figure_beyond_three_methods(
     interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

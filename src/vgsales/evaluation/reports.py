@@ -62,6 +62,7 @@ from vgsales.evaluation.coverage import METHOD_COLUMN
 from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
 from vgsales.evaluation.interval_cv import (
     IntervalCVResult,
+    distribution_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -1567,6 +1568,7 @@ _INTERVAL_COLUMNS = (
     ("interval_score", "Interval score"),
     ("crps3_log", "CRPS3 log"),
     ("crps3", "CRPS3"),
+    ("crps_log", "CRPS log"),
     ("rmsle", "RMSLE"),
 )
 
@@ -1592,6 +1594,8 @@ _DIAGNOSTIC_COLUMNS = {
     "unbounded_share": ("Unbounded share", "{:.3f}"),
     "scale_spread": ("Scale P90/P10", "{:.2f}"),
     "floored_share": ("Floored share", "{:.3f}"),
+    "scale_factor": ("Scale factor", "{:.3f}"),
+    "tail_ratio": ("Tail ratio", "{:.3f}"),
 }
 
 DIAGNOSTIC_SECTIONS: Final = {
@@ -1617,6 +1621,19 @@ DIAGNOSTIC_SECTIONS: Final = {
         "share of validation rows whose scale is at the floor, scale_floor "
         "times the mean absolute training residual; these rows receive the "
         "narrowest interval.",
+    ),
+    "gaussian": (
+        "Predictive scale",
+        "Diagnostics of the Gaussian predictive distributions, with the "
+        "validation rows of each fold as the forecast batch. Scale P90/P10 and "
+        "the floored share describe the fitted residual scale as for the "
+        "normalized intervals. The scale factor multiplies the fitted scale to "
+        "give the standard deviation; it is the root mean square of the "
+        "standardized residuals of the calibration years and lies near 1.25 "
+        "when the residuals are Gaussian with a stable spread. The tail ratio "
+        "divides the conformal quantile of the absolute standardized "
+        "calibration residuals by the Gaussian half-width; above 1 the "
+        "residuals have heavier tails than the Gaussian at the nominal level.",
     ),
 }
 
@@ -1733,7 +1750,7 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f"at least {settings.get('min_group_size')} calibration rows per "
                 "category, the pooled quantile otherwise)"
             )
-        if method == "normalized" and settings.get("point_model"):
+        if method in ("normalized", "gaussian") and settings.get("point_model"):
             folds = settings.get("scale_folds")
             residuals = (
                 f"absolute residuals cross-fitted over {folds} title folds"
@@ -1774,20 +1791,23 @@ def _bin_label(lower: float, upper: float) -> str:
     return f"[{lower:g}, {upper:g}]" if upper >= 1.0 else f"[{lower:g}, {upper:g})"
 
 
-def pit_summary(table: pd.DataFrame) -> pd.DataFrame:
+def pit_summary(table: pd.DataFrame, statistic: str = "chi_square") -> pd.DataFrame:
     """Arrange stacked PIT histograms with one row per method.
 
     Parameters
     ----------
     table : pandas.DataFrame
-        Output of :func:`vgsales.evaluation.interval_cv.pit_table`.
+        Output of :func:`vgsales.evaluation.interval_cv.pit_table` or
+        :func:`vgsales.evaluation.interval_cv.distribution_pit_table`.
+    statistic : str, default "chi_square"
+        Name of the column that holds the test statistic.
 
     Returns
     -------
     pandas.DataFrame
         Indexed by method, followed by the row ``expected``; one share
         column per bin, labelled by its levels, and the columns
-        ``chi_square`` and ``p_value`` (NaN for ``expected``).
+        ``statistic`` and ``p_value`` (NaN for ``expected``).
     """
     labels = [
         _bin_label(lo, hi)
@@ -1799,7 +1819,7 @@ def pit_summary(table: pd.DataFrame) -> pd.DataFrame:
     methods = list(dict.fromkeys(frame["method"]))
     out = shares.loc[methods, order]
     tests = frame.drop_duplicates("method").set_index("method")
-    out["chi_square"] = tests.loc[methods, "statistic"]
+    out[statistic] = tests.loc[methods, "statistic"]
     out["p_value"] = tests.loc[methods, "p_value"]
     first = frame[frame["method"] == methods[0]]
     expected = dict(zip(first["bin"], first["expected"], strict=True))
@@ -1809,13 +1829,14 @@ def pit_summary(table: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _pit_markdown(summary: pd.DataFrame) -> pd.DataFrame:
+def _pit_markdown(
+    summary: pd.DataFrame, label: str = "Chi-square", fmt: str = "{:.1f}"
+) -> pd.DataFrame:
     out = pd.DataFrame(index=summary.index)
     for column in summary.columns[:-2]:
         out[column] = [f"{v:.3f}" for v in summary[column]]
-    out["Chi-square"] = [
-        "" if np.isnan(v) else f"{v:.1f}" for v in summary["chi_square"]
-    ]
+    test = summary.columns[-2]
+    out[label] = ["" if np.isnan(v) else fmt.format(v) for v in summary[test]]
     out["p-value"] = ["" if np.isnan(v) else f"{v:.3g}" for v in summary["p_value"]]
     out = out.rename(index={"expected": "Expected"})
     return out
@@ -1892,6 +1913,24 @@ def interval_markdown(
         "not, so the p-value is approximate.",
         markdown_table(_pit_markdown(pit_summary(pit_table(results)))),
     ]
+    distribution = distribution_pit_table(results)
+    if distribution is not None:
+        summary = pit_summary(distribution, statistic="ks")
+        sections += [
+            "## Predictive distributions",
+            "Methods that give a Gaussian predictive distribution of "
+            "log(1 + sales) are also scored by its continuous ranked "
+            "probability score in closed form (CRPS log above; Gneiting et al., "
+            "2005). It scores the whole distribution, so it is comparable "
+            "between these methods but not with CRPS3. The table gives the "
+            "continuous PIT, the predictive distribution function evaluated "
+            "at the observation, of the pooled out-of-fold rows on ten equal "
+            "bins, and the one-sample Kolmogorov-Smirnov test of uniformity. "
+            "A U shape means that the distributions are too narrow, a hump "
+            "that they are too wide and a slope that they are biased. The test "
+            "treats rows as independent, so the p-value is approximate.",
+            markdown_table(_pit_markdown(summary, "KS statistic", "{:.3f}")),
+        ]
     for heading, text, rows in diagnostic_sections(results):
         sections += [f"## {heading}", *([text] if text else [])]
         sections.append(_diagnostic_markdown(rows))
@@ -1943,6 +1982,16 @@ def interval_record(
         }
         for name, result in results.items()
     }
+    for name, result in results.items():
+        if result.has_distribution:
+            histogram = result.distribution_pit_histogram()
+            methods[name]["distribution_pit"] = {
+                "histogram": histogram.to_dict(orient="records"),
+                "test": {
+                    "name": "kolmogorov_smirnov",
+                    **result.distribution_pit_test(),
+                },
+            }
     record = {
         "metadata": dict(metadata or {}),
         "methods": methods,

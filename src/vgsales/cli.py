@@ -168,6 +168,7 @@ from vgsales.evaluation.coverage import (
 from vgsales.evaluation.cv import compare_models, comparison_table
 from vgsales.evaluation.interval_cv import (
     compare_intervals,
+    distribution_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -277,6 +278,7 @@ INTERVAL_SUMMARY = (
     "interval_score_log",
     "interval_score",
     "crps3_log",
+    "crps_log",
     "rmsle",
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
@@ -1015,9 +1017,10 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     folds = next(iter(results.values())).per_fold
     print("\nfolds:")
     print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
+    table = interval_comparison_table(results)
     columns = ["coverage_mean", "coverage_std"]
     columns += [f"{metric}_pooled" for metric in INTERVAL_SUMMARY]
-    table = interval_comparison_table(results).loc[:, columns]
+    table = table.loc[:, [c for c in columns if c in table.columns]]
     print(
         f"\ncross-validated central {1 - alpha:.0%} intervals "
         "(sales in millions of units):"
@@ -1030,6 +1033,11 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
     print("\nPIT shares of the pooled out-of-fold rows:")
     print(pit_summary(pit_table(results)).to_string(float_format="{:.3f}".format))
+    distribution = distribution_pit_table(results)
+    if distribution is not None:
+        summary = pit_summary(distribution, statistic="ks")
+        print("\ncontinuous PIT shares of the predictive distributions:")
+        print(summary.to_string(float_format="{:.3f}".format))
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))

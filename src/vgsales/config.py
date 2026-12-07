@@ -714,7 +714,10 @@ class IntervalConfig:
     ``models.params`` and fitted on the absolute residuals of the point
     model; the residuals are cross-fitted over ``scale_folds`` title folds,
     or in-sample when it is None, and the scale is floored at
-    ``scale_floor`` times their mean. ``bundle_method``, one of
+    ``scale_floor`` times their mean. The Gaussian predictive distribution
+    uses the same point model, scale model and settings, with the scale
+    model fitted on the log of the floored absolute residuals and its factor
+    estimated on the calibration years. ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
     above.

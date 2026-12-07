@@ -18,6 +18,7 @@ from vgsales.models.conformal import (
     conformal_quantile,
     min_calibration_size,
 )
+from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.intervals import (
     INTERVAL_METHODS,
     POINT_MODEL_METHODS,
@@ -253,6 +254,7 @@ def test_interval_methods_registry() -> None:
         "mondrian",
         "weighted",
         "normalized",
+        "gaussian",
         "cqr",
     )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
@@ -301,6 +303,16 @@ def test_interval_methods_registry() -> None:
     assert (normalized.scale_folds, normalized.scale_floor) == (None, 0.2)
     assert type(normalized.scale_estimator.steps[-1][1]).__name__ == "Ridge"
     assert normalized.alpha == normalized_config.intervals.alpha
+    assert interval_dependency("gaussian", normalized_config) is None
+    gaussian = make_interval_model("gaussian", normalized_config)
+    assert isinstance(gaussian, GaussianRegressor)
+    assert (
+        gaussian.get_params(deep=False).keys()
+        == normalized.get_params(deep=False).keys()
+    )
+    for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
+        assert getattr(gaussian, key) == getattr(normalized, key)
+    assert type(gaussian.estimator.steps[-1][1]).__name__ == "Ridge"
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
@@ -371,6 +383,7 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     )
     assert interval_dependency("conformal", config) is None
     assert interval_dependency("normalized", config) == "lightgbm is not installed"
+    assert interval_dependency("gaussian", config) == "lightgbm is not installed"
     with pytest.raises(ImportError, match="normalized"):
         make_interval_model("normalized", config)
 

@@ -4,15 +4,41 @@ The interval methods of :mod:`vgsales.models.conformal` and
 :mod:`vgsales.models.normalized` define a central interval and a point
 forecast, three quantiles of the sales of a release. A full predictive
 distribution of :math:`z = \log(1 + y)` gives every quantile and can be
-scored by the CRPS in closed form. With a point model :math:`\hat\mu` and
-the floored scale :math:`\hat s` of the normalized method, both fitted on
-the proper training set :math:`\mathcal{D}_1`, the predictive distribution
-is
+scored by the CRPS in closed form. With a point model :math:`\hat\mu` and a
+scale model :math:`\hat s`, both fitted on the proper training set
+:math:`\mathcal{D}_1`, the predictive distribution is
 
 .. math::
 
     z \mid x \sim N\left(\hat\mu(x), \hat\sigma(x)^2\right), \qquad
     \hat\sigma(x) = \hat c \, \hat s(x).
+
+Scale model
+-----------
+
+The residuals are modelled as :math:`z - \mu(x) = \sigma(x) \, \eta` with
+:math:`\eta` independent of :math:`x`. Then
+:math:`\log |z - \mu(x)| = \log \sigma(x) + \log |\eta|`, and a regression
+of the log absolute residuals on the features estimates :math:`\log
+\sigma(x)` up to the constant :math:`E \log |\eta|`, the two-step estimator
+of multiplicative heteroscedasticity of Harvey (1976). The residuals
+:math:`r_i` are cross-fitted over title folds as for the normalized method,
+raised to the floor :math:`c_0 \bar r` (``scale_floor`` times their mean)
+before the logarithm is taken, and
+
+.. math::
+
+    \hat s(x) = \max\left\{\exp \hat g(x), \; c_0 \bar r\right\},
+
+with :math:`\hat g` the scale model fitted on :math:`\log \max\{r_i, c_0
+\bar r\}`. On the log scale the fitted scale cannot fall to zero, which a
+linear model of the absolute residuals, as used by the normalized interval,
+can do; there a scale near the floor only narrows one interval, while here
+a single calibration row with such a scale and an ordinary residual would
+inflate the factor below.
+
+Calibration
+-----------
 
 The factor :math:`\hat c` is estimated on the calibration set
 :math:`\mathcal{D}_2` of the latest release years. With the standardized
@@ -26,13 +52,12 @@ with the mean held at :math:`\hat\mu` is
         \right)^{1/2},
 
 so that the standardized residuals of the calibration rows have unit mean
-square. The scale model estimates the conditional mean absolute deviation,
-which for a Gaussian equals :math:`\sigma \sqrt{2 / \pi}`; :math:`\hat c`
-therefore lies near :math:`\sqrt{\pi / 2} \approx 1.25` when the residuals
-are Gaussian and their spread on :math:`\mathcal{D}_2` matches that on
-:math:`\mathcal{D}_1`. Estimating it on the latest years corrects the
-overall level of the scale for a change in spread between the two sets,
-as the conformal quantile does for the normalized interval.
+square. It absorbs the constant :math:`\exp(-E \log |\eta|)`, which equals
+:math:`\exp\{(\gamma + \log 2) / 2\} \approx 1.89` for Gaussian
+:math:`\eta`, with :math:`\gamma` the Euler-Mascheroni constant, and
+corrects the overall level of the scale for a change in spread between
+:math:`\mathcal{D}_1` and the latest years, as the conformal quantile does
+for the normalized interval.
 
 The central :math:`(1 - \alpha)` interval is
 :math:`\hat\mu(x) \pm z_{1 - \alpha/2} \, \hat\sigma(x)`, with
@@ -48,6 +73,11 @@ On the original scale :math:`1 + y` is log-normal. Its median
 :math:`e^{\hat\mu(x)}` gives the point forecast :math:`e^{\hat\mu(x)} - 1`,
 as for the other interval methods; its mean is
 :math:`e^{\hat\mu(x) + \hat\sigma(x)^2 / 2}`.
+
+References
+----------
+Harvey, A. C. (1976). Estimating regression models with multiplicative
+heteroscedasticity. Econometrica, 44(3), 461-465.
 """
 
 from __future__ import annotations
@@ -68,9 +98,11 @@ class GaussianRegressor(NormalizedConformalRegressor):
     """Gaussian predictive distribution with a fitted, calibrated scale.
 
     Parameters are those of
-    :class:`vgsales.models.normalized.NormalizedConformalRegressor`; the
-    point and scale models are fitted in the same way, and the calibration
-    set sets the factor of the scale instead of a conformal quantile.
+    :class:`vgsales.models.normalized.NormalizedConformalRegressor`. The
+    point model and the residuals are obtained in the same way, the scale
+    model is fitted on the log of the floored absolute residuals, and the
+    calibration set sets the factor of the scale instead of a conformal
+    quantile.
 
     Attributes
     ----------
@@ -88,6 +120,12 @@ class GaussianRegressor(NormalizedConformalRegressor):
     conformal_quantile_ : float
         Conformal quantile of the :math:`|e_i|` at level :math:`1 - \\alpha`.
     """
+
+    def _scale_target(self, residuals: np.ndarray) -> np.ndarray:
+        return np.log(np.maximum(residuals, self.scale_floor_))
+
+    def _scale_from_prediction(self, prediction: np.ndarray) -> np.ndarray:
+        return np.exp(prediction)
 
     def _calibrate(self, X: pd.DataFrame) -> None:
         factor = float(np.sqrt(np.mean(self.scores_**2)))

@@ -217,15 +217,24 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         mean = float(residuals.mean())
         if not mean > 0.0:
             raise ValueError("the residuals of the point model are all zero")
-        self.scale_estimator_ = clone(self.scale_estimator).fit(X, residuals)
         self.mean_abs_residual_ = mean
         self.scale_floor_ = float(self.scale_floor) * mean
+        target = self._scale_target(residuals)
+        self.scale_estimator_ = clone(self.scale_estimator).fit(X, target)
+
+    def _scale_target(self, residuals: np.ndarray) -> np.ndarray:
+        """Target of the scale model; subclasses may transform the residuals."""
+        return residuals
+
+    def _scale_from_prediction(self, prediction: np.ndarray) -> np.ndarray:
+        """Inverse of :meth:`_scale_target` applied to the scale model's output."""
+        return prediction
 
     def predict_scale(self, X: pd.DataFrame) -> np.ndarray:
         """Floored scale :math:`\\hat\\sigma(x)` of each row of ``X``."""
         check_is_fitted(self, "scale_estimator_")
-        scale = np.asarray(self.scale_estimator_.predict(X), dtype=np.float64)
-        return np.maximum(scale, self.scale_floor_)
+        prediction = np.asarray(self.scale_estimator_.predict(X), dtype=np.float64)
+        return np.maximum(self._scale_from_prediction(prediction), self.scale_floor_)
 
     def _scores(self, X: pd.DataFrame, z: np.ndarray) -> np.ndarray:
         """Absolute residuals of the calibration rows divided by their scale."""

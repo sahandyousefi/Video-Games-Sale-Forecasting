@@ -84,22 +84,35 @@ def test_interval_is_the_central_gaussian_interval() -> None:
     np.testing.assert_allclose(std, model.scale_factor_ * model.predict_scale(X))
 
 
-def test_point_and_scale_models_match_the_normalized_method() -> None:
+def test_scale_model_is_fitted_on_log_absolute_residuals() -> None:
     X, z = make_frame()
-    gaussian = _model(alpha=0.1).fit(X, z)
-    normalized = NormalizedConformalRegressor(OnX(), GenreMean(), alpha=0.1).fit(X, z)
+    gaussian = _model(alpha=0.1, scale_folds=None).fit(X, z)
+    normalized = NormalizedConformalRegressor(
+        OnX(), GenreMean(), alpha=0.1, scale_folds=None
+    ).fit(X, z)
     np.testing.assert_allclose(gaussian.predict(X), normalized.predict(X))
-    np.testing.assert_allclose(gaussian.predict_scale(X), normalized.predict_scale(X))
-    np.testing.assert_allclose(gaussian.scores_, normalized.scores_)
-    assert gaussian.conformal_quantile_ == pytest.approx(normalized.quantile_)
+    proper = (X["release_year"] < 2008).to_numpy()
+    residuals = np.abs(z - gaussian.predict(X))[proper]
+    floor = gaussian.scale_floor_
+    assert floor == pytest.approx(gaussian.scale_floor * residuals.mean())
+    log_residuals = np.log(np.maximum(residuals, floor))
+    by_genre = pd.Series(log_residuals).groupby(X.loc[proper, "genre"].to_numpy())
+    rows = X.drop_duplicates("genre")
+    expected = np.exp(rows["genre"].map(by_genre.mean()).to_numpy())
+    np.testing.assert_allclose(gaussian.predict_scale(rows), expected)
+    # The normalized method keeps the absolute residuals as its scale target.
+    absolute = pd.Series(residuals).groupby(X.loc[proper, "genre"].to_numpy())
+    expected = rows["genre"].map(absolute.mean()).to_numpy()
+    np.testing.assert_allclose(normalized.predict_scale(rows), expected)
 
 
 def test_gaussian_noise_is_calibrated_within_groups() -> None:
     X, z = make_frame(seed=0)
     X_new, z_new = make_frame(n=8000, seed=1)
     model = _model(alpha=0.1).fit(X, z)
-    # The scale model targets the mean absolute deviation, sigma * sqrt(2 / pi).
-    assert model.scale_factor_ == pytest.approx(np.sqrt(np.pi / 2), rel=0.1)
+    # exp(E log |Z|) of a standard normal Z is exp(-(gamma + log 2) / 2).
+    expected = np.exp((np.euler_gamma + np.log(2.0)) / 2.0)
+    assert model.scale_factor_ == pytest.approx(expected, rel=0.1)
     mean, std = model.predict_distribution(X_new)
     pit = stats.norm.cdf(z_new, mean, std)
     for genre in NOISE:

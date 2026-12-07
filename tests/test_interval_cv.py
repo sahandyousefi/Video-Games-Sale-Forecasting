@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.linear_model import Ridge
 
@@ -11,12 +12,15 @@ from vgsales.dataset import prepare_dataset
 from vgsales.evaluation.cv import FOLD_KEYS
 from vgsales.evaluation.interval_cv import (
     CRPS_METRICS,
+    DISTRIBUTION_COLUMNS,
+    PIT_BINS,
     POINT_METRICS,
     PREDICTION_COLUMNS,
     IntervalCVResult,
     compare_intervals,
     cross_validate_intervals,
     crps3_metrics,
+    distribution_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -25,9 +29,10 @@ from vgsales.evaluation.intervals import (
     interval_metrics,
     interval_score,
 )
-from vgsales.evaluation.probabilistic import HISTOGRAM_COLUMNS
+from vgsales.evaluation.probabilistic import HISTOGRAM_COLUMNS, gaussian_crps
+from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, make_quantile_interval
-from vgsales.models.registry import is_available
+from vgsales.models.registry import is_available, make_model
 
 
 class MedianBand(RegressorMixin, BaseEstimator):
@@ -254,3 +259,82 @@ def test_quantile_intervals_on_the_folds(data, splitter) -> None:
     assert (frame["lower"] <= frame["upper"]).all()
     assert (frame["lower"] <= frame["y_pred"] + 1e-12).all()
     assert 0.0 < result.summary().loc["pooled", "coverage"] <= 1.0
+
+
+def _gaussian() -> GaussianRegressor:
+    config = load_config()
+    return GaussianRegressor(
+        make_model("ridge", config), make_model("ridge", config), alpha=0.1
+    )
+
+
+@pytest.fixture(scope="module")
+def gaussian_result(data, splitter) -> IntervalCVResult:
+    X, y = data
+    return cross_validate_intervals(_gaussian(), X, y, splitter, alpha=0.1)
+
+
+def test_predictive_distributions_are_scored_by_the_crps(
+    gaussian_result: IntervalCVResult, data, splitter
+) -> None:
+    result = gaussian_result
+    assert result.has_distribution
+    assert "crps_log" in result.metrics
+    assert "crps_log" not in result.point_metrics
+    frame = result.predictions
+    assert set(DISTRIBUTION_COLUMNS) <= set(frame.columns)
+    assert (frame["std_log"] > 0).all()
+    np.testing.assert_allclose(
+        np.log1p(frame["y_pred"]), frame["mean_log"], rtol=1e-9, atol=1e-12
+    )
+    z = np.log1p(frame["y_true"].to_numpy())
+    pooled = gaussian_crps(z, frame["mean_log"], frame["std_log"])
+    assert result.summary().loc["pooled", "crps_log"] == pytest.approx(pooled)
+    for k, rows in frame.groupby("fold"):
+        expected = gaussian_crps(
+            np.log1p(rows["y_true"]), rows["mean_log"], rows["std_log"]
+        )
+        assert result.per_fold.loc[k, "crps_log"] == pytest.approx(expected)
+    # The interval bounds are the Gaussian quantiles on the log scale.
+    upper = frame["mean_log"] + stats.norm.ppf(0.95) * frame["std_log"]
+    np.testing.assert_allclose(np.log1p(frame["upper"]), upper)
+    # Without the log1p scale the distribution is not scored.
+    X, y = data
+    identity = cross_validate_intervals(
+        _gaussian(), X, y, splitter, alpha=0.1, target_transform="identity"
+    )
+    assert not identity.has_distribution
+    assert "crps_log" not in identity.metrics
+
+
+def test_continuous_pit_of_the_predictive_distributions(
+    gaussian_result: IntervalCVResult, result: IntervalCVResult
+) -> None:
+    pit = gaussian_result.distribution_pit()
+    frame = gaussian_result.predictions
+    z = np.log1p(frame["y_true"].to_numpy())
+    np.testing.assert_allclose(
+        pit, stats.norm.cdf(z, frame["mean_log"], frame["std_log"])
+    )
+    histogram = gaussian_result.distribution_pit_histogram()
+    assert len(histogram) == PIT_BINS
+    assert histogram["count"].sum() == len(frame)
+    np.testing.assert_allclose(histogram["expected"], 0.1)
+    test = gaussian_result.distribution_pit_test()
+    assert test["statistic"] == pytest.approx(stats.kstest(pit, "uniform").statistic)
+    assert np.isnan(test["dof"])
+    assert not result.has_distribution
+    with pytest.raises(ValueError, match="no predictive distribution"):
+        result.distribution_pit()
+    assert distribution_pit_table({"band": result}) is None
+    table = distribution_pit_table(
+        {"band": result, "gaussian": gaussian_result}, n_bins=5
+    )
+    assert set(table["method"]) == {"gaussian"}
+    assert len(table) == 5
+    assert (table["statistic"] == test["statistic"]).all()
+    comparison = interval_comparison_table(
+        {"band": result, "gaussian": gaussian_result}
+    )
+    assert np.isnan(comparison.loc["band", "crps_log_pooled"])
+    assert comparison.loc["gaussian", "crps_log_pooled"] > 0
