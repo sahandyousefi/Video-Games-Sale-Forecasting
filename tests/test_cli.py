@@ -785,6 +785,38 @@ def test_intervals_score_the_gaussian_distribution(
     assert "| gaussian |" in section and "| conformal |" not in section
     assert "## Predictive scale" in markdown
     assert "- gaussian: Gaussian predictive distribution" in markdown
+    assert "fitted on the log of the absolute residuals" in markdown
+    assert "PIT shares on the quantile grid (20 bins, lowest first):" in out
+    assert len(gaussian["grid_pit"]["levels"]) == 19
+    assert gaussian["grid_pit"]["test"]["name"] == "chi_square"
+    assert gaussian["summary"]["pooled"]["crps_grid_log"] > 0
+    assert "## Quantile grid" in markdown
+    assert "CRPS grid log pooled" in markdown
+
+
+@pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
+def test_intervals_score_the_quantile_grid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fast = "{n_estimators: 60, early_stopping_rounds: 10}"
+    path = tmp_path / "grid.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 2\n  min_train_years: 5\n"
+        f"intervals:\n  alpha: 0.2\n  n_levels: 9\n  quantile_params: {fast}\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--methods", "quantile_grid", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    assert "PIT shares on the quantile grid (10 bins" in capsys.readouterr().out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    grid = record["methods"]["quantile_grid"]
+    assert grid["summary"]["pooled"]["crps_grid"] > 0
+    assert "crps_log" not in grid["summary"]["pooled"]
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "- quantile_grid: LightGBM quantile regression" in markdown
+    assert "(9 levels k / 10)" in markdown
 
 
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")

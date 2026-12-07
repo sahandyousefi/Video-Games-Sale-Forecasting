@@ -345,6 +345,18 @@ class QuantileGridRegressor(QuantileIntervalRegressor):
         index = grid_interval_index(self.n_levels, self.alpha)
         return tuple(float(t) for t in quantile_grid(self.n_levels)), index
 
+    def predict_quantile_grid(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Grid levels and the rearranged quantiles of each row.
+
+        Returns
+        -------
+        levels : numpy.ndarray of shape (n_levels,)
+            The grid levels.
+        quantiles : numpy.ndarray of shape (n_rows, n_levels)
+            Quantiles on the modelling scale, increasing within each row.
+        """
+        return np.asarray(self.levels_, dtype=np.float64), self.predict_quantiles(X)
+
 
 def make_quantile_interval(
     alpha: float = 0.1, config: FeatureConfig | None = None, **params: Any

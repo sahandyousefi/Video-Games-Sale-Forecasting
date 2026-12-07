@@ -328,6 +328,7 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.scale_folds == 3
     assert cfg.intervals.scale_floor == pytest.approx(0.05)
     assert cfg.intervals.bundle_method == "conformal"
+    assert cfg.intervals.n_levels == 19
     mondrian = config_from_dict({"intervals": {"bundle_method": "mondrian"}})
     assert mondrian.intervals.bundle_method == "mondrian"
     in_sample = config_from_dict({"intervals": {"scale_folds": None}})
@@ -379,6 +380,8 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"scale_floor": 0}}, ValueError),
         ({"intervals": {"scale_floor": 1.5}}, ValueError),
         ({"intervals": {"scale_floor": "0.1"}}, TypeError),
+        ({"intervals": {"n_levels": 0}}, ValueError),
+        ({"intervals": {"n_levels": 19.0}}, TypeError),
     ],
 )
 def test_invalid_interval_section(raw: dict, error: type) -> None:

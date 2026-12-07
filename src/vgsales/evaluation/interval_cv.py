@@ -56,6 +56,20 @@ one-sample Kolmogorov-Smirnov test
 (:meth:`IntervalCVResult.distribution_pit_histogram`). The distribution is
 only scored when the model is fitted on the ``log1p`` scale.
 
+Quantile grid models (:class:`vgsales.models.quantile.QuantileGridRegressor`)
+give the quantiles :math:`q_{ik}` at the levels :math:`\tau_k = k / (K + 1)`
+and are scored by :math:`\mathrm{CRPS}_K` on that grid, on the ``log1p``
+scale and in millions of units (``crps_grid_log``, ``crps_grid``). Gaussian
+distributions are scored on the same grid through their quantiles
+:math:`\hat\mu_i + \hat\sigma_i \Phi^{-1}(\tau_k)`, so that the two kinds
+of distribution are compared on equal terms. Quantiles below zero sales
+are raised to zero, as the interval bounds are. The grid quantiles also give
+the binned PIT of :mod:`vgsales.evaluation.probabilistic`, with
+:math:`K + 1` bins of expected share :math:`1 / (K + 1)` and the chi-square
+test (:meth:`IntervalCVResult.grid_pit_histogram`). The pooled
+:math:`\mathrm{CRPS}_K` is the mean of the fold values weighted by the
+number of validation rows, which equals the mean over all rows.
+
 Interval models that expose ``interval_diagnostics(X)``, such as
 :class:`vgsales.models.weighted_conformal.WeightedConformalRegressor`, are
 asked for it with the validation rows of each fold as the forecast batch.
@@ -75,6 +89,7 @@ from typing import Final
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
+from scipy import stats
 from sklearn.base import BaseEstimator
 from sklearn.compose import TransformedTargetRegressor
 
@@ -94,8 +109,11 @@ from vgsales.evaluation.probabilistic import (
     gaussian_crps,
     gaussian_pit,
     ks_uniformity,
+    pit_bin_histogram,
     pit_histogram,
     quantile_crps_metrics,
+    quantile_grid,
+    quantile_pit_bins,
     quantile_pit_histogram,
 )
 from vgsales.models.quantile import interval_levels, predict_sales_interval
@@ -104,6 +122,8 @@ POINT_METRICS: Final = ("rmsle", "mae_log")
 CRPS_METRICS: Final = ("crps3_log", "crps3")
 DISTRIBUTION_METRICS: Final = ("crps_log",)
 DISTRIBUTION_COLUMNS: Final = ("mean_log", "std_log")
+GRID_METRICS: Final = ("crps_grid_log", "crps_grid")
+GRID_BIN_COLUMN: Final = "pit_bin"
 PIT_BINS: Final = 10
 PRIMARY_INTERVAL_METRIC: Final = "interval_score_log"
 PREDICTION_COLUMNS: Final = (FOLD_COLUMN, "y_true", "y_pred", "lower", "upper")
@@ -133,6 +153,10 @@ class IntervalCVResult:
     diagnostics : tuple of str
         Names of the diagnostic columns of ``per_fold`` reported by the
         interval model, empty when it reports none.
+    grid_levels : tuple of float
+        Levels of the quantile grid on which the predictive distribution is
+        scored, empty when it is not. The predictions then hold the PIT bin
+        of every row (:data:`GRID_BIN_COLUMN`).
     """
 
     per_fold: pd.DataFrame
@@ -140,12 +164,40 @@ class IntervalCVResult:
     alpha: float
     metrics: tuple[str, ...]
     diagnostics: tuple[str, ...] = ()
+    grid_levels: tuple[float, ...] = ()
 
     @property
     def point_metrics(self) -> tuple[str, ...]:
         """Names of the point metric columns."""
-        distributional = (*INTERVAL_METRICS, *CRPS_METRICS, *DISTRIBUTION_METRICS)
+        distributional = (
+            *INTERVAL_METRICS,
+            *CRPS_METRICS,
+            *DISTRIBUTION_METRICS,
+            *GRID_METRICS,
+        )
         return tuple(m for m in self.metrics if m not in distributional)
+
+    @property
+    def has_grid(self) -> bool:
+        """Whether the distribution is scored on a quantile grid."""
+        return bool(self.grid_levels) and GRID_BIN_COLUMN in self.predictions
+
+    def grid_pit_histogram(self) -> pd.DataFrame:
+        """Binned PIT of the pooled out-of-fold rows on the quantile grid.
+
+        Raises
+        ------
+        ValueError
+            If the distribution was not scored on a grid.
+        """
+        if not self.has_grid:
+            raise ValueError("the results hold no quantile grid")
+        bins = self.predictions[GRID_BIN_COLUMN].to_numpy(dtype=np.int64)
+        return pit_bin_histogram(bins, self.grid_levels)
+
+    def grid_pit_test(self) -> dict[str, float]:
+        """Chi-square test of :meth:`grid_pit_histogram` against equal shares."""
+        return chi_square_uniformity(self.grid_pit_histogram())
 
     @property
     def has_distribution(self) -> bool:
@@ -198,6 +250,12 @@ class IntervalCVResult:
             scores["crps_log"] = gaussian_crps(
                 z_true, frame["mean_log"], frame["std_log"]
             )
+        if set(GRID_METRICS) <= set(self.metrics):
+            # Fold values are row means, so the row-weighted mean pools them.
+            weights = self.per_fold["n_val"].to_numpy(dtype=np.float64)
+            for metric in GRID_METRICS:
+                values = self.per_fold[metric].to_numpy(dtype=np.float64)
+                scores[metric] = float(np.average(values, weights=weights))
         if self.point_metrics:
             scores.update(
                 regression_metrics(frame["y_true"], frame["y_pred"], self.point_metrics)
@@ -363,6 +421,82 @@ def predict_log_distribution(
     return np.asarray(mean, dtype=np.float64), np.asarray(std, dtype=np.float64)
 
 
+def predict_log_grid(
+    model: BaseEstimator, X: pd.DataFrame, levels: ArrayLike | None = None
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return quantiles of the predictive distribution on a grid, if any.
+
+    Parameters
+    ----------
+    model : estimator
+        Fitted interval model, bare or wrapped by
+        :func:`vgsales.models.target.with_target_transform`.
+    X : pandas.DataFrame
+        Forecast rows.
+    levels : array-like of float, optional
+        Grid levels. A quantile grid model must predict at these levels;
+        a Gaussian distribution is evaluated at them. When None, the grid
+        of a quantile grid model is used and a Gaussian is not evaluated.
+
+    Returns
+    -------
+    tuple of numpy.ndarray or None
+        The levels and the quantiles of every row on the modelling scale,
+        or None when the model gives no distribution on the grid.
+
+    Raises
+    ------
+    ValueError
+        If a quantile grid model predicts at levels other than ``levels``.
+    """
+    inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
+    method = getattr(inner, "predict_quantile_grid", None)
+    if method is not None:
+        own, quantiles = method(X)
+        own = np.asarray(own, dtype=np.float64)
+        if levels is not None and not (
+            own.shape == np.shape(levels) and np.allclose(own, levels)
+        ):
+            raise ValueError(
+                f"the model predicts {own.size} quantile levels, which differ "
+                f"from the {np.size(levels)} levels of the scoring grid"
+            )
+        return own, np.asarray(quantiles, dtype=np.float64)
+    if levels is None:
+        return None
+    distribution = predict_log_distribution(model, X)
+    if distribution is None:
+        return None
+    tau = np.asarray(levels, dtype=np.float64)
+    mean, std = distribution
+    return tau, mean[:, None] + std[:, None] * stats.norm.ppf(tau)[None, :]
+
+
+def _distribution_scores(
+    model: BaseEstimator,
+    X: pd.DataFrame,
+    y_true: np.ndarray,
+    levels: np.ndarray | None,
+) -> tuple[dict[str, float], dict[str, np.ndarray], tuple[float, ...]]:
+    """Scores and prediction columns of the predictive distribution of a fold."""
+    scores, columns = {}, {}
+    distribution = predict_log_distribution(model, X)
+    if distribution is not None:
+        mean, std = distribution
+        scores["crps_log"] = gaussian_crps(np.log1p(y_true), mean, std)
+        columns.update(zip(DISTRIBUTION_COLUMNS, distribution, strict=True))
+    grid = predict_log_grid(model, X, levels)
+    if grid is None:
+        return scores, columns, ()
+    tau, quantiles = grid
+    # Quantiles below zero sales are raised to zero, as the interval bounds are.
+    quantiles = np.maximum(quantiles, 0.0)
+    crps = quantile_crps_metrics(y_true, np.expm1(quantiles), tau)
+    scores.update(zip(GRID_METRICS, crps.values(), strict=True))
+    columns[GRID_BIN_COLUMN] = quantile_pit_bins(np.log1p(y_true), quantiles, tau)
+    return scores, columns, tuple(float(t) for t in tau)
+
+
 def _score_fold(
     y_true: np.ndarray,
     y_pred: np.ndarray,
@@ -388,6 +522,7 @@ def cross_validate_intervals(
     groups: ArrayLike | None = None,
     target_transform: str = "log1p",
     point_metrics: tuple[str, ...] = POINT_METRICS,
+    n_levels: int | None = None,
 ) -> IntervalCVResult:
     """Evaluate the prediction intervals of a model on release-year folds.
 
@@ -413,6 +548,10 @@ def cross_validate_intervals(
     point_metrics : tuple of str, optional
         Point metrics of the prediction, from
         :data:`vgsales.evaluation.metrics.METRIC_NAMES`.
+    n_levels : int, optional
+        Number :math:`K` of levels :math:`k / (K + 1)` of the grid on which
+        predictive distributions are scored. When None, only quantile grid
+        models are scored on their own grid.
 
     Returns
     -------
@@ -426,7 +565,8 @@ def cross_validate_intervals(
         estimator does not predict intervals.
     ValueError
         If ``alpha`` is invalid or differs from the estimator's, ``y`` is
-        not aligned with ``X`` or the validation blocks overlap.
+        not aligned with ``X``, the validation blocks overlap or a quantile
+        grid model predicts at other levels than the scoring grid.
     """
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a pandas DataFrame")
@@ -435,9 +575,11 @@ def cross_validate_intervals(
     target = check_target(y, len(X))
     folds = resolve_folds(cv, X, groups)
     point_metrics = tuple(point_metrics)
+    levels = None if n_levels is None else quantile_grid(n_levels)
+    scored = target_transform == "log1p"
 
     rows, predictions, diagnostics = [], [], {}
-    distributional = False
+    distributional, grid_levels = False, ()
     for k, fold in enumerate(folds):
         model, elapsed = fit_fold_model(estimator, X, target, fold, target_transform)
         X_val = X.iloc[fold.val_idx]
@@ -446,14 +588,13 @@ def cross_validate_intervals(
         lower, upper = predict_sales_interval(model, X_val)
         scores = _score_fold(y_true, y_pred, lower, upper, alpha, point_metrics)
         columns = {"y_true": y_true, "y_pred": y_pred, "lower": lower, "upper": upper}
-        distribution = None
-        if target_transform == "log1p":
-            distribution = predict_log_distribution(model, X_val)
-        if distribution is not None:
-            distributional = True
-            mean, std = distribution
-            scores["crps_log"] = gaussian_crps(np.log1p(y_true), mean, std)
-            columns.update(zip(DISTRIBUTION_COLUMNS, distribution, strict=True))
+        if scored:
+            extra_scores, extra_columns, grid_levels = _distribution_scores(
+                model, X_val, y_true, levels
+            )
+            distributional = distributional or "crps_log" in extra_scores
+            scores.update(extra_scores)
+            columns.update(extra_columns)
         extra = fold_diagnostics(model, X_val)
         diagnostics.update(dict.fromkeys(extra))
         rows.append({"fit_seconds": elapsed, **scores, **extra})
@@ -462,13 +603,17 @@ def cross_validate_intervals(
         )
 
     per_fold = pd.concat([describe_folds(folds), pd.DataFrame(rows)], axis=1)
-    extra_metrics = DISTRIBUTION_METRICS if distributional else ()
+    extra_metrics = (
+        *(DISTRIBUTION_METRICS if distributional else ()),
+        *(GRID_METRICS if grid_levels else ()),
+    )
     return IntervalCVResult(
         per_fold=per_fold,
         predictions=pd.concat(predictions),
         alpha=alpha,
         metrics=(*INTERVAL_METRICS, *CRPS_METRICS, *extra_metrics, *point_metrics),
         diagnostics=tuple(diagnostics),
+        grid_levels=grid_levels,
     )
 
 
@@ -482,6 +627,7 @@ def compare_intervals(
     groups: ArrayLike | None = None,
     target_transform: str = "log1p",
     point_metrics: tuple[str, ...] = POINT_METRICS,
+    n_levels: int | None = None,
 ) -> dict[str, IntervalCVResult]:
     """Cross-validate several interval models on one set of folds.
 
@@ -489,7 +635,7 @@ def compare_intervals(
     ----------
     estimators : mapping of str to estimator
         Unfitted interval models keyed by method name.
-    X, y, cv, alpha, groups, target_transform, point_metrics
+    X, y, cv, alpha, groups, target_transform, point_metrics, n_levels
         As in :func:`cross_validate_intervals`.
 
     Returns
@@ -518,6 +664,7 @@ def compare_intervals(
             alpha=alpha,
             target_transform=target_transform,
             point_metrics=point_metrics,
+            n_levels=n_levels,
         )
     return results
 
@@ -613,6 +760,39 @@ def distribution_pit_table(
             continue
         histogram = result.distribution_pit_histogram(n_bins)
         frame = histogram.assign(**result.distribution_pit_test())
+        frame.insert(0, "method", name)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True) if frames else None
+
+
+def grid_pit_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame | None:
+    """Stack the binned PIT histograms of the methods scored on a grid.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        As for :func:`pit_table`, with one row per grid bin, or None when no
+        method is scored on a grid.
+
+    Raises
+    ------
+    ValueError
+        If the methods are scored on different grids.
+    """
+    grids = {r.grid_levels for r in results.values() if r.has_grid}
+    if len(grids) > 1:
+        raise ValueError("the methods are scored on different quantile grids")
+    frames = []
+    for name, result in results.items():
+        if not result.has_grid:
+            continue
+        histogram = result.grid_pit_histogram()
+        frame = histogram.assign(**chi_square_uniformity(histogram))
         frame.insert(0, "method", name)
         frames.append(frame)
     return pd.concat(frames, ignore_index=True) if frames else None

@@ -13,6 +13,8 @@ from vgsales.evaluation.cv import FOLD_KEYS
 from vgsales.evaluation.interval_cv import (
     CRPS_METRICS,
     DISTRIBUTION_COLUMNS,
+    GRID_BIN_COLUMN,
+    GRID_METRICS,
     PIT_BINS,
     POINT_METRICS,
     PREDICTION_COLUMNS,
@@ -21,6 +23,7 @@ from vgsales.evaluation.interval_cv import (
     cross_validate_intervals,
     crps3_metrics,
     distribution_pit_table,
+    grid_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -29,7 +32,13 @@ from vgsales.evaluation.intervals import (
     interval_metrics,
     interval_score,
 )
-from vgsales.evaluation.probabilistic import HISTOGRAM_COLUMNS, gaussian_crps
+from vgsales.evaluation.probabilistic import (
+    HISTOGRAM_COLUMNS,
+    gaussian_crps,
+    quantile_crps,
+    quantile_grid,
+    quantile_pit_bins,
+)
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, make_quantile_interval
 from vgsales.models.registry import is_available, make_model
@@ -52,6 +61,29 @@ class MedianBand(RegressorMixin, BaseEstimator):
     def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         center = self.predict(X)
         return center - self.half_width, center + self.half_width
+
+
+class GridMarginal(RegressorMixin, BaseEstimator):
+    """Training quantiles on a grid, the same for every row."""
+
+    def __init__(self, alpha: float = 0.2, n_levels: int = 9) -> None:
+        self.alpha = alpha
+        self.n_levels = n_levels
+
+    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "GridMarginal":
+        self.levels_ = quantile_grid(self.n_levels)
+        self.quantiles_ = np.quantile(y, self.levels_)
+        return self
+
+    def predict_quantile_grid(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        return self.levels_, np.tile(self.quantiles_, (len(X), 1))
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return self.predict_quantile_grid(X)[1][:, self.n_levels // 2]
+
+    def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        quantiles = self.predict_quantile_grid(X)[1]
+        return quantiles[:, 0], quantiles[:, -1]
 
 
 @pytest.fixture(scope="module")
@@ -338,3 +370,69 @@ def test_continuous_pit_of_the_predictive_distributions(
     )
     assert np.isnan(comparison.loc["band", "crps_log_pooled"])
     assert comparison.loc["gaussian", "crps_log_pooled"] > 0
+
+
+def test_grid_models_are_scored_on_their_own_grid(data, splitter) -> None:
+    X, y = data
+    result = cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2)
+    assert result.has_grid
+    np.testing.assert_allclose(result.grid_levels, quantile_grid(9))
+    assert set(GRID_METRICS) <= set(result.metrics)
+    assert "crps_log" not in result.metrics
+    assert not set(GRID_METRICS) & set(result.point_metrics)
+    frame = result.predictions
+    levels = np.asarray(result.grid_levels)
+    rows = []
+    for k, fold in enumerate(splitter.folds(X)):
+        z_train = np.log1p(y[fold.train_idx])
+        quantiles = np.tile(np.quantile(z_train, levels), (fold.val_idx.size, 1))
+        z_val = np.log1p(y[fold.val_idx])
+        expected = quantile_crps(z_val, quantiles, levels)
+        assert result.per_fold.loc[k, "crps_grid_log"] == pytest.approx(expected)
+        bins = quantile_pit_bins(z_val, quantiles, levels)
+        np.testing.assert_array_equal(frame.loc[frame["fold"] == k, "pit_bin"], bins)
+        rows.append(expected * fold.val_idx.size)
+    pooled = result.summary().loc["pooled", "crps_grid_log"]
+    assert pooled == pytest.approx(sum(rows) / len(frame))
+    histogram = result.grid_pit_histogram()
+    assert len(histogram) == 10
+    np.testing.assert_allclose(histogram["expected"], 0.1)
+    assert histogram["count"].sum() == len(frame)
+    assert result.grid_pit_test()["dof"] == 9
+    with pytest.raises(ValueError, match="differ"):
+        cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2, n_levels=19)
+
+
+def test_gaussian_distributions_are_scored_on_the_requested_grid(
+    gaussian_result: IntervalCVResult, data, splitter
+) -> None:
+    assert not gaussian_result.has_grid
+    assert not set(GRID_METRICS) & set(gaussian_result.metrics)
+    X, y = data
+    result = cross_validate_intervals(
+        _gaussian(), X, y, splitter, alpha=0.1, n_levels=19
+    )
+    assert result.has_grid and result.has_distribution
+    frame = result.predictions
+    levels = quantile_grid(19)
+    mean = frame["mean_log"].to_numpy()[:, None]
+    std = frame["std_log"].to_numpy()[:, None]
+    # Quantiles below zero sales are raised to zero before scoring.
+    quantiles = np.maximum(mean + std * stats.norm.ppf(levels), 0.0)
+    z = np.log1p(frame["y_true"].to_numpy())
+    pooled = result.summary().loc["pooled", "crps_grid_log"]
+    assert pooled == pytest.approx(quantile_crps(z, quantiles, levels))
+    np.testing.assert_array_equal(
+        frame[GRID_BIN_COLUMN], quantile_pit_bins(z, quantiles, levels)
+    )
+    # On a fine grid the grid score approaches the closed-form CRPS.
+    closed = result.summary().loc["pooled", "crps_log"]
+    assert pooled == pytest.approx(closed, rel=0.1)
+    band = cross_validate_intervals(MedianBand(), X, y, splitter, alpha=0.1)
+    assert grid_pit_table({"band": band}) is None
+    table = grid_pit_table({"band": band, "gaussian": result})
+    assert set(table["method"]) == {"gaussian"}
+    assert len(table) == 20
+    coarse = cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2)
+    with pytest.raises(ValueError, match="different quantile grids"):
+        grid_pit_table({"gaussian": result, "grid": coarse})

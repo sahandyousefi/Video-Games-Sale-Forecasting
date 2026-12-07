@@ -28,6 +28,9 @@ all methods can be cross-validated on identical folds by
   (:mod:`vgsales.models.gaussian`). Its interval is the central Gaussian
   interval, and the full distribution is scored by
   :func:`vgsales.evaluation.interval_cv.cross_validate_intervals`.
+- ``quantile_grid``: LightGBM quantile regression at the ``intervals.n_levels``
+  levels :math:`k / (K + 1)`, whose quantiles describe the predictive
+  distribution and include the median and the bounds of the interval.
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -50,7 +53,7 @@ from vgsales.models.conformal import (
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
-from vgsales.models.quantile import make_quantile_interval
+from vgsales.models.quantile import make_quantile_grid, make_quantile_interval
 from vgsales.models.registry import make_model, missing_dependency
 from vgsales.models.weighted_conformal import (
     WeightedConformalRegressor,
@@ -64,6 +67,7 @@ INTERVAL_METHODS: Final = (
     "weighted",
     "normalized",
     "gaussian",
+    "quantile_grid",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
@@ -83,9 +87,12 @@ METHOD_SUMMARIES: Final = {
     "is proportional to a fitted model of the absolute residual, calibrated on "
     "the latest training years",
     "gaussian": "Gaussian predictive distribution of log(1 + sales) around the "
-    "point model, with a standard deviation proportional to a fitted model of "
-    "the absolute residual and its factor estimated on the latest training "
-    "years",
+    "point model, with a standard deviation proportional to the exponential of "
+    "a fitted model of the log absolute residual and its factor estimated on "
+    "the latest training years",
+    "quantile_grid": "LightGBM quantile regression on an equally spaced grid "
+    "of levels, rearranged, with the median and the interval read from the "
+    "grid, fitted on all training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -228,6 +235,10 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             scale_floor=settings.scale_floor,
         )
     params = {"random_state": config.seed, **settings.quantile_params}
+    if method == "quantile_grid":
+        return make_quantile_grid(
+            settings.n_levels, settings.alpha, config.features, **params
+        )
     quantile = make_quantile_interval(settings.alpha, config.features, **params)
     if method == "quantile":
         return quantile

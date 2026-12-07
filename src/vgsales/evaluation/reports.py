@@ -63,6 +63,7 @@ from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
 from vgsales.evaluation.interval_cv import (
     IntervalCVResult,
     distribution_pit_table,
+    grid_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -1569,6 +1570,8 @@ _INTERVAL_COLUMNS = (
     ("crps3_log", "CRPS3 log"),
     ("crps3", "CRPS3"),
     ("crps_log", "CRPS log"),
+    ("crps_grid_log", "CRPS grid log"),
+    ("crps_grid", "CRPS grid"),
     ("rmsle", "RMSLE"),
 )
 
@@ -1757,12 +1760,17 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 if folds
                 else "in-sample absolute residuals"
             )
+            if method == "gaussian":
+                residuals = f"the log of the {residuals}"
             summary += (
                 f" (point model: {settings['point_model']}; scale model: "
                 f"{settings.get('scale_model')}, fitted on {residuals}; scale "
                 f"floored at {settings.get('scale_floor')} times the mean "
                 "absolute residual)"
             )
+        if method == "quantile_grid" and settings.get("n_levels"):
+            n_levels = settings["n_levels"]
+            summary += f" ({n_levels} levels k / {n_levels + 1})"
         if method == "weighted" and settings.get("point_model"):
             columns = ", ".join(
                 [
@@ -1931,6 +1939,7 @@ def interval_markdown(
             "treats rows as independent, so the p-value is approximate.",
             markdown_table(_pit_markdown(summary, "KS statistic", "{:.3f}")),
         ]
+    sections += _grid_section(results)
     for heading, text, rows in diagnostic_sections(results):
         sections += [f"## {heading}", *([text] if text else [])]
         sections.append(_diagnostic_markdown(rows))
@@ -1959,6 +1968,39 @@ def interval_markdown(
             f"![Coverage by release year and genre]({figure})",
         ]
     return "\n\n".join(sections) + "\n"
+
+
+def _grid_section(results: Mapping[str, IntervalCVResult]) -> list[str]:
+    table = grid_pit_table(results)
+    if table is None:
+        return []
+    n_levels = len(next(r.grid_levels for r in results.values() if r.has_grid))
+    summary = pit_summary(table)
+    # Grid bins are narrow, so shares are given in percent and bins by number.
+    shares = summary.iloc[:, :-2] * 100.0
+    out = pd.DataFrame(index=summary.index)
+    for k, column in enumerate(shares.columns, start=1):
+        out[str(k)] = [f"{v:.1f}" for v in shares[column]]
+    out["Chi-square"] = [
+        "" if np.isnan(v) else f"{v:.1f}" for v in summary["chi_square"]
+    ]
+    out["p-value"] = ["" if np.isnan(v) else f"{v:.3g}" for v in summary["p_value"]]
+    out = out.rename(index={"expected": "Expected"})
+    return [
+        "## Quantile grid",
+        f"Predictive distributions are also scored on the grid of {n_levels} "
+        f"levels k / {n_levels + 1}: by the mean pinball loss over the grid, "
+        "which approximates the CRPS (CRPS grid, on the log(1 + sales) scale "
+        "and in millions of units), and by the PIT binned between consecutive "
+        "grid quantiles. Quantile regression on the grid is scored on its own "
+        "quantiles and the Gaussian distributions on theirs, so the CRPS grid "
+        "columns compare the two on equal terms. The table gives the share of "
+        f"observations, in percent, in each of the {n_levels + 1} bins, "
+        "numbered from the lowest; under calibration every bin holds "
+        f"{100 / (n_levels + 1):.1f} percent. Pearson's chi-square statistic "
+        f"has {n_levels} degrees of freedom and treats rows as independent.",
+        markdown_table(out),
+    ]
 
 
 def interval_record(
@@ -1991,6 +2033,12 @@ def interval_record(
                     "name": "kolmogorov_smirnov",
                     **result.distribution_pit_test(),
                 },
+            }
+        if result.has_grid:
+            methods[name]["grid_pit"] = {
+                "levels": list(result.grid_levels),
+                "histogram": result.grid_pit_histogram().to_dict(orient="records"),
+                "test": {"name": "chi_square", **result.grid_pit_test()},
             }
     record = {
         "metadata": dict(metadata or {}),

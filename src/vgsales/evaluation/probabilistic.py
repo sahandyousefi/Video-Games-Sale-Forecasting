@@ -302,9 +302,39 @@ def quantile_pit_histogram(
         expected under calibration.
     """
     tau = _check_levels(levels)
-    bins = quantile_pit_bins(y_true, quantiles, tau)
+    return pit_bin_histogram(quantile_pit_bins(y_true, quantiles, tau), tau)
+
+
+def pit_bin_histogram(bins: ArrayLike, levels: ArrayLike) -> pd.DataFrame:
+    """PIT histogram from the bin indices of :func:`quantile_pit_bins`.
+
+    Parameters
+    ----------
+    bins : array-like of int
+        Bin of each outcome, in ``0..n_levels``.
+    levels : array-like of shape (n_levels,)
+        Strictly increasing quantile levels in (0, 1) that bound the bins.
+
+    Returns
+    -------
+    pandas.DataFrame
+        As for :func:`quantile_pit_histogram`.
+
+    Raises
+    ------
+    ValueError
+        If ``bins`` is empty or holds an index outside ``0..n_levels``.
+    """
+    tau = _check_levels(levels)
+    index = np.asarray(bins)
+    if index.ndim != 1 or index.size == 0:
+        raise ValueError("bins must be a non-empty one-dimensional array")
+    if not np.issubdtype(index.dtype, np.integer):
+        raise ValueError("bins must hold integers")
+    if ((index < 0) | (index > tau.size)).any():
+        raise ValueError(f"bins must lie in 0..{tau.size}")
     edges = np.concatenate([[0.0], tau, [1.0]])
-    counts = np.bincount(bins, minlength=edges.size - 1).astype(np.float64)
+    counts = np.bincount(index, minlength=edges.size - 1).astype(np.float64)
     return _histogram(counts, edges, np.diff(edges))
 
 

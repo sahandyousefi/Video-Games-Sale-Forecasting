@@ -13,6 +13,7 @@ from vgsales.evaluation.probabilistic import (
     gaussian_crps,
     gaussian_pit,
     ks_uniformity,
+    pit_bin_histogram,
     pit_histogram,
     quantile_crps,
     quantile_crps_metrics,
@@ -122,6 +123,22 @@ def test_quantile_pit_histogram_expected_shares() -> None:
     np.testing.assert_allclose(table["lower"], [0.0, 0.1, 0.5, 0.9])
     np.testing.assert_array_equal(table["count"], [1, 1, 1, 1])
     assert table["share"].sum() == pytest.approx(1.0)
+
+
+def test_bin_histogram_matches_the_quantile_histogram() -> None:
+    rng = np.random.default_rng(4)
+    levels = quantile_grid(9)
+    quantiles = _gaussian_quantiles(rng.normal(size=300), 1.0, levels)
+    y = rng.normal(size=300)
+    bins = quantile_pit_bins(y, quantiles, levels)
+    expected = quantile_pit_histogram(y, quantiles, levels)
+    pd.testing.assert_frame_equal(pit_bin_histogram(bins, levels), expected)
+    with pytest.raises(ValueError, match=r"0\.\.9"):
+        pit_bin_histogram([0, 10], levels)
+    with pytest.raises(ValueError, match="integers"):
+        pit_bin_histogram([0.0, 1.0], levels)
+    with pytest.raises(ValueError, match="non-empty"):
+        pit_bin_histogram([], levels)
 
 
 def test_quantile_bins_are_the_same_on_both_scales() -> None:

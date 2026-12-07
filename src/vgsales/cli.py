@@ -169,6 +169,7 @@ from vgsales.evaluation.cv import compare_models, comparison_table
 from vgsales.evaluation.interval_cv import (
     compare_intervals,
     distribution_pit_table,
+    grid_pit_table,
     interval_comparison_table,
     pit_table,
 )
@@ -279,6 +280,7 @@ INTERVAL_SUMMARY = (
     "interval_score",
     "crps3_log",
     "crps_log",
+    "crps_grid_log",
     "rmsle",
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
@@ -1012,7 +1014,13 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
     alpha = config.intervals.alpha
     results = compare_intervals(
-        models, X, y, cv, alpha=alpha, target_transform=config.target.transform
+        models,
+        X,
+        y,
+        cv,
+        alpha=alpha,
+        target_transform=config.target.transform,
+        n_levels=config.intervals.n_levels,
     )
     folds = next(iter(results.values())).per_fold
     print("\nfolds:")
@@ -1038,6 +1046,11 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         summary = pit_summary(distribution, statistic="ks")
         print("\ncontinuous PIT shares of the predictive distributions:")
         print(summary.to_string(float_format="{:.3f}".format))
+    grid = grid_pit_table(results)
+    if grid is not None:
+        n_bins = config.intervals.n_levels + 1
+        print(f"\nPIT shares on the quantile grid ({n_bins} bins, lowest first):")
+        print(pit_summary(grid).T.to_string(float_format="{:.3f}".format))
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))

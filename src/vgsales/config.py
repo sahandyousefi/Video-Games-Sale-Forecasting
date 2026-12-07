@@ -717,7 +717,11 @@ class IntervalConfig:
     ``scale_floor`` times their mean. The Gaussian predictive distribution
     uses the same point model, scale model and settings, with the scale
     model fitted on the log of the floored absolute residuals and its factor
-    estimated on the calibration years. ``bundle_method``, one of
+    estimated on the calibration years. Predictive distributions, of the
+    Gaussian method and of LightGBM quantile regression on a grid, are
+    scored on the grid of ``n_levels`` levels :math:`k / (n + 1)`; the
+    quantile grid must contain the median and the bounds of the interval,
+    which is checked when the method is built. ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
     above.
@@ -745,6 +749,7 @@ class IntervalConfig:
     scale_model: str = "ridge"
     scale_folds: int | None = 3
     scale_floor: float = 0.05
+    n_levels: int = 19
     bundle_method: str = "conformal"
 
     def __post_init__(self) -> None:
@@ -770,6 +775,7 @@ class IntervalConfig:
         if not isinstance(self.point_model, str) or not self.point_model:
             raise TypeError("intervals.point_model must be a model name")
         _require_int("intervals.calibration_years", self.calibration_years, 1)
+        _require_int("intervals.n_levels", self.n_levels, 1)
         alpha = self.alpha
         if isinstance(alpha, bool) or not isinstance(alpha, int | float):
             raise TypeError(f"intervals.alpha must be a number, got {alpha!r}")

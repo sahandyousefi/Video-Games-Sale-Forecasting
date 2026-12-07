@@ -28,7 +28,11 @@ from vgsales.models.intervals import (
 )
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
-from vgsales.models.quantile import QuantileIntervalRegressor, predict_sales_interval
+from vgsales.models.quantile import (
+    QuantileGridRegressor,
+    QuantileIntervalRegressor,
+    predict_sales_interval,
+)
 from vgsales.models.registry import is_available
 from vgsales.models.target import with_target_transform
 from vgsales.models.weighted_conformal import WeightedConformalRegressor
@@ -255,6 +259,7 @@ def test_interval_methods_registry() -> None:
         "weighted",
         "normalized",
         "gaussian",
+        "quantile_grid",
         "cqr",
     )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
@@ -325,8 +330,17 @@ def test_interval_methods_registry() -> None:
         assert isinstance(cqr.estimator, QuantileIntervalRegressor)
         assert cqr.estimator.get_params() == quantile.get_params()
         assert cqr.calibration_years == config.intervals.calibration_years
+        grid = make_interval_model("quantile_grid", config)
+        assert isinstance(grid, QuantileGridRegressor)
+        assert (grid.n_levels, grid.alpha) == (19, config.intervals.alpha)
+        assert grid.random_state == config.seed
+        coarse = config_from_dict({"intervals": {"n_levels": 9, "alpha": 0.2}})
+        assert make_interval_model("quantile_grid", coarse).n_levels == 9
+        mismatched = config_from_dict({"intervals": {"n_levels": 20}})
+        with pytest.raises(ValueError, match="does not contain the level"):
+            make_interval_model("quantile_grid", mismatched)
     else:
-        for method in ("quantile", "cqr"):
+        for method in ("quantile", "quantile_grid", "cqr"):
             with pytest.raises(ImportError, match="lightgbm"):
                 make_interval_model(method, config)
 

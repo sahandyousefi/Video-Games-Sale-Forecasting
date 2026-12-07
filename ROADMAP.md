@@ -161,7 +161,6 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.6b Register the quantile grid as the interval method `quantile_grid` with its number of levels in the `intervals` configuration, and score it by $\mathrm{CRPS}_K$ and the binned PIT on the grid in `vgsales intervals`, with the Gaussian distribution scored on the same grid.
 - [ ] 15.7 Add adaptive conformal inference (Gibbs and Candès, 2021), which updates the miscoverage level after each release year, and compare its coverage by year with split conformal intervals.
 - [ ] 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
@@ -272,3 +271,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-07: 15.5a Add a Gaussian predictive distribution on the log scale from a point model and a fitted scale model, with the scale factor estimated by maximum likelihood on the calibration years and a tail ratio against the conformal quantile.
 - [x] 2026-12-07: 15.5b Register the Gaussian distribution as the interval method `gaussian`, and score the methods that give a full distribution by the closed-form CRPS and the continuous PIT with the Kolmogorov-Smirnov test in `vgsales intervals`.
 - [x] 2026-12-07: 15.6a Add LightGBM quantile regression on a grid of levels $k / (K + 1)$, one booster per level, with rearrangement and a check that the grid contains the levels of the central interval.
+- [x] 2026-12-07: 15.6b Register the quantile grid as the interval method `quantile_grid` with its number of levels in the `intervals` configuration, and score it by $\mathrm{CRPS}_K$ and the binned PIT on the grid in `vgsales intervals`, with the Gaussian distribution scored on the same grid.
