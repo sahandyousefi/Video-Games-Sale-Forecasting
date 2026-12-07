@@ -101,6 +101,13 @@ def test_evaluate_compares_combinations_with_their_components(
             row["val_start"] for row in models["ridge"]["per_fold"]
         ]
     assert "combination_stacked" in record["paired_tests"]["tests"]
+    assert "stacked weights of combination_stacked by fold" in out
+    assert "stacked weights of combination_mean" not in out
+    weights = pd.DataFrame(record["combination_weights"])
+    assert set(weights["model"]) == {"combination_stacked"}
+    assert sorted(set(weights["fold"])) == [0, 1, 2]
+    markdown = (reports / "cv_comparison.md").read_text("utf-8")
+    assert "### combination_stacked" in markdown
 
 
 def test_evaluate_skips_combinations_with_a_missing_component(

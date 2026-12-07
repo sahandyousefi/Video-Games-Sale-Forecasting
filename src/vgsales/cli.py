@@ -157,6 +157,7 @@ from vgsales.evaluation.ablation import (
     ablation_table,
 )
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
+from vgsales.evaluation.combination import WeightRecorder, weight_matrix
 from vgsales.evaluation.coverage import (
     MAX_FIGURE_METHODS,
     METHOD_COLUMN,
@@ -416,17 +417,32 @@ def _cross_validate(
     y: np.ndarray,
     config: Config,
     smearing: bool,
+    on_fold: WeightRecorder | None = None,
 ) -> dict[str, Any]:
     cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
     if not smearing:
         return compare_models(
-            models, X, y, cv, target_transform=config.target.transform
+            models,
+            X,
+            y,
+            cv,
+            target_transform=config.target.transform,
+            on_fold=on_fold,
         )
     if config.target.transform != "log1p":
         raise ValueError("smearing needs target.transform log1p")
     return compare_with_smearing(
-        models, X, y, cv, smearing_years=config.target.smearing_years
+        models, X, y, cv, smearing_years=config.target.smearing_years, on_fold=on_fold
     )
+
+
+def _print_weights(weights: pd.DataFrame) -> None:
+    for name in dict.fromkeys(weights["model"]):
+        print(
+            f"\nstacked weights of {name} by fold, with the inner out-of-fold "
+            "RMSE on the log scale:"
+        )
+        print(weight_matrix(weights, name).to_string(float_format="{:.4f}".format))
 
 
 def _print_retransformation(results: Mapping[str, Any]) -> None:
@@ -447,7 +463,9 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
         run_id = tracker.run_id
         _log_inputs(tracker, config, dataset)
         X, y = dataset.development()
-        results = _cross_validate(models, X, y, config, smearing)
+        recorder = WeightRecorder()
+        results = _cross_validate(models, X, y, config, smearing, recorder)
+        weights = recorder.table()
         folds = next(iter(results.values())).per_fold
         print("\nfolds:")
         print(folds.loc[:, "fold":"n_purged"].to_string(index=False))
@@ -475,6 +493,9 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
             )
             columns = ["n_better", "n_folds", "median_diff", "p_value", "p_holm"]
             print(paired.loc[:, columns].to_string(float_format="{:.4f}".format))
+        if not weights.empty:
+            _print_weights(weights)
+            tracker.log_text(weights.to_csv(index=False), "combination_weights.csv")
         directory = _report_dir(args, config, source)
         if directory is not None:
             metadata = _metadata(config, dataset, source)
@@ -484,7 +505,7 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
                 metadata["tuned_params"] = tuned
             if run_id is not None:
                 metadata["mlflow_run_id"] = run_id
-            paths = write_cv_report(results, directory, metadata)
+            paths = write_cv_report(results, directory, metadata, weights)
             _log_reports(tracker, paths)
             print("\nwrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)

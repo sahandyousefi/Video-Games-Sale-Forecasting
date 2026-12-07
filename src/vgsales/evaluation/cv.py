@@ -20,6 +20,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -306,6 +307,7 @@ def compare_models(
     groups: ArrayLike | None = None,
     target_transform: str = "log1p",
     metrics: tuple[str, ...] = METRIC_NAMES,
+    on_fold: Callable[[str, int, Fold, BaseEstimator], None] | None = None,
 ) -> dict[str, CVResult]:
     """Cross-validate several estimators on one set of folds.
 
@@ -319,6 +321,8 @@ def compare_models(
         Unfitted estimators keyed by model name.
     X, y, cv, groups, target_transform, metrics
         As in :func:`cross_validate`.
+    on_fold : callable, optional
+        As in :func:`cross_validate`, called with the model name first.
 
     Returns
     -------
@@ -345,6 +349,7 @@ def compare_models(
             folds,
             target_transform=target_transform,
             metrics=metrics,
+            on_fold=None if on_fold is None else partial(on_fold, name),
         )
     return results
 

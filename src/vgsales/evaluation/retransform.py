@@ -18,7 +18,8 @@ which is the calibration of a forecast summed over a slate of releases.
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from typing import Final
 
 import numpy as np
@@ -60,6 +61,7 @@ def compare_retransformations(
     groups: ArrayLike | None = None,
     smearing_years: int | None = 2,
     metrics: tuple[str, ...] = METRIC_NAMES,
+    on_fold: Callable[[int, Fold, BaseEstimator], None] | None = None,
 ) -> dict[str, CVResult]:
     r"""Cross-validate the naive and the smeared retransformation together.
 
@@ -68,7 +70,7 @@ def compare_retransformations(
     estimator : estimator
         Unfitted regressor fitted on :math:`\log(1 + y)`; it is cloned for
         every fold.
-    X, y, cv, groups, metrics
+    X, y, cv, groups, metrics, on_fold
         As in :func:`vgsales.evaluation.cv.cross_validate`.
     smearing_years : int or None, default 2
         Latest years of each training window whose out-of-sample residuals
@@ -103,6 +105,8 @@ def compare_retransformations(
         start = time.perf_counter()
         model.fit(X.iloc[fold.train_idx], target[fold.train_idx])
         elapsed = time.perf_counter() - start
+        if on_fold is not None:
+            on_fold(k, fold, model)
         X_val, y_true = X.iloc[fold.val_idx], target[fold.val_idx]
         forecasts = {NAIVE: model.predict_naive(X_val), SMEARING: model.predict(X_val)}
         for name, y_pred in forecasts.items():
@@ -136,6 +140,7 @@ def compare_with_smearing(
     groups: ArrayLike | None = None,
     smearing_years: int | None = 2,
     metrics: tuple[str, ...] = METRIC_NAMES,
+    on_fold: Callable[[str, int, Fold, BaseEstimator], None] | None = None,
 ) -> dict[str, CVResult]:
     """Cross-validate several estimators with both retransformations.
 
@@ -147,6 +152,9 @@ def compare_with_smearing(
         Unfitted estimators keyed by model name.
     X, y, cv, groups, smearing_years, metrics
         As in :func:`compare_retransformations`.
+    on_fold : callable, optional
+        As in :func:`compare_retransformations`, called with the model name
+        first, once per fit.
 
     Returns
     -------
@@ -167,7 +175,13 @@ def compare_with_smearing(
     results = {}
     for name, estimator in estimators.items():
         pair = compare_retransformations(
-            estimator, X, y, folds, smearing_years=smearing_years, metrics=metrics
+            estimator,
+            X,
+            y,
+            folds,
+            smearing_years=smearing_years,
+            metrics=metrics,
+            on_fold=None if on_fold is None else partial(on_fold, name),
         )
         results[name] = pair[NAIVE]
         results[f"{name}{SMEARED_SUFFIX}"] = pair[SMEARING]

@@ -29,7 +29,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression, conformal, Mondrian, weighted and normalized conformal intervals, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -161,7 +161,6 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.4c Report the stacked weights and the inner-fold scores of the components in every cross-validation fold in `vgsales evaluate` and its report.
 - [ ] 15.5 Add a Gaussian predictive distribution on the log scale from a point model and a fitted scale model, scored by the closed-form CRPS and the continuous PIT with the Kolmogorov-Smirnov test in `vgsales intervals`.
 - [ ] 15.6 Add LightGBM quantile regression on a grid of levels with rearrangement, scored by $\mathrm{CRPS}_K$ on the grid.
 - [ ] 15.7 Add adaptive conformal inference (Gibbs and Candès, 2021), which updates the miscoverage level after each release year, and compare its coverage by year with split conformal intervals.
@@ -270,3 +269,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-06: 15.3 Encode the franchise key with the frequency and temporal target encoders, so that a release receives the shrunken mean log sales of franchise releases in strictly earlier years of the training rows, and add the franchise features to the default configuration and the ablation groups.
 - [x] 2026-12-06: 15.4a Add a combination estimator with equal weights or simplex weights fitted on out-of-fold forecasts of inner expanding-window folds over the latest training years, with the components refitted on all training rows.
 - [x] 2026-12-07: 15.4b Register the equal-weight and stacked combinations as models with a `combination` configuration section, so that `vgsales evaluate` compares them with their components on identical folds.
+- [x] 2026-12-07: 15.4c Report the stacked weights and the inner-fold scores of the components in every cross-validation fold in `vgsales evaluate` and its report.

@@ -57,6 +57,7 @@ from vgsales.evaluation.bootstrap import (
     CHAMPION,
     BootstrapComparison,
 )
+from vgsales.evaluation.combination import weight_matrix
 from vgsales.evaluation.coverage import METHOD_COLUMN
 from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
 from vgsales.evaluation.interval_cv import (
@@ -327,7 +328,9 @@ def _paired_section(table: pd.DataFrame) -> list[str]:
 
 
 def cv_markdown(
-    results: Mapping[str, CVResult], metadata: Mapping[str, Any] | None = None
+    results: Mapping[str, CVResult],
+    metadata: Mapping[str, Any] | None = None,
+    weights: pd.DataFrame | None = None,
 ) -> str:
     """Render the cross-validation comparison as a markdown document.
 
@@ -338,6 +341,9 @@ def cv_markdown(
     metadata : mapping, optional
         Keys ``source``, ``version``, ``created``, ``config`` and
         ``dataset`` as written by the command line.
+    weights : pandas.DataFrame, optional
+        Weights of the stacked combinations by fold, from
+        :meth:`vgsales.evaluation.combination.WeightRecorder.table`.
 
     Returns
     -------
@@ -368,7 +374,25 @@ def cv_markdown(
         sections += _paired_section(paired)
     if has_smearing(results):
         sections += _retransformation_section(results)
+    if weights is not None and not weights.empty:
+        sections += _weight_section(weights)
     return "\n\n".join(sections) + "\n"
+
+
+def _weight_section(weights: pd.DataFrame) -> list[str]:
+    sections = [
+        "## Stacked combination weights",
+        "In every fold the weights are fitted on out-of-fold forecasts of the "
+        "inner years, the latest years of the training window, and the "
+        "components are then refitted on the whole window. The rmse columns "
+        "give the RMSE on the log scale over the inner rows. The combination "
+        "is fitted on these rows, so its inner RMSE is optimistic; its "
+        "accuracy is the fold score above. Missing inner scores mean that the "
+        "window was too short for the inner folds and equal weights were used.",
+    ]
+    for model in dict.fromkeys(weights["model"]):
+        sections += [f"### {model}", markdown_table(weight_matrix(weights, model))]
+    return sections
 
 
 def _retransformation_section(results: Mapping[str, CVResult]) -> list[str]:
@@ -392,9 +416,15 @@ def _retransformation_section(results: Mapping[str, CVResult]) -> list[str]:
 
 
 def cv_record(
-    results: Mapping[str, CVResult], metadata: Mapping[str, Any] | None = None
+    results: Mapping[str, CVResult],
+    metadata: Mapping[str, Any] | None = None,
+    weights: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
-    """Collect metadata, per-fold scores and aggregates in a JSON-ready dict."""
+    """Collect metadata, per-fold scores and aggregates in a JSON-ready dict.
+
+    ``weights`` is as for :func:`cv_markdown` and is stored by row under
+    ``combination_weights``.
+    """
     models = {
         name: {
             "summary": result.summary().to_dict(orient="index"),
@@ -414,6 +444,8 @@ def cv_record(
         record["retransformation"] = retransformation_table(results).to_dict(
             orient="index"
         )
+    if weights is not None and not weights.empty:
+        record["combination_weights"] = weights.to_dict(orient="records")
     return to_jsonable(record)
 
 
@@ -431,8 +463,11 @@ def write_cv_report(
     results: Mapping[str, CVResult],
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
+    weights: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``cv_metrics.json`` and ``cv_comparison.md`` to ``directory``.
+
+    ``weights`` is as for :func:`cv_markdown`.
 
     Returns
     -------
@@ -441,8 +476,9 @@ def write_cv_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    json_path = _write(directory / CV_JSON, _dump(cv_record(results, metadata)))
-    md_path = _write(directory / CV_MARKDOWN, cv_markdown(results, metadata))
+    record = cv_record(results, metadata, weights)
+    json_path = _write(directory / CV_JSON, _dump(record))
+    md_path = _write(directory / CV_MARKDOWN, cv_markdown(results, metadata, weights))
     return json_path, md_path
 
 
