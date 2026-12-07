@@ -365,7 +365,9 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "vgsales.models.intervals.missing_dependency",
-        lambda name: "lightgbm is not installed" if name == "lightgbm" else None,
+        lambda name, config=None: (
+            "lightgbm is not installed" if name == "lightgbm" else None
+        ),
     )
     assert interval_dependency("conformal", config) is None
     assert interval_dependency("normalized", config) == "lightgbm is not installed"

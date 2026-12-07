@@ -22,6 +22,9 @@ RETRANSFORMS = ("naive", "smearing")
 # forecast batch at calibration time, and quantile regression and CQR have
 # their own point forecast, so neither fits a bundle around one point model.
 BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
+# Registered models whose name starts with this prefix combine the forecasts
+# of the models in the combination section.
+COMBINATION_PREFIX = "combination_"
 
 
 def _require_int(name: str, value: Any, minimum: int | None = None) -> None:
@@ -196,7 +199,9 @@ class ModelConfig:
     ``half_life`` fits the model with recency weights of that half-life in
     years (:mod:`vgsales.models.weighting`). When ``params`` is omitted, the
     default parameters of the listed models are used. Names are checked
-    against the model registry when the models are built.
+    against the model registry when the models are built. Names that start
+    with ``combination_`` are forecast combinations of the models in
+    :class:`CombinationConfig`.
     """
 
     evaluate: tuple[str, ...] = (
@@ -207,6 +212,8 @@ class ModelConfig:
         "lightgbm",
         "catboost",
         "mlp",
+        "combination_mean",
+        "combination_stacked",
     )
     train: str = "ridge"
     params: dict[str, dict[str, Any]] | None = None
@@ -453,6 +460,43 @@ class ChallengerConfig:
         if not 0.0 < level < 1.0:
             raise ValueError(f"challenger.level must lie in (0, 1), got {level}")
         object.__setattr__(self, "level", float(level))
+
+
+@dataclass(frozen=True)
+class CombinationConfig:
+    """Components of the registered forecast combinations.
+
+    ``combination_mean`` and ``combination_stacked`` combine the
+    modelling-scale forecasts of ``components``, each built with its
+    ``models.params`` (:mod:`vgsales.models.combination`). The first weights
+    the components equally; the second fits simplex weights on the
+    out-of-fold forecasts of the latest ``inner_folds`` training years, each
+    inner fold trained on at least ``min_train_years`` earlier years. A
+    component cannot itself be a combination. When a combination is listed in
+    ``models.evaluate`` or is ``models.train``, its components must be listed
+    in ``models.evaluate``; other names are checked against the registry when
+    the model is built.
+    """
+
+    components: tuple[str, ...] = ("ridge", "lightgbm", "catboost")
+    inner_folds: int = 3
+    min_train_years: int = 5
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", tuple(self.components))
+        if not all(isinstance(m, str) and m for m in self.components):
+            raise TypeError("combination.components must be model names")
+        if len(self.components) < 2:
+            raise ValueError("combination.components must name at least two models")
+        if len(set(self.components)) != len(self.components):
+            raise ValueError(
+                f"combination.components has duplicates: {self.components}"
+            )
+        nested = [m for m in self.components if m.startswith(COMBINATION_PREFIX)]
+        if nested:
+            raise ValueError(f"combination.components cannot be combinations: {nested}")
+        _require_int("combination.inner_folds", self.inner_folds, 1)
+        _require_int("combination.min_train_years", self.min_train_years, 1)
 
 
 @dataclass(frozen=True)
@@ -922,6 +966,7 @@ class Config:
     tuning: TuningConfig = TuningConfig()
     recency: RecencyConfig = RecencyConfig()
     challenger: ChallengerConfig = ChallengerConfig()
+    combination: CombinationConfig = CombinationConfig()
     stability: StabilityConfig = StabilityConfig()
     monotone: MonotoneConfig = field(default_factory=MonotoneConfig)
     ablation: AblationConfig = field(default_factory=AblationConfig)
@@ -930,6 +975,23 @@ class Config:
     drift: DriftConfig = DriftConfig()
     tracking: TrackingConfig = TrackingConfig()
     output: OutputConfig = OutputConfig()
+
+    def __post_init__(self) -> None:
+        # A combination builds its components with their models.params, which
+        # may only be given for listed models, and is compared with them on
+        # the same folds, so its components must be evaluated as well.
+        listed = (*self.models.evaluate, self.models.train)
+        if any(name.startswith(COMBINATION_PREFIX) for name in listed):
+            missing = [
+                name
+                for name in self.combination.components
+                if name not in self.models.evaluate
+            ]
+            if missing:
+                raise ValueError(
+                    f"combination.components {missing} must be listed in "
+                    "models.evaluate when a combination is evaluated or trained"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         """Return the configuration as plain Python types."""
@@ -946,6 +1008,7 @@ _SECTIONS: dict[str, type] = {
     "tuning": TuningConfig,
     "recency": RecencyConfig,
     "challenger": ChallengerConfig,
+    "combination": CombinationConfig,
     "stability": StabilityConfig,
     "monotone": MonotoneConfig,
     "ablation": AblationConfig,
@@ -977,8 +1040,9 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
-        ``challenger``, ``ablation``, ``intervals``, ``explain``, ``drift``,
-        ``tracking`` and ``output``.
+        ``challenger``, ``combination``, ``stability``, ``monotone``,
+        ``ablation``, ``intervals``, ``explain``, ``drift``, ``tracking`` and
+        ``output``.
         Missing keys take their default values.
 
     Returns

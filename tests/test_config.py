@@ -113,6 +113,8 @@ def test_model_section_defaults() -> None:
         "lightgbm",
         "catboost",
         "mlp",
+        "combination_mean",
+        "combination_stacked",
     )
     assert models.train == "ridge"
     assert models.params_for("ridge") == {"alpha": 1.0}
@@ -420,6 +422,59 @@ def test_challenger_section_defaults() -> None:
 def test_invalid_challenger_section(raw: dict, error: type) -> None:
     with pytest.raises(error):
         config_from_dict({"challenger": raw})
+
+
+def test_combination_section_defaults() -> None:
+    combination = load_config().combination
+    assert combination.components == ("ridge", "lightgbm", "catboost")
+    assert (combination.inner_folds, combination.min_train_years) == (3, 5)
+    custom = config_from_dict(
+        {
+            "models": {"evaluate": ["ridge", "group_median", "combination_mean"]},
+            "combination": {"components": ["ridge", "group_median"]},
+        }
+    )
+    assert custom.combination.components == ("ridge", "group_median")
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"components": ["ridge"]}, ValueError),
+        ({"components": ["ridge", "ridge"]}, ValueError),
+        ({"components": ["ridge", ""]}, TypeError),
+        ({"components": ["ridge", "combination_mean"]}, ValueError),
+        ({"inner_folds": 0}, ValueError),
+        ({"min_train_years": 2.0}, TypeError),
+        ({"weights": [0.5, 0.5]}, ValueError),
+    ],
+)
+def test_invalid_combination_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict({"combination": raw})
+
+
+def test_combination_components_must_be_evaluated() -> None:
+    components = {"components": ["ridge", "group_median"]}
+    with pytest.raises(ValueError, match=r"\['group_median'\] must be listed"):
+        config_from_dict(
+            {
+                "models": {"evaluate": ["ridge", "combination_stacked"]},
+                "combination": components,
+            }
+        )
+    with pytest.raises(ValueError, match=r"must be listed in models\.evaluate"):
+        config_from_dict(
+            {
+                "models": {"evaluate": ["ridge"], "train": "combination_mean"},
+                "combination": components,
+            }
+        )
+    # Unused combination settings are not checked against the evaluated models.
+    unused = config_from_dict(
+        {"models": {"evaluate": ["global_median"]}, "combination": components}
+    )
+    assert unused.combination.components == ("ridge", "group_median")
 
 
 def test_ablation_section_defaults() -> None:

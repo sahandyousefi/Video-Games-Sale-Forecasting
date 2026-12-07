@@ -2,6 +2,7 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from importlib import metadata
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -322,6 +323,12 @@ def test_model_requirements_pin_installed_libraries() -> None:
     assert f"numpy=={metadata.version('numpy')}" in pinned
     assert all("==" in item for item in pinned)
     assert model_requirements("not-an-installed-library") == pinned
+    assert model_requirements(None, "not-an-installed-library") == pinned
+    # Libraries named twice, or already among the core libraries, appear once.
+    assert model_requirements("scikit-learn", "scikit-learn") == pinned
+    if find_spec("lightgbm") is not None:
+        with_lightgbm = model_requirements("lightgbm", "lightgbm")
+        assert len(with_lightgbm) == len(pinned) + 1
 
 
 @pytest.mark.skipif(not mlflow_available(), reason="mlflow is not installed")

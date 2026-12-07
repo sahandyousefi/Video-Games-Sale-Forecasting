@@ -54,12 +54,30 @@ from scipy.optimize import minimize
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.utils.validation import check_is_fitted
 
+from vgsales.config import COMBINATION_PREFIX
 from vgsales.data.splits import ExpandingWindowSplit, Fold
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.features.prerelease import GROUP_COLUMN
 
 METHODS: Final = ("mean", "stacked")
 COMBINED: Final = "combination"
+# Registered model names, one per weighting method.
+COMBINATION_NAMES: Final = tuple(f"{COMBINATION_PREFIX}{m}" for m in METHODS)
+
+
+def combination_method(name: str) -> str:
+    """Return the weighting method of the registered combination ``name``.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not a registered combination.
+    """
+    if name not in COMBINATION_NAMES:
+        raise ValueError(
+            f"{name!r} is not a combination; choose from {COMBINATION_NAMES}"
+        )
+    return name.removeprefix(COMBINATION_PREFIX)
 
 
 def simplex_weights(predictions: ArrayLike, target: ArrayLike) -> np.ndarray:

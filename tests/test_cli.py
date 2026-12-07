@@ -71,6 +71,60 @@ def test_evaluate_with_smearing_scores_both_retransformations(
     assert "total_ratio" in out
 
 
+def test_evaluate_compares_combinations_with_their_components(
+    small_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = small_config.read_text(encoding="utf-8")
+    small_config.write_text(
+        text + "models:\n  evaluate: [group_median, ridge, combination_mean, "
+        "combination_stacked]\n"
+        + "combination:\n  components: [group_median, ridge]\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "combined"
+    argv = ["evaluate", "--config", str(small_config), "--synthetic", N_TITLES]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    table = out.split("cross-validation scores")[1].split("paired Wilcoxon")[0]
+    for name in ("group_median", "ridge", "combination_mean", "combination_stacked"):
+        assert name in table
+    record = json.loads((reports / "cv_metrics.json").read_text("utf-8"))
+    models = record["models"]
+    assert set(models) == {
+        "group_median",
+        "ridge",
+        "combination_mean",
+        "combination_stacked",
+    }
+    for name in ("combination_mean", "combination_stacked"):
+        assert [row["val_start"] for row in models[name]["per_fold"]] == [
+            row["val_start"] for row in models["ridge"]["per_fold"]
+        ]
+    assert "combination_stacked" in record["paired_tests"]["tests"]
+
+
+def test_evaluate_skips_combinations_with_a_missing_component(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = importlib.util.find_spec
+
+    def find_spec(name: str, *args: object) -> object:
+        return None if name == "catboost" else original(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    path = tmp_path / "combined.yaml"
+    path.write_text(
+        "split:\n  cv_folds: 2\n"
+        "models:\n  evaluate: [ridge, catboost, combination_mean]\n"
+        "combination:\n  components: [ridge, catboost]\n",
+        encoding="utf-8",
+    )
+    assert main(["evaluate", "--config", str(path), "--synthetic", N_TITLES]) == 0
+    out = capsys.readouterr().out
+    assert "skipped catboost: catboost is not installed" in out
+    assert "skipped combination_mean: component catboost: catboost" in out
+
+
 def test_smearing_needs_the_log1p_transform(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

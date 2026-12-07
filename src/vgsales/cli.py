@@ -239,6 +239,7 @@ from vgsales.models.registry import (
     is_available,
     make_model,
     missing_dependency,
+    required_modules,
     supports_recency_weights,
 )
 from vgsales.models.target import (
@@ -326,10 +327,10 @@ def _models_to_evaluate(
     if args.models:
         names, skipped = list(args.models), []
     else:
-        names = [n for n in config.models.evaluate if is_available(n)]
+        names = [n for n in config.models.evaluate if is_available(n, config)]
         skipped = [n for n in config.models.evaluate if n not in names]
         for name in skipped:
-            print(f"skipped {name}: {missing_dependency(name)}")
+            print(f"skipped {name}: {missing_dependency(name, config)}")
         if not names:
             raise ValueError("none of the configured models is available")
     tuned = _tuned_params(args, config, names)
@@ -540,7 +541,7 @@ def _train(args: argparse.Namespace, config: Config) -> int:
             model,
             X_dev,
             registered_model=registered,
-            requirements=model_requirements(get_spec(name).requires),
+            requirements=model_requirements(*required_modules(name, config)),
             tags={
                 "model": name,
                 "source": source,
@@ -567,7 +568,7 @@ def _challenge_models(args: argparse.Namespace, config: Config) -> tuple[str, st
             f"the champion and the challenger must be different models, got {champion}"
         )
     for name in (champion, challenger):
-        hint = missing_dependency(name)
+        hint = missing_dependency(name, config)
         if hint is not None:
             raise ImportError(f"model {name!r} is unavailable: {hint}")
     return champion, challenger
@@ -1464,10 +1465,10 @@ def _recency_models(
     if args.models:
         names, skipped = list(args.models), []
     else:
-        names = [n for n in config.recency.models if is_available(n)]
+        names = [n for n in config.recency.models if is_available(n, config)]
         skipped = [n for n in config.recency.models if n not in names]
         for name in skipped:
-            print(f"skipped {name}: {missing_dependency(name)}")
+            print(f"skipped {name}: {missing_dependency(name, config)}")
         if not names:
             raise ValueError("none of the configured models is available")
     for name in names:

@@ -10,15 +10,22 @@ from vgsales.models.boosting import (
     TemporalBoostingRegressor,
     make_boosting,
 )
+from vgsales.models.combination import (
+    COMBINATION_NAMES,
+    CombinedRegressor,
+    combination_method,
+)
 from vgsales.models.neural import NEURAL_NAMES
 from vgsales.models.registry import (
     MODEL_NAMES,
     REGISTRY,
+    component_names,
     get_spec,
     is_available,
     make_model,
     missing_dependency,
     model_params,
+    required_modules,
     supports_recency_weights,
 )
 from vgsales.models.weighting import RecencyWeightedRegressor
@@ -35,7 +42,10 @@ def without_xgboost(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_registry_covers_all_model_families() -> None:
-    assert (*BASELINE_NAMES, *BOOSTING_NAMES, *NEURAL_NAMES) == MODEL_NAMES
+    families = (*BASELINE_NAMES, *BOOSTING_NAMES, *NEURAL_NAMES, *COMBINATION_NAMES)
+    assert families == MODEL_NAMES
+    for name in COMBINATION_NAMES:
+        assert get_spec(name).family == "combination"
     for name in BASELINE_NAMES:
         assert REGISTRY[name].family == "baseline"
         assert REGISTRY[name].requires is None
@@ -144,3 +154,60 @@ def test_half_life_is_rejected_where_weights_are_not_accepted() -> None:
         make_model("group_median", config, half_life=4)
     with pytest.raises(ValueError, match="positive"):
         make_model("ridge", config, half_life=0)
+
+
+def _combination_config(**combination: object) -> object:
+    return config_from_dict(
+        {
+            "models": {
+                "evaluate": ["ridge", "group_median", "xgboost", *COMBINATION_NAMES],
+                "params": {"ridge": {"alpha": 4.0}},
+            },
+            "combination": {"components": ["ridge", "group_median"], **combination},
+        }
+    )
+
+
+def test_combinations_are_built_from_their_components() -> None:
+    config = _combination_config(inner_folds=2, min_train_years=4)
+    assert [combination_method(name) for name in COMBINATION_NAMES] == [
+        "mean",
+        "stacked",
+    ]
+    with pytest.raises(ValueError, match="not a combination"):
+        combination_method("ridge")
+    for name in COMBINATION_NAMES:
+        model = make_model(name, config)
+        assert isinstance(model, CombinedRegressor)
+        assert model.method == combination_method(name)
+        assert [label for label, _ in model.estimators] == ["ridge", "group_median"]
+        assert model.estimators[0][1][-1].alpha == 4.0
+        assert (model.inner_folds, model.min_train_years) == (2, 4)
+    assert make_model("combination_stacked", config, inner_folds=5).inner_folds == 5
+    assert component_names("combination_mean", config) == ("ridge", "group_median")
+    assert component_names("ridge", config) == ("ridge",)
+    assert required_modules("combination_mean", config) == ()
+    assert model_params("combination_mean", config) == {}
+
+
+def test_combinations_reject_recency_weights() -> None:
+    config = _combination_config()
+    assert not supports_recency_weights("combination_mean", config)
+    with pytest.raises(ValueError, match="does not accept sample weights"):
+        make_model("combination_stacked", config, half_life=4)
+
+
+@pytest.mark.usefixtures("without_xgboost")
+def test_a_combination_needs_the_libraries_of_its_components() -> None:
+    core = _combination_config()
+    assert is_available("combination_stacked", core)
+    with_xgboost = _combination_config(components=["ridge", "xgboost"])
+    assert required_modules("combination_mean", with_xgboost) == ("xgboost",)
+    assert not is_available("combination_mean", with_xgboost)
+    hint = missing_dependency("combination_mean", with_xgboost)
+    assert hint.startswith("component xgboost:")
+    assert "vgsales[gbm]" in hint
+    with pytest.raises(ImportError, match="component xgboost"):
+        make_model("combination_stacked", with_xgboost)
+    # Without a configuration the default components are checked.
+    assert required_modules("combination_mean") == ("lightgbm", "catboost")

@@ -58,8 +58,18 @@ features:
 models:
   # Compared on identical expanding-window folds by `vgsales evaluate`.
   # Boosting models need the gbm extras and the MLP needs the dl extras; models
-  # whose library is not installed are skipped.
-  evaluate: [global_median, group_median, ridge, xgboost, lightgbm, catboost, mlp]
+  # whose library is not installed are skipped. combination_mean and
+  # combination_stacked combine the models of the combination section.
+  evaluate:
+    - global_median
+    - group_median
+    - ridge
+    - xgboost
+    - lightgbm
+    - catboost
+    - mlp
+    - combination_mean
+    - combination_stacked
   # Fitted on all development years by `vgsales train`.
   train: ridge
   # Keyword arguments of each model's estimator. For boosting models,
@@ -172,6 +182,20 @@ challenger:
   metrics: [rmsle, mae_log, rmse, mae]
   n_resamples: 2000
   level: 0.95
+
+combination:
+  # Forecasts of components (registered models, each with its models.params)
+  # are averaged on the log scale. combination_mean weights them equally;
+  # combination_stacked fits non-negative weights that sum to one on the
+  # out-of-fold forecasts of the latest inner_folds training years, one year
+  # per inner fold, each fitted on at least min_train_years earlier years,
+  # and then refits the components on all training rows. With too few
+  # training years it falls back to equal weights. The components must be
+  # listed in models.evaluate, and a combination is skipped when a component
+  # library is not installed.
+  components: [ridge, lightgbm, catboost]
+  inner_folds: 3
+  min_train_years: 5
 
 stability:
   # `vgsales seeds` refits each model (boosting or neural, whose fit depends

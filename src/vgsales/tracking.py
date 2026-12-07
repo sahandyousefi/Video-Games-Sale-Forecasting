@@ -339,14 +339,15 @@ def make_tracker(config: TrackingConfig) -> Tracker:
     )
 
 
-def model_requirements(requires: str | None = None) -> list[str]:
+def model_requirements(*requires: str | None) -> list[str]:
     """Pin the installed versions of the libraries a logged model needs.
 
     Parameters
     ----------
-    requires : str, optional
-        Distribution of the model's optional library, for example
-        ``"lightgbm"`` (:attr:`vgsales.models.registry.ModelSpec.requires`).
+    *requires : str or None
+        Distributions of the model's optional libraries, for example
+        ``"lightgbm"`` (:func:`vgsales.models.registry.required_modules`).
+        None entries are ignored.
 
     Returns
     -------
@@ -354,7 +355,8 @@ def model_requirements(requires: str | None = None) -> list[str]:
         ``name==version`` for the core libraries and ``requires``; libraries
         that are not installed are left out.
     """
-    names = [*CORE_REQUIREMENTS, *([requires] if requires else [])]
+    optional = [name for name in requires if name and name not in CORE_REQUIREMENTS]
+    names = [*CORE_REQUIREMENTS, *dict.fromkeys(optional)]
     pinned = []
     for name in names:
         try:

@@ -94,11 +94,11 @@ def interval_dependency(method: str, config: Config) -> str | None:
     """
     _check_method(method)
     if method == "normalized":
-        return missing_dependency(config.intervals.point_model) or (
-            missing_dependency(config.intervals.scale_model)
+        return missing_dependency(config.intervals.point_model, config) or (
+            missing_dependency(config.intervals.scale_model, config)
         )
     if method in POINT_MODEL_METHODS:
-        return missing_dependency(config.intervals.point_model)
+        return missing_dependency(config.intervals.point_model, config)
     return missing_dependency("lightgbm")
 
 

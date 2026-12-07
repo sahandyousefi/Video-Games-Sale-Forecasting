@@ -625,10 +625,10 @@ def fit_bundle(
             f"a bundle serves one of {BUNDLE_INTERVAL_METHODS}, got {method!r}"
         )
     scale_model = settings.scale_model if method == "normalized" else None
-    if scale_model is not None and missing_dependency(scale_model):
+    if scale_model is not None and missing_dependency(scale_model, config):
         raise ImportError(
             f"scale model {scale_model!r} is unavailable: "
-            f"{missing_dependency(scale_model)}"
+            f"{missing_dependency(scale_model, config)}"
         )
     point = make_model(name, config, **dict(params or {}))
     interval = conformal_interval(method, point, config)
