@@ -23,6 +23,18 @@ sales :math:`y` at the same levels.
 Quantile regression targets nominal coverage only asymptotically and under
 a correctly specified model; the coverage on later release years is checked
 empirically and can be corrected by conformal calibration.
+
+Three quantiles describe the predictive distribution only coarsely.
+:class:`QuantileGridRegressor` estimates the quantiles at the :math:`K`
+equally spaced levels :math:`\tau_k = k / (K + 1)`, :math:`k = 1, \dots,
+K`, one LightGBM model per level, and rearranges them in the same way. On
+this grid the mean pinball loss :math:`\mathrm{CRPS}_K` of
+:mod:`vgsales.evaluation.probabilistic` approximates the CRPS of the
+distribution, and the grid contains the median and the bounds of the
+central interval when :math:`(K + 1) \alpha / 2` is an integer and
+:math:`K` is odd, for example :math:`K = 19` for :math:`\alpha = 0.1`. The
+:math:`K` models are fitted independently, so the cost of a fit grows
+linearly in :math:`K`.
 """
 
 from __future__ import annotations
@@ -38,6 +50,7 @@ from sklearn.compose import TransformedTargetRegressor
 
 from vgsales.config import FeatureConfig
 from vgsales.data.temporal import RELEASE_YEAR
+from vgsales.evaluation.probabilistic import quantile_grid
 from vgsales.models.boosting import WRAPPER_PARAMS, LightGBMRegressor
 
 
@@ -144,6 +157,9 @@ class QuantileIntervalRegressor(RegressorMixin, BaseEstimator):
     ----------
     levels_ : tuple of float
         Quantile levels of the lower bound, the median and the upper bound.
+    interval_index_ : tuple of int
+        Positions in ``levels_`` of the lower bound, the median and the
+        upper bound.
     models_ : list of LightGBMQuantileRegressor
         Fitted model of each level.
     n_estimators_ : tuple of int
@@ -201,7 +217,7 @@ class QuantileIntervalRegressor(RegressorMixin, BaseEstimator):
         """
         if not isinstance(X, pd.DataFrame) or RELEASE_YEAR not in X.columns:
             raise ValueError(f"X must be a DataFrame with a '{RELEASE_YEAR}' column")
-        self.levels_ = interval_levels(self.alpha)
+        self.levels_, self.interval_index_ = self._levels()
         base = self._base_model()
         self.models_ = [
             clone(base).set_params(quantile=level).fit(X, y) for level in self.levels_
@@ -211,25 +227,123 @@ class QuantileIntervalRegressor(RegressorMixin, BaseEstimator):
         self.feature_names_in_ = np.asarray(X.columns, dtype=object)
         return self
 
+    def _levels(self) -> tuple[tuple[float, ...], tuple[int, int, int]]:
+        return interval_levels(self.alpha), (0, 1, 2)
+
     def predict_quantiles(self, X: pd.DataFrame) -> np.ndarray:
         """Rearranged quantile predictions on the modelling scale.
 
         Returns
         -------
-        numpy.ndarray of shape (n_rows, 3)
-            Lower bound, median and upper bound of each row.
+        numpy.ndarray of shape (n_rows, n_levels)
+            Predictions at the levels of ``levels_``, sorted within each row;
+            for this class the lower bound, the median and the upper bound.
         """
         columns = [model.predict(X) for model in self.models_]
         return rearrange_quantiles(np.column_stack(columns))
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         """Predict the conditional median on the modelling scale."""
-        return self.predict_quantiles(X)[:, 1]
+        return self.predict_quantiles(X)[:, self.interval_index_[1]]
 
     def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         """Lower and upper bounds of the central interval on the modelling scale."""
         quantiles = self.predict_quantiles(X)
-        return quantiles[:, 0], quantiles[:, 2]
+        lower, _, upper = self.interval_index_
+        return quantiles[:, lower], quantiles[:, upper]
+
+
+def grid_interval_index(n_levels: int, alpha: float) -> tuple[int, int, int]:
+    """Positions of the interval levels on the grid :math:`k / (K + 1)`.
+
+    Parameters
+    ----------
+    n_levels : int
+        Number :math:`K` of grid levels.
+    alpha : float
+        Nominal miscoverage of the central interval.
+
+    Returns
+    -------
+    tuple of int
+        Zero-based positions of :math:`\\alpha / 2`, 1/2 and
+        :math:`1 - \\alpha / 2` in
+        :func:`vgsales.evaluation.probabilistic.quantile_grid`.
+
+    Raises
+    ------
+    ValueError
+        If ``n_levels`` is not a positive integer, ``alpha`` lies outside
+        (0, 1) or a level of the interval is not on the grid.
+    """
+    levels = quantile_grid(n_levels)
+    index = []
+    for level in interval_levels(alpha):
+        # Levels are k / (K + 1); rounding tolerates binary representation.
+        k = round(level * (n_levels + 1))
+        if not (1 <= k <= n_levels and np.isclose(levels[k - 1], level)):
+            raise ValueError(
+                f"the grid of {n_levels} levels k / {n_levels + 1} does not "
+                f"contain the level {level:g}; choose n_levels so that "
+                f"(n_levels + 1) * alpha / 2 is an integer and n_levels is odd"
+            )
+        index.append(k - 1)
+    return tuple(index)
+
+
+class QuantileGridRegressor(QuantileIntervalRegressor):
+    """Quantiles on an equally spaced grid from LightGBM quantile models.
+
+    Parameters
+    ----------
+    n_levels : int, default 19
+        Number :math:`K` of levels :math:`k / (K + 1)`. The grid must contain
+        :math:`\\alpha / 2`, 1/2 and :math:`1 - \\alpha / 2`
+        (:func:`grid_interval_index`).
+    alpha, config, n_estimators, learning_rate, early_stopping_rounds,
+    validation_years, refit, random_state, params
+        As for :class:`QuantileIntervalRegressor`.
+
+    Attributes
+    ----------
+    levels_ : tuple of float
+        The grid levels.
+    interval_index_ : tuple of int
+        Positions in ``levels_`` of the lower bound, the median and the
+        upper bound.
+    models_, n_estimators_
+        As for :class:`QuantileIntervalRegressor`, one entry per level.
+    """
+
+    def __init__(
+        self,
+        n_levels: int = 19,
+        alpha: float = 0.1,
+        config: FeatureConfig | None = None,
+        n_estimators: int = 2000,
+        learning_rate: float = 0.05,
+        early_stopping_rounds: int = 100,
+        validation_years: int = 2,
+        refit: bool = True,
+        random_state: int = 0,
+        params: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            alpha=alpha,
+            config=config,
+            n_estimators=n_estimators,
+            learning_rate=learning_rate,
+            early_stopping_rounds=early_stopping_rounds,
+            validation_years=validation_years,
+            refit=refit,
+            random_state=random_state,
+            params=params,
+        )
+        self.n_levels = n_levels
+
+    def _levels(self) -> tuple[tuple[float, ...], tuple[int, int, int]]:
+        index = grid_interval_index(self.n_levels, self.alpha)
+        return tuple(float(t) for t in quantile_grid(self.n_levels)), index
 
 
 def make_quantile_interval(
@@ -256,6 +370,38 @@ def make_quantile_interval(
     wrapper = {key: params.pop(key) for key in WRAPPER_PARAMS if key in params}
     return QuantileIntervalRegressor(
         alpha=alpha, config=config, params=params or None, **wrapper
+    )
+
+
+def make_quantile_grid(
+    n_levels: int = 19,
+    alpha: float = 0.1,
+    config: FeatureConfig | None = None,
+    **params: Any,
+) -> QuantileGridRegressor:
+    """Build an unfitted quantile grid model.
+
+    Parameters
+    ----------
+    n_levels : int, default 19
+        Number of grid levels.
+    alpha, config, **params
+        As for :func:`make_quantile_interval`.
+
+    Returns
+    -------
+    QuantileGridRegressor
+        Unfitted estimator.
+
+    Raises
+    ------
+    ValueError
+        If the grid does not contain the levels of the interval.
+    """
+    grid_interval_index(n_levels, alpha)
+    wrapper = {key: params.pop(key) for key in WRAPPER_PARAMS if key in params}
+    return QuantileGridRegressor(
+        n_levels=n_levels, alpha=alpha, config=config, params=params or None, **wrapper
     )
 
 

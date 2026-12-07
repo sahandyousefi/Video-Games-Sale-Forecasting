@@ -9,11 +9,15 @@ from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.evaluation.cv import cross_validate
 from vgsales.evaluation.intervals import pinball_loss
+from vgsales.evaluation.probabilistic import quantile_grid
 from vgsales.models.boosting import LightGBMRegressor
 from vgsales.models.quantile import (
     LightGBMQuantileRegressor,
+    QuantileGridRegressor,
     QuantileIntervalRegressor,
+    grid_interval_index,
     interval_levels,
+    make_quantile_grid,
     predict_sales_interval,
     rearrange_quantiles,
 )
@@ -137,3 +141,56 @@ def test_median_is_cross_validated_on_the_shared_folds(data) -> None:
 def test_frame_input_is_required() -> None:
     with pytest.raises(ValueError, match="release_year"):
         QuantileIntervalRegressor().fit(pd.DataFrame({"a": [1.0]}), [0.1])
+
+
+def test_grid_must_contain_the_interval_levels() -> None:
+    assert grid_interval_index(19, 0.1) == (0, 9, 18)
+    assert grid_interval_index(9, 0.2) == (0, 4, 8)
+    assert grid_interval_index(39, 0.1) == (1, 19, 37)
+    for n_levels, alpha in ((20, 0.1), (19, 0.05), (18, 0.1)):
+        with pytest.raises(ValueError, match="does not contain the level"):
+            grid_interval_index(n_levels, alpha)
+    with pytest.raises(ValueError, match="n_levels"):
+        grid_interval_index(0, 0.1)
+    with pytest.raises(ValueError, match="does not contain"):
+        make_quantile_grid(n_levels=10, alpha=0.1)
+    model = make_quantile_grid(n_levels=9, alpha=0.2, num_leaves=15, **FAST)
+    assert isinstance(model, QuantileGridRegressor)
+    assert (model.n_levels, model.alpha, model.n_estimators) == (9, 0.2, 200)
+    assert model.params == {"num_leaves": 15}
+    assert clone(model).get_params()["n_levels"] == 9
+
+
+@needs_lightgbm
+def test_grid_regressor_fits_one_model_per_level(data) -> None:
+    X, z, X_test, _ = data
+    grid = QuantileGridRegressor(n_levels=9, alpha=0.2, random_state=3, **FAST)
+    grid.fit(X, z)
+    np.testing.assert_allclose(grid.levels_, quantile_grid(9))
+    assert grid.interval_index_ == (0, 4, 8)
+    assert len(grid.models_) == len(grid.n_estimators_) == 9
+    assert [m.quantile for m in grid.models_] == pytest.approx(list(grid.levels_))
+    quantiles = grid.predict_quantiles(X_test)
+    assert quantiles.shape == (len(X_test), 9)
+    assert (np.diff(quantiles, axis=1) >= 0).all()
+    np.testing.assert_allclose(grid.predict(X_test), quantiles[:, 4])
+    lower, upper = grid.predict_interval(X_test)
+    np.testing.assert_allclose(lower, quantiles[:, 0])
+    np.testing.assert_allclose(upper, quantiles[:, 8])
+    # The levels of the interval are fitted as by the three-level model.
+    interval = QuantileIntervalRegressor(alpha=0.2, random_state=3, **FAST).fit(X, z)
+    for position, model in zip(grid.interval_index_, interval.models_, strict=True):
+        np.testing.assert_allclose(
+            grid.models_[position].predict(X_test), model.predict(X_test)
+        )
+
+
+@needs_lightgbm
+def test_grid_quantiles_improve_on_the_unconditional_quantiles(data) -> None:
+    X, z, X_test, z_test = data
+    grid = QuantileGridRegressor(n_levels=9, alpha=0.2, **FAST).fit(X, z)
+    quantiles = grid.predict_quantiles(X_test)
+    for k, level in enumerate(grid.levels_):
+        fitted = pinball_loss(z_test, quantiles[:, k], level)
+        unconditional = np.full(z_test.size, np.quantile(z, level))
+        assert fitted < pinball_loss(z_test, unconditional, level)
