@@ -32,6 +32,7 @@ only and every forecast is conditional on a title being tracked.
 | $x_i$ | pre-release features of row $i$ |
 | $t_i$ | release year of row $i$ |
 | $g_i$ | title key of row $i$, shared by the ports of one title |
+| $f_i$ | franchise key of row $i$, shared by the entries of one series |
 | $s$ | snapshot date of the extract |
 | $\hat z(x)$, $\hat y(x) = e^{\hat z(x)} - 1$ | prediction on the modelling and original scales |
 | $\alpha$ | nominal miscoverage of a prediction interval |
@@ -148,6 +149,9 @@ release date $d$, release year $t$, console $p$ and title key $g$:
 | `is_port` | $\mathbf{1}\{g \text{ released on another console before year } t\}$ |
 | `critic_score` | as recorded, missing values kept for the fitted imputer |
 | `critic_missing` | $\mathbf{1}\{\text{critic score missing}\}$ |
+| `prior_franchise_titles` | number of other titles of franchise $f$ whose first release falls in a year before $t$ |
+| `franchise_gap_years` | years between $d$ and the latest first release among those titles, missing for the first entry |
+| `is_sequel` | $\mathbf{1}\{\text{at least one earlier title of franchise } f\}$ |
 
 The platform features are estimated from the release metadata of all loaded
 rows, tracked or not, released no later than the calendar year of the row.
@@ -163,9 +167,9 @@ of a title is known at release.
 ### 5.2 Categorical encoders
 
 Console and genre are one-hot encoded, with categories that have fewer than
-`features.min_category_count` (5) training rows pooled. Publisher and
-developer have thousands of levels and receive two encodings
-(`features.encoders`).
+`features.min_category_count` (5) training rows pooled. Publisher,
+developer and the franchise key (section 5.3) have thousands of levels and
+receive two encodings (`features.encoders`).
 
 Frequency encoding replaces category $c$ of column $j$ by its training share
 $\hat p_j(c) = n_j(c) / n$; unseen categories map to zero.
@@ -199,6 +203,36 @@ branch that missing values follow. CatBoost receives the four columns as
 strings and computes ordered target statistics with the rows sorted by
 release date (section 6.3). The network learns embeddings of the four
 columns and receives the two encodings as numeric inputs (section 6.4).
+
+### 5.3 Franchise history
+
+The sales of earlier entries of a series are known before a sequel is
+released and are among the most direct evidence of its audience. The
+extract has no franchise column, so `data.grouping.franchise_key` derives
+the key $f_i$ from the title by rules: text in brackets and everything after
+a subtitle separator (a colon, or a dash with spaces on both sides) are
+removed, the rest is normalised as for the title key, and trailing edition
+suffixes ("Remastered", "Game of the Year Edition") and sequel numbering are
+stripped. Numbering is an arabic number from 1 to 99 without a leading zero,
+a release year from 1970 to 2039, a roman numeral up to 39 or a 2K year tag,
+so "FIFA 14" loses its numbering while "Battlefield 1942" keeps it, and the
+first word is never removed.
+
+The key enters the models in two ways. The three numeric features of
+section 5.1 count the earlier entries of the franchise and the time since
+the latest one, from release metadata only. The key itself is a
+high-cardinality category for the frequency and temporal target encoders of
+section 5.2, so a release receives the shrunken mean of $z$ over the
+releases of its franchise in strictly earlier years of the training rows,
+and a first entry receives the prior $\mu(t)$. Entries released in the same
+year as the row are not counted by either, which keeps the two consistent.
+The rules recover franchises whose entries share a main title. They miss
+entries whose subtitle follows the main title without a separator
+("Assassin's Creed IV Black Flag") and merge unrelated titles that share a
+main title. The `franchise` group of the ablation (section 7.5) measures the
+accuracy that the four inputs add. The synthetic generator can group titles
+into franchises with a shared quality (`SyntheticSpec.franchise_share`),
+which gives test data with a franchise effect.
 
 ## 6. Models
 
@@ -354,6 +388,48 @@ prior knowledge where the data are sparse, such as the extremes of the
 critic score, and biases the fit when the true relation is not monotone.
 Section 7.6 describes the check that informs the choice.
 
+### 6.8 Forecast combination
+
+`models.combination` combines the forecasts of $M$ registered components
+(`combination.components`: ridge, LightGBM and CatBoost) on the log scale,
+
+$$
+\hat z_c(x) = \sum_{m=1}^{M} w_m\, \hat z_m(x), \qquad
+w_m \ge 0, \quad \sum_{m=1}^{M} w_m = 1.
+$$
+
+The errors of different model families are imperfectly correlated, so a
+combination is often more accurate than its best component (Bates and
+Granger, 1969). `combination_mean` uses equal weights, which are not
+estimated and in many applications are not improved upon by estimated
+weights (Smith and Wallis, 2009). `combination_stacked` estimates the
+weights from out-of-fold forecasts (Wolpert, 1992; Breiman, 1996). The
+latest `combination.inner_folds` (3) years of the training window form an
+inner expanding-window split, one year per fold, each fitted on at least
+`combination.min_train_years` (5) earlier years with titles purged across
+the boundary. With $\tilde z_{im}$ the forecast of component $m$ for row $i$
+of the inner validation years $\mathcal{O}$,
+
+$$
+\hat w = \arg\min_{w \in \Delta_M} \sum_{i \in \mathcal{O}}
+\Big(z_i - \sum_{m=1}^{M} w_m \tilde z_{im}\Big)^2,
+$$
+
+with $\Delta_M$ the probability simplex, solved by sequential least
+squares. Breiman (1996) found the non-negativity constraint necessary for
+stable weights; the sum-to-one constraint keeps the combination within the
+range of the component forecasts. The components are then refitted on all
+training rows, so the weights describe their relative accuracy on recent
+years under slightly shorter training windows. A training window with too
+few years for the inner split falls back to equal weights.
+
+Both combinations are registered models: `vgsales evaluate` compares them
+with their components on the same outer folds, and the report lists the
+stacked weights and the inner-fold scores of the components in every fold.
+The weights are estimated inside each outer training window, so the outer
+validation years never inform them. A stacked combination costs
+`inner_folds` + 1 fits of every component per outer fold.
+
 ## 7. Evaluation
 
 ### 7.1 Metrics
@@ -437,7 +513,7 @@ $$
 $$
 
 for every group of `ablation.groups` (platform, genre, studio, trend, season,
-critic score, platform footprint), with the fold mean and standard deviation
+critic score, platform footprint, franchise), with the fold mean and standard deviation
 of $\Delta_k$, the number of folds on which the ablation is worse, and
 Holm-adjusted Wilcoxon tests against the full model. Every ablation refits the
 whole pipeline on the same folds, encoders included. The effect of a group is
@@ -606,7 +682,9 @@ describe two variants that weaken the exchangeability requirement, by
 category and by the attributes of the forecast batch, and section 9.7 a
 variant whose width varies with the release under the same requirement.
 Section 9.8 scores the quantiles that the methods define jointly rather
-than one interval at a time.
+than one interval at a time. Sections 9.9 and 9.10 give full predictive
+distributions, and section 9.11 corrects the level of split conformal
+intervals after each release year from the coverage realized in it.
 
 ### 9.5 Mondrian conformal intervals
 
@@ -770,6 +848,130 @@ narrow, and an imbalance between the two middle bins a biased median, which
 coverage alone does not separate. The test treats rows as independent while
 releases of one year share market shocks, so its p-values are approximate.
 
+### 9.9 Gaussian predictive distribution
+
+`models.gaussian` gives a full predictive distribution of $z$,
+
+$$
+z \mid x \sim N\left(\hat\mu(x), \hat\sigma(x)^2\right), \qquad
+\hat\sigma(x) = \hat c\, \hat s(x),
+$$
+
+with the point model of section 9.2 and a scale model, both fitted on
+$\mathcal{D}_1$. If the residual is $z - \mu(x) = \sigma(x)\,\eta$ with
+$\eta$ independent of $x$, then $\log|z - \mu(x)| = \log\sigma(x) +
+\log|\eta|$, and a regression of the log absolute residuals on the
+features estimates $\log\sigma(x)$ up to the constant $E\log|\eta|$, the
+two-step estimator of multiplicative heteroscedasticity of Harvey (1976).
+The residuals are cross-fitted over title folds as in section 9.7 and
+raised to the floor $c_0 \bar r$ before the logarithm is taken, so that
+
+$$
+\hat s(x) = \max\left\{\exp \hat g(x),\; c_0 \bar r\right\},
+$$
+
+with $\hat g$ the fitted scale model, cannot fall to zero. The factor is
+the maximum likelihood estimate on the calibration years with the mean held
+at $\hat\mu$,
+
+$$
+\hat c = \left(\frac{1}{n} \sum_{i \in \mathcal{D}_2} e_i^2\right)^{1/2},
+\qquad e_i = \frac{z_i - \hat\mu(x_i)}{\hat s(x_i)},
+$$
+
+which absorbs the constant $\exp(-E\log|\eta|)$ and corrects the level of
+the scale for a change in spread between $\mathcal{D}_1$ and the latest
+years. The central interval $\hat\mu(x) \pm z_{1-\alpha/2}\,\hat\sigma(x)$
+has no finite-sample guarantee; its coverage is nominal only when the
+standardized residuals are Gaussian. The tail ratio, the conformal quantile
+of the $|e_i|$ divided by $z_{1-\alpha/2}\,\hat c$, is reported for every
+fold: above one, the calibration residuals have heavier tails than the
+Gaussian and the interval undercovers. On the original scale $1 + y$ is
+log-normal, with median $e^{\hat\mu(x)}$, so the point forecast is the one
+of the other methods.
+
+`vgsales intervals` scores the distribution by the closed-form CRPS of
+section 9.8 on the log scale (`crps_log`) and by its continuous PIT
+$u_i = \Phi((z_i - \hat\mu_i)/\hat\sigma_i)$ on ten equal bins, with the
+one-sample Kolmogorov-Smirnov test of uniformity. A U-shaped histogram
+indicates distributions that are too narrow, a hump distributions that are
+too wide, and a slope a biased centre.
+
+### 9.10 Quantile regression on a grid
+
+`models.quantile.QuantileGridRegressor` fits one LightGBM quantile model at
+each level $\tau_k = k/(K + 1)$, $k = 1, \dots, K$, with $K$ =
+`intervals.n_levels` (19), and rearranges the $K$ quantiles of each row as
+in section 9.1. The grid contains the median and the bounds of the central
+interval when $(K + 1)\alpha/2$ is an integer and $K$ is odd, which is
+checked when the method is built. The quantile grid and the Gaussian
+distribution are both scored by $\mathrm{CRPS}_K$ on this grid (section
+9.8), the Gaussian through its quantiles $\hat\mu_i + \hat\sigma_i
+\Phi^{-1}(\tau_k)$, so that a nonparametric and a parametric distribution
+are compared at the same levels, on the log scale and in units, with
+quantiles below zero sales raised to zero. The PIT is binned between
+consecutive grid quantiles into $K + 1$ bins of expected share $1/(K + 1)$
+and tested with Pearson's chi-square statistic with $K$ degrees of freedom.
+The $K$ models are fitted independently, so the cost of a fit grows linearly
+with $K$.
+
+### 9.11 Adaptive conformal inference
+
+The intervals of section 9.2 use the level $\alpha$ in every forecast year.
+When the scores of the forecast years are larger than those of the
+calibration years, coverage falls below $1 - \alpha$ and stays there for as
+long as the shift persists. Adaptive conformal inference (Gibbs and Candès,
+2021), implemented in `models.adaptive`, keeps a working level $\alpha_t$
+for forecast year $t$ and corrects it from the coverage realized in that
+year. With calibration scores $s_{t,(1)} \le \dots \le s_{t,(n_t)}$, the
+half-width of year $t$ is $\hat q_t = s_{t,(k_t)}$ with
+$k_t = \lceil (n_t + 1)(1 - \alpha_t) \rceil$, infinite when
+$k_t > n_t$ and the empty set when $k_t < 1$. After the sales of year $t$
+are observed, with $\mathrm{err}_t$ the share of its releases outside their
+intervals,
+
+$$
+\alpha_{t+1} = \alpha_t + \gamma\,(\alpha - \mathrm{err}_t),
+$$
+
+so undercoverage in one year widens the intervals of the next. With
+$\gamma = 0$ the level stays at $\alpha$ and the method is split conformal
+prediction. Gibbs and Candès update after each observation; here the sales
+of all releases of a year become known together, so $\mathrm{err}_t$ is
+the miscoverage rate of the year. Their argument carries over: a level
+below zero covers every release and a level above one none, so
+$\alpha_t \in [-\gamma, 1 + \gamma]$ when $\alpha_1 \in [0, 1]$, and summing
+the updates gives, for any sequence of data,
+
+$$
+\left| \frac{1}{T} \sum_{t=1}^{T} \mathrm{err}_t - \alpha \right|
+\le \frac{\max\{\alpha_1, 1 - \alpha_1\} + \gamma}{\gamma T}.
+$$
+
+The bound concerns the mean of the yearly miscoverage rates, which weights
+every year equally, holds without exchangeability, and says nothing about
+a single year. Over the few years of this design it is loose.
+
+The method is sequential, so it is evaluated over consecutive years rather
+than on the folds of section 4.2 (`evaluation.adaptive`). For each of the
+last `intervals.adaptive_years` (10) development years, the point model is
+refitted on the earlier years and calibrated on their latest
+`intervals.calibration_years`, as in section 9.2, and the absolute
+residuals of the year are stored. The level recursion then runs over the
+stored years for each step size in `intervals.adaptive_gammas` (0.1, 0.25
+and 0.5) and for $\gamma = 0$, so every method shares the point forecasts
+and calibration scores and differs only in its working level. `vgsales
+intervals` reports, for each step size, the mean of the yearly coverages,
+the pooled coverage, the deviation of the mean miscoverage from $\alpha$
+next to its bound, the largest and the root mean square deviation of the
+yearly coverage from $1 - \alpha$, the mean width of the bounded years and
+the number of unbounded years, with the coverage and the working level of
+every year. A large $\gamma$ reacts within a year to a shift but makes the
+width fluctuate; a small one behaves like split conformal prediction over a
+short horizon. The served bundle keeps the nominal level; updating its
+level once a year as the sales of the latest year become known is the
+corresponding use in production.
+
 ## 10. Explanations
 
 `vgsales explain` computes TreeSHAP values (Lundberg and Lee, 2017) of the
@@ -911,7 +1113,10 @@ comparable.
    change in the relation between attributes and sales, and conformal
    coverage holds only under exchangeability, within categories for Mondrian
    intervals, or under covariate shift with a correctly estimated ratio for
-   weighted intervals.
+   weighted intervals. Adaptive conformal inference (section 9.11) controls
+   the miscoverage averaged over years for any sequence of data, but not the
+   coverage of a given year, and reacts to a shift only after a year of
+   undercoverage.
 6. Dependence. Validation years are few and share training data, and rows of
    one year share market conditions, so tests across folds and coverage
    intervals by year understate the uncertainty. The bootstrap of section 7.4
@@ -921,17 +1126,26 @@ comparable.
    are independent of the attributes. Under heteroscedastic errors it
    corrects the average bias of a slate of releases but not the bias of an
    individual forecast.
-8. Predictive distributions. Each interval method defines three quantiles
+8. Predictive distributions. Most interval methods define three quantiles
    of a release, so $\mathrm{CRPS}_3$ and the PIT histogram (section 9.8)
-   assess calibration at those levels only, not of a full distribution. The
-   median of the conformal methods is the back-transformed conditional mean
-   of $z$, which is a median only when the residuals are symmetric on the log
-   scale. Normalized intervals (section 9.7) adapt the width to the release,
-   but their guarantee remains marginal.
+   assess them at those levels only. The median of the conformal methods is
+   the back-transformed conditional mean of $z$, which is a median only when
+   the residuals are symmetric on the log scale. Normalized intervals
+   (section 9.7) adapt the width to the release, but their guarantee
+   remains marginal. The Gaussian distribution (section 9.9) assumes a
+   symmetric, light-tailed error on the log scale, which the tail ratio and
+   the continuous PIT check, and the quantile grid (section 9.10) describes
+   the distribution at $K$ levels only, at a cost linear in $K$.
 9. Randomness of the fit. The seed check of section 7.7 varies only the
    randomness inside the fit; differences between models are also subject to
    the choice of folds and to sampling variation of the releases, which it
    does not measure.
+10. Franchise key. The franchise is inferred from titles by rules (section
+    5.3), which miss some entries and merge some unrelated titles, and a
+    franchise whose earlier entries were not tracked is encoded as new.
+11. Combination weights. Stacked weights (section 6.8) rest on the
+    forecasts of three recent years and vary between outer folds; when they
+    do, equal weights are the more stable choice.
 
 ## 14. Results
 
@@ -939,7 +1153,7 @@ Results to be filled from a full run on the VGChartz extract:
 
 | Analysis | Command | Report |
 |---|---|---|
-| Cross-validated model comparison | `vgsales evaluate` | `reports/cv_comparison.md` |
+| Cross-validated model comparison, including forecast combinations and their weights | `vgsales evaluate` | `reports/cv_comparison.md` |
 | Naive and smeared retransformation | `vgsales evaluate --smearing` | `reports/cv_comparison.md` |
 | Half-life of recency weights | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
@@ -947,7 +1161,7 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and quantile-grid distributions, and adaptive conformal coverage by year | `vgsales intervals` | `reports/interval_comparison.md` |
 | Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
@@ -966,6 +1180,9 @@ next-generation hyperparameter optimization framework. Proceedings of the
 25th ACM SIGKDD International Conference on Knowledge Discovery and Data
 Mining.
 
+Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
+Operational Research Quarterly, 20(4), 451-468.
+
 Bergstra, J., Bardenet, R., Bengio, Y., and Kégl, B. (2011). Algorithms for
 hyper-parameter optimization. Advances in Neural Information Processing
 Systems 24.
@@ -973,6 +1190,8 @@ Systems 24.
 Bracher, J., Ray, E. L., Gneiting, T., and Reich, N. G. (2021). Evaluating
 epidemic forecasts in an interval format. PLOS Computational Biology, 17(2),
 e1008618.
+
+Breiman, L. (1996). Stacked regressions. Machine Learning, 24(1), 49-64.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
@@ -1015,6 +1234,9 @@ are useful: Learning a variable's importance by studying an entire class of
 prediction models simultaneously. Journal of Machine Learning Research,
 20(177), 1-81.
 
+Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
+distribution shift. Advances in Neural Information Processing Systems 34.
+
 Gneiting, T., Balabdaoui, F., and Raftery, A. E. (2007). Probabilistic
 forecasts, calibration and sharpness. Journal of the Royal Statistical
 Society: Series B, 69(2), 243-268.
@@ -1043,6 +1265,9 @@ Mining.
 
 Guo, C. and Berkhahn, F. (2016). Entity embeddings of categorical variables.
 arXiv:1604.06737.
+
+Harvey, A. C. (1976). Estimating regression models with multiplicative
+heteroscedasticity. Econometrica, 44(3), 461-465.
 
 Holm, S. (1979). A simple sequentially rejective multiple test procedure.
 Scandinavian Journal of Statistics, 6(2), 65-70.
@@ -1107,6 +1332,10 @@ Intelligent Credit Scoring. Wiley.
 Smirnov, N. (1948). Table for estimating the goodness of fit of empirical
 distributions. Annals of Mathematical Statistics, 19(2), 279-281.
 
+Smith, J. and Wallis, K. F. (2009). A simple explanation of the forecast
+combination puzzle. Oxford Bulletin of Economics and Statistics, 71(3),
+331-355.
+
 Srivastava, N., Hinton, G., Krizhevsky, A., Sutskever, I., and
 Salakhutdinov, R. (2014). Dropout: A simple way to prevent neural networks
 from overfitting. Journal of Machine Learning Research, 15, 1929-1958.
@@ -1130,3 +1359,6 @@ statistical inference. Journal of the American Statistical Association,
 
 Winters, P. R. (1960). Forecasting sales by exponentially weighted moving
 averages. Management Science, 6(3), 324-342.
+
+Wolpert, D. H. (1992). Stacked generalization. Neural Networks, 5(2),
+241-259.

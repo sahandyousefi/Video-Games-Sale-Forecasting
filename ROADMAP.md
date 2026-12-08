@@ -161,7 +161,6 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
 
@@ -273,3 +272,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-07: 15.6b Register the quantile grid as the interval method `quantile_grid` with its number of levels in the `intervals` configuration, and score it by $\mathrm{CRPS}_K$ and the binned PIT on the grid in `vgsales intervals`, with the Gaussian distribution scored on the same grid.
 - [x] 2026-12-08: 15.7a Add adaptive conformal inference (Gibbs and Candès, 2021): a working level updated after each block of release years from its realized miscoverage, conformal quantiles at levels outside (0, 1), the long-run bound, and a year-by-year evaluation that refits the point model and its calibration for every forecast year and compares step sizes with split conformal intervals (step size zero) on identical fits.
 - [x] 2026-12-08: 15.7b Add `intervals.adaptive_years` and `intervals.adaptive_gammas` to the configuration, and report the year-by-year coverage of adaptive and split conformal intervals, with the long-run miscoverage and its bound, in `vgsales intervals` and its report.
+- [x] 2026-12-08: 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.

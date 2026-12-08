@@ -16,10 +16,10 @@ carry no information about the market.
 | Package | `vgsales` 0.1.0, bundle format 1 |
 | Task | Regression of lifetime global unit sales of one (title, console) release, in millions of units |
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
-| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost and an entity-embedding network, optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
+| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals and the quantile-based methods are evaluated on the folds but not served |
-| Inputs | Console, genre, publisher, developer, release date and critic score of the release, and the release dates of the title on other consoles; features as in section 5 |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian and quantile-grid distributions and adaptive conformal intervals are evaluated on the development years but not served |
+| Inputs | Console, genre, publisher, developer, release date and critic score of the release, the release dates of the title on other consoles, and the earlier entries of its franchise as inferred from the title; features as in section 5 |
 | Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, and SHA-256 fingerprints of the extract and the configuration (section 12.3) |
 | License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
 | Questions | Issues on the GitHub repository |
@@ -51,7 +51,8 @@ difference lies below zero.
 
 Analysts in publishing, platform or investment teams who read the forecast
 together with its interval and with domain information the model does not
-have (franchise history, marketing spend, competing releases).
+have (marketing spend, competing releases, franchise links that the
+title-based key misses).
 
 ### 2.3 Out-of-scope uses
 
@@ -81,6 +82,7 @@ recorded for every row and used to split the evaluation.
 | Genre | Genres differ in volume and in tail behaviour | Interval coverage by genre |
 | Unseen categories | New publishers, developers or consoles are encoded like rare categories and receive the prior of the target encoder | Reported per request by the service in `unseen_categories` |
 | Critic score and platform footprint | The critic score is missing for about 90% of rows, and both are only partly known before release | Enter with a missingness indicator; the accuracy lost without them is measured by the `launch_day` ablation (section 7.5) |
+| Franchise history | Sequels inherit the audience of earlier entries, while first entries have no such history; the franchise is inferred from titles by rules (section 5.3) | Franchise target encoding and counts of earlier entries; the accuracy they add is measured by the `franchise` ablation group (section 7.5) |
 
 ## 4. Metrics
 
@@ -93,6 +95,9 @@ recorded for every row and used to split the evaluation.
 | Mean width, interval score $S_\alpha$ | both | Sharpness and a proper score of the interval (Gneiting and Raftery, 2007) |
 | $\mathrm{CRPS}_3$ | both | Proper score of the lower bound, median and upper bound together, equal to the weighted interval score of Bracher et al. (2021) with one interval (section 9.8) |
 | PIT histogram, chi-square test | quantile bins | Calibration of the median and of both bounds; separates a biased median from an interval of the wrong width (section 9.8) |
+| CRPS in closed form, continuous PIT with the Kolmogorov-Smirnov test | $\log(1 + y)$ | Score and calibration of the Gaussian predictive distribution (section 9.9) |
+| $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the quantile-grid and Gaussian distributions at the same $K$ levels (section 9.10) |
+| Mean yearly coverage, deviation from $\alpha$ and its bound | interval | Long-run calibration of adaptive (Gibbs and Candès, 2021) and split conformal intervals over consecutive years (section 9.11) |
 
 Variation is reported as the fold mean and standard deviation, the pooled
 value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
@@ -168,9 +173,16 @@ also lists the holdout coverage by release year.
 Coverage of each interval method by release year, genre and console
 generation on the cross-validation folds, with Wilson intervals and a
 reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram of
-each method and, for normalized intervals, the spread of the predicted scale.
-Results to be filled from a full run. Source: `vgsales intervals`,
-`reports/interval_comparison.md`.
+each method, the CRPS and PIT of the Gaussian and quantile-grid
+distributions and, for normalized intervals, the spread of the predicted
+scale. The same report compares adaptive and split conformal intervals year
+by year over the last `intervals.adaptive_years` (10) development years.
+
+| Method | Mean coverage | Deviation from $\alpha$ | Bound | RMS deviation by year | Width (log) |
+|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | |
+
+Source: `vgsales intervals`, `reports/interval_comparison.md`.
 
 ### 7.4 Drivers of the forecast
 
@@ -248,7 +260,11 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
    console generation before use, and expect under-coverage after a market
    shift. When the interval report shows the weighted intervals with a small
    effective calibration size or a large unbounded share, the forecast years
-   differ strongly from the calibration years.
+   differ strongly from the calibration years. When adaptive conformal
+   intervals stay close to the nominal level over the years while split
+   conformal intervals do not, coverage shifts between consecutive years,
+   and the bundle should be recalibrated on the latest years as soon as
+   their sales are known.
 3. Forecasts made before reviews and ports are known are less accurate than
    the cross-validated scores of the full model suggest; the `launch_day`
    ablation gives the expected loss.
@@ -274,8 +290,18 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
    accuracy. Prefer a normalized bundle when the coverage of split conformal
    intervals varies across genres or console generations and the normalized
    intervals reduce that variation at a similar interval score.
+10. Select a combination like any other model, by its fold scores against
+    its components. When the stacked weights reported for each fold change
+    markedly from one fold to the next, prefer equal weights.
+11. Read forecasts for first entries and for titles whose franchise the
+    key does not recognise as forecasts without franchise history; for
+    sequels, the forecast leans on the sales of earlier entries in the
+    training years.
 
 ## References
+
+Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
+Operational Research Quarterly, 20(4), 451-468.
 
 Bracher, J., Ray, E. L., Gneiting, T., and Reich, N. G. (2021). Evaluating
 epidemic forecasts in an interval format. PLOS Computational Biology, 17(2),
@@ -283,6 +309,9 @@ e1008618.
 
 Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
 Journal of the American Statistical Association, 78(383), 605-610.
+
+Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
+distribution shift. Advances in Neural Information Processing Systems 34.
 
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
