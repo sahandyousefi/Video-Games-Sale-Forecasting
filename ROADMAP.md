@@ -26,10 +26,10 @@ release years that the model has not seen.
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
-|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, Gaussian predictive distributions, registries, series baselines
+|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian predictive distributions, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -161,7 +161,7 @@ and no interval method corrects its level after a shift in coverage between
 release years. This phase adds franchise features, forecast combination,
 full predictive distributions and an adaptive conformal method.
 
-- [ ] 15.7 Add adaptive conformal inference (Gibbs and Candès, 2021), which updates the miscoverage level after each release year, and compare its coverage by year with split conformal intervals.
+- [ ] 15.7b Add `intervals.adaptive_years` and `intervals.adaptive_gammas` to the configuration, and report the year-by-year coverage of adaptive and split conformal intervals, with the long-run miscoverage and its bound, in `vgsales intervals` and its report.
 - [ ] 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
@@ -272,3 +272,4 @@ full predictive distributions and an adaptive conformal method.
 - [x] 2026-12-07: 15.5b Register the Gaussian distribution as the interval method `gaussian`, and score the methods that give a full distribution by the closed-form CRPS and the continuous PIT with the Kolmogorov-Smirnov test in `vgsales intervals`.
 - [x] 2026-12-07: 15.6a Add LightGBM quantile regression on a grid of levels $k / (K + 1)$, one booster per level, with rearrangement and a check that the grid contains the levels of the central interval.
 - [x] 2026-12-07: 15.6b Register the quantile grid as the interval method `quantile_grid` with its number of levels in the `intervals` configuration, and score it by $\mathrm{CRPS}_K$ and the binned PIT on the grid in `vgsales intervals`, with the Gaussian distribution scored on the same grid.
+- [x] 2026-12-08: 15.7a Add adaptive conformal inference (Gibbs and Candès, 2021): a working level updated after each block of release years from its realized miscoverage, conformal quantiles at levels outside (0, 1), the long-run bound, and a year-by-year evaluation that refits the point model and its calibration for every forecast year and compares step sizes with split conformal intervals (step size zero) on identical fits.
