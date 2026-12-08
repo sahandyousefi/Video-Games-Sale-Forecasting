@@ -724,7 +724,11 @@ class IntervalConfig:
     which is checked when the method is built. ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
-    above.
+    above. Adaptive conformal inference is evaluated over the last
+    ``adaptive_years`` development years, one year per step, with split
+    conformal intervals around ``point_model`` refitted for every year and
+    the working level updated with each step size in ``adaptive_gammas``;
+    None skips the evaluation.
     """
 
     alpha: float = 0.1
@@ -751,6 +755,8 @@ class IntervalConfig:
     scale_floor: float = 0.05
     n_levels: int = 19
     bundle_method: str = "conformal"
+    adaptive_years: int | None = 10
+    adaptive_gammas: tuple[float, ...] = (0.1, 0.25, 0.5)
 
     def __post_init__(self) -> None:
         if self.bundle_method not in BUNDLE_INTERVAL_METHODS:
@@ -768,6 +774,7 @@ class IntervalConfig:
         _require_int("intervals.min_group_size", self.min_group_size, 1)
         self._check_weighted()
         self._check_scale()
+        self._check_adaptive()
         if not self.methods:
             raise ValueError("intervals.methods must name at least one method")
         if len(set(self.methods)) != len(self.methods):
@@ -791,6 +798,25 @@ class IntervalConfig:
                 "levels follow from intervals.alpha"
             )
         object.__setattr__(self, "quantile_params", dict(self.quantile_params))
+
+    def _check_adaptive(self) -> None:
+        if self.adaptive_years is not None:
+            _require_int("intervals.adaptive_years", self.adaptive_years, 1)
+        gammas = tuple(self.adaptive_gammas)
+        for gamma in gammas:
+            if isinstance(gamma, bool) or not isinstance(gamma, int | float):
+                raise TypeError(
+                    f"intervals.adaptive_gammas must hold numbers, got {gamma!r}"
+                )
+            if not 0.0 < gamma < float("inf"):
+                raise ValueError(
+                    f"intervals.adaptive_gammas must be positive, got {gamma}"
+                )
+        if not gammas:
+            raise ValueError("intervals.adaptive_gammas must hold a step size")
+        if len(set(gammas)) != len(gammas):
+            raise ValueError(f"intervals.adaptive_gammas has duplicates: {gammas}")
+        object.__setattr__(self, "adaptive_gammas", tuple(float(g) for g in gammas))
 
     def _check_scale(self) -> None:
         if not isinstance(self.scale_model, str) or not self.scale_model:

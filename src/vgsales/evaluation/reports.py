@@ -18,8 +18,10 @@ the selected half-life of each model (:mod:`vgsales.evaluation.recency`). The
 interval report holds the
 cross-validated interval scores of each method, their coverage by release
 year, by genre and by console generation (:mod:`vgsales.evaluation.interval_cv`,
-:mod:`vgsales.evaluation.coverage`), and the per-fold diagnostics of the
-weighted and normalized conformal intervals. The SHAP report holds the global TreeSHAP
+:mod:`vgsales.evaluation.coverage`), the per-fold diagnostics of the
+weighted and normalized conformal intervals, and the year-by-year coverage of
+adaptive and split conformal intervals (:mod:`vgsales.evaluation.adaptive`).
+The SHAP report holds the global TreeSHAP
 importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
 explanations of single rows (:mod:`vgsales.explain.local`) and, when
@@ -52,6 +54,12 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 import pandas as pd
 
+from vgsales.evaluation.adaptive import (
+    SPLIT_METHOD,
+    AdaptiveConformalResult,
+    adaptive_summary,
+    adaptive_table,
+)
 from vgsales.evaluation.bootstrap import (
     CHALLENGER,
     CHAMPION,
@@ -1739,6 +1747,127 @@ def coverage_pivot(table: pd.DataFrame, label: str) -> pd.DataFrame:
     return out
 
 
+def adaptive_pivot(table: pd.DataFrame, value: str = "coverage") -> pd.DataFrame:
+    """Per-year values of each adaptive method, with the year size, in wide form.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Output of :func:`vgsales.evaluation.adaptive.adaptive_table`.
+    value : str, default "coverage"
+        Column of ``table`` to spread, for example ``coverage`` or ``level``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by ``release_year`` when every block is one year, and by the
+        year range ``years`` otherwise, with column ``n`` and one column per
+        method in the order of ``table``.
+    """
+    methods = list(dict.fromkeys(table[METHOD_COLUMN]))
+    single = bool((table["val_start"] == table["val_end"]).all())
+    label = "release_year" if single else "years"
+    if single:
+        keys = table["val_start"]
+    else:
+        keys = table["val_start"].astype(str) + "-" + table["val_end"].astype(str)
+    frame = table.assign(**{label: keys.to_numpy()})
+    wide = frame.pivot(index=label, columns=METHOD_COLUMN, values=value)
+    sizes = frame.drop_duplicates(label).set_index(label)["n"]
+    out = pd.concat([sizes.rename("n"), wide.loc[:, methods]], axis=1)
+    out.index.name = label
+    out.columns.name = None
+    return out
+
+
+_ADAPTIVE_LABELS: Final = {
+    "mean_coverage": "Mean coverage",
+    "pooled_coverage": "Pooled coverage",
+    "deviation": "Deviation",
+    "bound": "Bound",
+    "max_deviation": "Max deviation",
+    "rms_deviation": "RMS deviation",
+    "mean_width_log": "Width log",
+    "n_unbounded": "Unbounded",
+    "n_empty": "Empty",
+    "final_level": "Final level",
+}
+
+
+def _adaptive_summary_table(
+    results: Mapping[str, AdaptiveConformalResult],
+) -> pd.DataFrame:
+    table = adaptive_summary(results).loc[:, list(_ADAPTIVE_LABELS)]
+    # The bound does not exist for a fixed level; n/a reads better than inf.
+    table["bound"] = table["bound"].where(np.isfinite(table["bound"]))
+    for column in ("n_unbounded", "n_empty"):
+        table[column] = table[column].astype(int)
+    table = table.rename(columns=_ADAPTIVE_LABELS)
+    table.index.name = "Method"
+    return table
+
+
+def _adaptive_section(
+    results: Mapping[str, AdaptiveConformalResult], metadata: Mapping[str, Any]
+) -> list[str]:
+    settings = metadata.get("config", {}).get("intervals", {})
+    first = next(iter(results.values()))
+    n_steps = len(first.per_step)
+    point = settings.get("point_model", "the point model")
+    calibration = settings.get("calibration_years")
+    calibrated = (
+        f"calibrated on their latest {calibration} years"
+        if calibration
+        else "calibrated on their latest years"
+    )
+    table = adaptive_table(results)
+    sections = [
+        "## Adaptive conformal intervals",
+        f"Adaptive conformal inference (Gibbs and Candès, 2021) over the last "
+        f"{n_steps} development years, one year per step. For each year the "
+        f"point model ({point}) is refitted on the earlier years and "
+        f"{calibrated}. {SPLIT_METHOD} is the split conformal interval of that "
+        "fit at the nominal level; aci_g starts at the nominal level and, after "
+        "each year, adds g times the nominal miscoverage minus the miscoverage "
+        "of the year to its working level. All methods share the point "
+        "forecasts and calibration scores, so their differences come from the "
+        "level alone. Mean coverage weights every year equally, pooled "
+        "coverage every row. Deviation is the distance of the mean yearly "
+        "miscoverage from alpha, and Bound is the guarantee of Gibbs and "
+        "Candès on it, (max(a1, 1 - a1) + g) / (g T) with a1 the initial level "
+        "and T the number of years, which holds for any sequence of data but "
+        "is loose over few years. Max and RMS deviation are the largest and "
+        "the root mean square distance of the yearly coverage from the "
+        "nominal level. Width log averages the bounded years on the "
+        "log(1 + sales) scale; a working level at or below zero gives an "
+        "unbounded interval, and one at or above one an empty set.",
+        markdown_table(_adaptive_summary_table(results)),
+        "### Coverage by release year",
+        markdown_table(adaptive_pivot(table, "coverage")),
+    ]
+    adaptive = table[table[METHOD_COLUMN] != SPLIT_METHOD]
+    if len(adaptive):
+        sections += [
+            "### Working level by release year",
+            "Level used for the intervals of each year, before its update.",
+            markdown_table(adaptive_pivot(adaptive, "level")),
+        ]
+    return sections
+
+
+def adaptive_record(results: Mapping[str, AdaptiveConformalResult]) -> dict[str, Any]:
+    """Collect the year-by-year adaptive conformal results in a JSON-ready dict."""
+    first = next(iter(results.values()))
+    return to_jsonable(
+        {
+            "alpha": first.alpha,
+            "initial": first.initial,
+            "summary": adaptive_summary(results).reset_index().to_dict("records"),
+            "per_year": adaptive_table(results).to_dict(orient="records"),
+        }
+    )
+
+
 def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[str]:
     settings = metadata.get("config", {}).get("intervals", {})
     lines = []
@@ -1856,6 +1985,7 @@ def interval_markdown(
     by_genre: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
+    adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
 ) -> str:
     """Render the interval comparison as a markdown document.
 
@@ -1871,6 +2001,9 @@ def interval_markdown(
         ``skipped_models`` and ``figure`` as written by the command line.
     by_generation : pandas.DataFrame, optional
         Coverage table with ``platform_generation`` labels.
+    adaptive : mapping of str to AdaptiveConformalResult, optional
+        Year-by-year adaptive and split conformal intervals from
+        :func:`vgsales.evaluation.adaptive.compare_adaptive`.
 
     Returns
     -------
@@ -1961,6 +2094,8 @@ def interval_markdown(
             "without a generation.",
             markdown_table(coverage_pivot(by_generation, "platform_generation")),
         ]
+    if adaptive:
+        sections += _adaptive_section(adaptive, metadata)
     figure = metadata.get("figure")
     if figure:
         sections += [
@@ -2009,6 +2144,7 @@ def interval_record(
     by_genre: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
+    adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, interval scores and coverage tables in a JSON-ready dict."""
     methods = {
@@ -2048,6 +2184,8 @@ def interval_record(
     }
     if by_generation is not None:
         record["coverage_by_generation"] = by_generation.to_dict(orient="records")
+    if adaptive:
+        record["adaptive"] = adaptive_record(adaptive)
     return to_jsonable(record)
 
 
@@ -2058,10 +2196,12 @@ def write_interval_report(
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
+    adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
 ) -> tuple[Path, Path]:
     """Write ``interval_metrics.json`` and ``interval_comparison.md``.
 
-    ``by_generation`` adds the coverage by console generation to both files.
+    ``by_generation`` adds the coverage by console generation to both files,
+    and ``adaptive`` the year-by-year adaptive conformal results.
 
     Returns
     -------
@@ -2070,9 +2210,13 @@ def write_interval_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    record = interval_record(results, by_year, by_genre, metadata, by_generation)
+    record = interval_record(
+        results, by_year, by_genre, metadata, by_generation, adaptive
+    )
     json_path = _write(directory / INTERVALS_JSON, _dump(record))
-    markdown = interval_markdown(results, by_year, by_genre, metadata, by_generation)
+    markdown = interval_markdown(
+        results, by_year, by_genre, metadata, by_generation, adaptive
+    )
     md_path = _write(directory / INTERVALS_MARKDOWN, markdown)
     return json_path, md_path
 

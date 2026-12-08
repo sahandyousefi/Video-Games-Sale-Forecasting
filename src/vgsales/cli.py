@@ -49,7 +49,10 @@ interval score, and their coverage by release year, by genre and by console
 generation, with a reliability figure of up to three methods when
 matplotlib is installed. For weighted conformal intervals it also reports
 the effective calibration size and the share of unbounded rows of each
-fold. Like ``evaluate``, it never reads the holdout.
+fold. Over the last ``intervals.adaptive_years`` development years it
+compares adaptive conformal intervals, whose level is updated after each
+year, with split conformal intervals on the same yearly fits. Like
+``evaluate``, it never reads the holdout.
 
 ``vgsales explain`` fits the configured boosting models on all development
 years and writes their TreeSHAP importance by input column. For the first
@@ -156,6 +159,13 @@ from vgsales.evaluation.ablation import (
     ablation_sets,
     ablation_table,
 )
+from vgsales.evaluation.adaptive import (
+    AdaptiveConformalResult,
+    adaptive_summary,
+    adaptive_table,
+    compare_adaptive,
+    conformal_steps,
+)
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
 from vgsales.evaluation.combination import WeightRecorder, weight_matrix
 from vgsales.evaluation.coverage import (
@@ -180,6 +190,7 @@ from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
     SYNTHETIC,
+    adaptive_pivot,
     coverage_pivot,
     diagnostic_sections,
     paired_tests,
@@ -1006,6 +1017,51 @@ def _coverage_figure(
     return path
 
 
+def _adaptive_intervals(
+    config: Config, X: pd.DataFrame, y: pd.Series
+) -> dict[str, AdaptiveConformalResult] | None:
+    settings = config.intervals
+    if settings.adaptive_years is None:
+        return None
+    hint = missing_dependency(settings.point_model, config)
+    if hint is not None:
+        print(f"\nskipped the adaptive conformal evaluation: {hint}")
+        return None
+    cv = ExpandingWindowSplit(
+        n_splits=settings.adaptive_years,
+        min_train_years=config.split.min_train_years,
+        gap_years=config.split.gap_years,
+        group_column=GROUP_COLUMN,
+    )
+    try:
+        steps = conformal_steps(
+            make_model(settings.point_model, config),
+            X,
+            y,
+            cv,
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            target_transform=config.target.transform,
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"intervals.adaptive_years={settings.adaptive_years}: {error}"
+        ) from error
+    results = compare_adaptive(steps, settings.alpha, settings.adaptive_gammas)
+    columns = ["mean_coverage", "pooled_coverage", "deviation", "bound"]
+    columns += ["rms_deviation", "mean_width_log", "n_unbounded", "final_level"]
+    print(
+        f"\nadaptive and split conformal intervals around {settings.point_model} "
+        f"over the last {len(steps)} development years:"
+    )
+    summary = adaptive_summary(results).loc[:, columns]
+    print(summary.to_string(float_format="{:.4f}".format))
+    print("\nadaptive conformal coverage by release year:")
+    table = adaptive_pivot(adaptive_table(results))
+    print(table.to_string(float_format="{:.3f}".format))
+    return results
+
+
 def _intervals(args: argparse.Namespace, config: Config) -> int:
     models, skipped = _interval_models(args, config)
     dataset, source = _dataset(args, config)
@@ -1054,6 +1110,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))
+    adaptive = _adaptive_intervals(config, X, y)
     directory = _report_dir(args, config, source)
     if directory is not None:
         directory = Path(directory)
@@ -1064,7 +1121,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         if figure is not None:
             metadata["figure"] = COVERAGE_FIGURE.as_posix()
         paths = write_interval_report(
-            results, by_year, by_genre, directory, metadata, by_generation
+            results, by_year, by_genre, directory, metadata, by_generation, adaptive
         )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))

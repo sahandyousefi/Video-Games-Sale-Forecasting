@@ -635,6 +635,9 @@ def test_intervals_compares_methods_and_writes_reports(
     assert "PIT shares of the pooled out-of-fold rows:" in out
     folds = out.split("folds:")[1].split("cross-validated")[0]
     assert len(folds.strip().splitlines()) == 1 + 3
+    assert "around ridge over the last 10 development years" in out
+    years = out.split("adaptive conformal coverage by release year:")[1]
+    assert len(years.strip().split("\n\n")[0].splitlines()) == 2 + 10
 
     record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
     assert list(record["methods"]) == ["conformal"]
@@ -643,12 +646,48 @@ def test_intervals_compares_methods_and_writes_reports(
     assert "not evaluated" in markdown
     assert "## Probabilistic calibration" in markdown
     assert record["methods"]["conformal"]["pit"]["test"]["dof"] == 3
+    adaptive = record["adaptive"]
+    methods = [row["method"] for row in adaptive["summary"]]
+    assert methods == ["split", "aci_0.1", "aci_0.25", "aci_0.5"]
+    assert len(adaptive["per_year"]) == 4 * 10
+    assert "## Adaptive conformal intervals" in markdown
     has_figure = original("matplotlib") is not None
     assert (reports / "figures" / "interval_coverage.png").is_file() == has_figure
     assert ("## Reliability figure" in markdown) == has_figure
 
     assert main([*argv, "--methods", "quantile"]) == 1
     assert "unavailable" in capsys.readouterr().err
+
+
+def test_intervals_adaptive_years(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "adaptive.yaml"
+    base = (
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n"
+    )
+    path.write_text(base + "  adaptive_years: null\n", encoding="utf-8")
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--methods", "conformal"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    assert "adaptive conformal coverage" not in capsys.readouterr().out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    assert "adaptive" not in record
+
+    path.write_text(
+        base + "  adaptive_years: 4\n  adaptive_gammas: [1.0]\n", encoding="utf-8"
+    )
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "over the last 4 development years" in out
+    years = out.split("adaptive conformal coverage by release year:")[1]
+    assert "split  aci_1" in years
+
+    path.write_text(base + "  adaptive_years: 40\n", encoding="utf-8")
+    assert main(argv) == 1
+    assert "intervals.adaptive_years=40" in capsys.readouterr().err
 
 
 def test_intervals_without_matplotlib_skip_the_figure(

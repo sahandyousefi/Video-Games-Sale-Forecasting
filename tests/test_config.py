@@ -329,6 +329,12 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.scale_floor == pytest.approx(0.05)
     assert cfg.intervals.bundle_method == "conformal"
     assert cfg.intervals.n_levels == 19
+    assert cfg.intervals.adaptive_years == 10
+    assert cfg.intervals.adaptive_gammas == (0.1, 0.25, 0.5)
+    skipped = config_from_dict({"intervals": {"adaptive_years": None}})
+    assert skipped.intervals.adaptive_years is None
+    integral = config_from_dict({"intervals": {"adaptive_gammas": [1]}})
+    assert integral.intervals.adaptive_gammas == (1.0,)
     mondrian = config_from_dict({"intervals": {"bundle_method": "mondrian"}})
     assert mondrian.intervals.bundle_method == "mondrian"
     in_sample = config_from_dict({"intervals": {"scale_folds": None}})
@@ -378,6 +384,12 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"scale_folds": 1}}, ValueError),
         ({"intervals": {"scale_folds": 2.0}}, TypeError),
         ({"intervals": {"scale_floor": 0}}, ValueError),
+        ({"intervals": {"adaptive_years": 0}}, ValueError),
+        ({"intervals": {"adaptive_years": 2.5}}, TypeError),
+        ({"intervals": {"adaptive_gammas": []}}, ValueError),
+        ({"intervals": {"adaptive_gammas": [0.0]}}, ValueError),
+        ({"intervals": {"adaptive_gammas": [0.1, 0.1]}}, ValueError),
+        ({"intervals": {"adaptive_gammas": ["0.1"]}}, TypeError),
         ({"intervals": {"scale_floor": 1.5}}, ValueError),
         ({"intervals": {"scale_floor": "0.1"}}, TypeError),
         ({"intervals": {"n_levels": 0}}, ValueError),

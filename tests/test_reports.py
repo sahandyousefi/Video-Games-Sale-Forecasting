@@ -19,6 +19,11 @@ from vgsales.evaluation.ablation import (
     ablation_sets,
     ablation_table,
 )
+from vgsales.evaluation.adaptive import (
+    adaptive_table,
+    compare_adaptive,
+    conformal_steps,
+)
 from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_table
 from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
@@ -34,6 +39,8 @@ from vgsales.evaluation.reports import (
     SHAP_MARKDOWN,
     SYNTHETIC,
     ablation_stem,
+    adaptive_pivot,
+    adaptive_record,
     challenge_markdown,
     challenge_stem,
     coverage_pivot,
@@ -775,3 +782,56 @@ def test_ablation_report(setup, tmp_path: Path) -> None:
         "The data are synthetic",
     ):
         assert text in markdown
+
+
+@pytest.fixture(scope="module")
+def adaptive_setup():
+    dataset = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), load_config()
+    )
+    X, y = dataset.development()
+    ridge = make_pipeline(make_preprocessor(scale=True), Ridge())
+    cv = ExpandingWindowSplit(n_splits=6, min_train_years=6)
+    steps = conformal_steps(ridge, X, y, cv, alpha=0.2)
+    return compare_adaptive(steps, alpha=0.2, gammas=[0.5, 2.0])
+
+
+def test_interval_report_with_adaptive_conformal(
+    interval_setup, adaptive_setup, tmp_path: Path
+) -> None:
+    results, by_year, by_genre, metadata = interval_setup
+    metadata = {**metadata, "config": {"intervals": {"point_model": "ridge"}}}
+    json_path, md_path = write_interval_report(
+        results, by_year, by_genre, tmp_path, metadata, adaptive=adaptive_setup
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))["adaptive"]
+    assert record["alpha"] == 0.2
+    assert [row["method"] for row in record["summary"]] == [
+        "split",
+        "aci_0.5",
+        "aci_2",
+    ]
+    assert record["summary"][0]["bound"] is None
+    assert record["summary"][1]["bound"] == pytest.approx((0.8 + 0.5) / (0.5 * 6))
+    assert len(record["per_year"]) == 3 * 6
+    assert record == adaptive_record(adaptive_setup)
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "## Adaptive conformal intervals" in markdown
+    assert "over the last 6 development years" in markdown
+    assert "point model (ridge)" in markdown
+    assert "| release_year | n | split | aci_0.5 | aci_2 |" in markdown
+    assert "| release_year | n | aci_0.5 | aci_2 |" in markdown
+    without = interval_markdown(results, by_year, by_genre, metadata)
+    assert "Adaptive conformal" not in without
+
+
+def test_adaptive_pivot(adaptive_setup) -> None:
+    table = adaptive_table(adaptive_setup)
+    wide = adaptive_pivot(table)
+    assert wide.index.name == "release_year"
+    assert list(wide.columns) == ["n", "split", "aci_0.5", "aci_2"]
+    split = adaptive_setup["split"].per_step
+    np.testing.assert_allclose(wide["split"], split["coverage"])
+    assert wide["n"].tolist() == split["n"].tolist()
+    blocks = table.assign(val_end=table["val_start"] + 1)
+    assert adaptive_pivot(blocks, "level").index.name == "years"
