@@ -2,8 +2,9 @@
 
 Every report carries the metadata needed to reproduce it: the package
 version, the data source, the configuration, the SHA-256 fingerprints of the
-extract and of the configuration (:mod:`vgsales.provenance`) and the sizes
-and year ranges of the development and holdout sets. JSON files hold all metrics at full
+extract and of the configuration, the Python and library versions of the run
+with their fingerprint (:mod:`vgsales.provenance`) and the sizes and year
+ranges of the development and holdout sets. JSON files hold all metrics at full
 precision, with undefined values (for example the spread of a single fold)
 written as ``null``. Markdown files hold the tables meant for reading. When
 two or more models are compared on two or more folds, the cross-validation
@@ -93,7 +94,7 @@ from vgsales.explain.permutation import (
 from vgsales.explain.tree_shap import importance_table
 from vgsales.models.intervals import METHOD_SUMMARIES
 from vgsales.monitoring.report import PREDICTION, DriftReport
-from vgsales.provenance import CONFIG, DATA, SHORT_LENGTH, short
+from vgsales.provenance import CONFIG, DATA, ENVIRONMENT, SHORT_LENGTH, short
 
 if TYPE_CHECKING:
     from vgsales.evaluation.recency import HalfLifeSelection
@@ -198,8 +199,9 @@ def fingerprint_line(metadata: Mapping[str, Any]) -> str | None:
     -------
     str or None
         Markdown list item with the first :data:`vgsales.provenance.SHORT_LENGTH`
-        digits of the data and configuration digests, and of the batch digest
-        when present; None when ``metadata`` holds no fingerprints.
+        digits of the data and configuration digests, and of the environment
+        and batch digests when present; None when ``metadata`` holds no
+        fingerprints.
     """
     digests = metadata.get("fingerprints")
     if not digests:
@@ -208,9 +210,32 @@ def fingerprint_line(metadata: Mapping[str, Any]) -> str | None:
         f"data `{short(digests.get(DATA))}`",
         f"configuration `{short(digests.get(CONFIG))}`",
     ]
+    if digests.get(ENVIRONMENT):
+        parts.append(f"environment `{short(digests[ENVIRONMENT])}`")
     if digests.get("batch"):
         parts.append(f"batch `{short(digests['batch'])}`")
     return f"- Fingerprints (SHA-256, first {SHORT_LENGTH} digits): " + ", ".join(parts)
+
+
+def environment_line(metadata: Mapping[str, Any]) -> str | None:
+    """Return the report line with the Python and library versions of the run.
+
+    Returns
+    -------
+    str or None
+        Markdown list item, or None when ``metadata`` holds no environment.
+    """
+    record = metadata.get(ENVIRONMENT)
+    if not record:
+        return None
+    line = (
+        f"- Environment: Python {record.get('python', 'unknown')} on "
+        f"{record.get('platform', 'unknown')}"
+    )
+    libraries = record.get("libraries") or {}
+    if libraries:
+        line += "; " + ", ".join(f"{name} {v}" for name, v in libraries.items())
+    return line
 
 
 def _header_lines(metadata: Mapping[str, Any]) -> list[str]:
@@ -225,9 +250,9 @@ def _header_lines(metadata: Mapping[str, Any]) -> list[str]:
         f"- Package version {metadata.get('version', 'unknown')}, "
         f"generated {metadata.get('created', _now())}"
     )
-    fingerprint = fingerprint_line(metadata)
-    if fingerprint:
-        lines.append(fingerprint)
+    for line in (fingerprint_line(metadata), environment_line(metadata)):
+        if line:
+            lines.append(line)
     return lines
 
 

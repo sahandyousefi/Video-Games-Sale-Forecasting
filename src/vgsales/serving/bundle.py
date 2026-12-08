@@ -18,8 +18,8 @@ release into a point forecast and a prediction interval:
   loaded release), from which the platform features of a request are
   computed exactly as for the training rows;
 - the package version and the provenance of the fitting data, including
-  the SHA-256 fingerprints of the extract and of the configuration
-  (:mod:`vgsales.provenance`).
+  the SHA-256 fingerprints of the extract and of the configuration, and the
+  Python and library versions of the fit (:mod:`vgsales.provenance`).
 
 For a request with point prediction :math:`\hat z` on the log scale, the
 bundle returns :math:`\hat y = e^{\hat z} - 1` and the interval
@@ -49,7 +49,9 @@ other rows of the same request, so a batch can describe a multi-platform
 launch.
 
 Bundles are written with joblib, which unpickles arbitrary objects when
-loading. Load bundles only from trusted locations.
+loading. Load bundles only from trusted locations, and with the library
+versions recorded in the bundle; loading under other versions raises a
+warning that lists them.
 """
 
 from __future__ import annotations
@@ -82,6 +84,7 @@ from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import predict_sales_interval
 from vgsales.models.registry import make_model, missing_dependency
 from vgsales.models.target import with_target_transform
+from vgsales.provenance import ENVIRONMENT, environment, environment_differences
 
 BUNDLE_FORMAT: Final = 1
 REFERENCE_COLUMNS: Final = ("title", "console", "release_date")
@@ -508,6 +511,11 @@ class ModelBundle:
         """Digests of the extract and configuration, empty when not recorded."""
         return dict(self.metadata.get("fingerprints") or {})
 
+    @property
+    def environment(self) -> dict[str, Any]:
+        """Python and library versions of the fit, empty when not recorded."""
+        return dict(self.metadata.get(ENVIRONMENT) or {})
+
     def summary(self) -> dict[str, Any]:
         """Describe the bundle as plain Python types."""
         return {
@@ -526,6 +534,7 @@ class ModelBundle:
             "features": self.features.to_dict(),
             "n_reference": len(self.reference),
             "fingerprints": self.fingerprints,
+            "environment": self.environment,
         }
 
     def save(self, path: str | Path) -> Path:
@@ -561,6 +570,13 @@ class ModelBundle:
             warnings.warn(
                 f"bundle built with vgsales {bundle.version}, loaded with "
                 f"{__version__}",
+                UserWarning,
+                stacklevel=2,
+            )
+        changes = environment_differences(bundle.environment, environment())
+        if bundle.environment and changes:
+            warnings.warn(
+                "bundle built under other library versions: " + "; ".join(changes),
                 UserWarning,
                 stacklevel=2,
             )

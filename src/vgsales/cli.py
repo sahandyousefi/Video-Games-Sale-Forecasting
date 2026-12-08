@@ -93,14 +93,15 @@ optimistically biased. The holdout score of ``train --tuned`` is not.
 ``vgsales index`` lists the markdown reports of the report directory in
 the order of the pipeline, with their data source, package version,
 creation time and fingerprints, and writes the list to ``index.md``. It
-flags directories whose reports come from more than one extract or
-configuration. ``make reproduce`` runs the pipeline in order and ends with
-it.
+flags directories whose reports come from more than one extract,
+configuration or environment. ``make reproduce`` runs the pipeline in order
+and ends with it.
 
 All other commands read the extract from ``data.raw_path`` unless ``--data`` or
 ``--synthetic`` is given, and write JSON and markdown reports to
 ``output.report_dir``. Every report, saved model and bundle records the
-SHA-256 fingerprints of the extract and of the configuration
+SHA-256 fingerprints of the extract and of the configuration, and the
+Python and library versions of the run with their fingerprint
 (:mod:`vgsales.provenance`). Scores computed on synthetic data describe the
 generator, not the market; they are labelled as such and written only to an
 explicit ``--report-dir``. For the same reason, parameters tuned on synthetic
@@ -111,8 +112,8 @@ with one nested run per model, ``tune`` and ``bundle`` log one run each, and
 ``train`` logs its run with the holdout scores and the fitted model, which it
 registers as a new version of ``tracking.registered_model``. Every run is
 tagged with the command and the data source, so that runs on synthetic data
-can be filtered out, and with the fingerprints of the extract and the
-configuration.
+can be filtered out, and with the fingerprints of the extract, the
+configuration and the environment.
 """
 
 from __future__ import annotations
@@ -267,7 +268,7 @@ from vgsales.monitoring.report import (
     DriftSettings,
     drift_report,
 )
-from vgsales.provenance import DATA, file_digest, fingerprints, short
+from vgsales.provenance import DATA, file_digest, provenance, short
 from vgsales.serving.bundle import ModelBundle, fit_bundle
 from vgsales.tracking import (
     Tracker,
@@ -375,7 +376,7 @@ def _metadata(config: Config, dataset: Dataset, source: str) -> dict[str, Any]:
         "source": source,
         "version": __version__,
         "config": config.to_dict(),
-        "fingerprints": fingerprints(dataset.fingerprint, config),
+        **provenance(dataset.fingerprint, config),
         "dataset": dataset.summary(),
     }
 
@@ -403,7 +404,7 @@ def _run_tags(command: str, source: str, model: str | None = None) -> dict[str, 
 def _log_inputs(tracker: Tracker, config: Config, dataset: Dataset) -> None:
     tracker.log_params(config.to_dict())
     tracker.log_params(dataset.summary(), prefix="dataset")
-    digests = fingerprints(dataset.fingerprint, config)
+    digests = provenance(dataset.fingerprint, config)["fingerprints"]
     tracker.set_tags(
         {f"{key}_sha256": digest for key, digest in digests.items() if digest}
     )
@@ -972,7 +973,7 @@ def _series(args: argparse.Namespace, config: Config) -> int:
             "source": source,
             "version": __version__,
             "config": config.to_dict(),
-            "fingerprints": fingerprints(data.fingerprint, config),
+            **provenance(data.fingerprint, config),
             "series": summary,
         }
         if skipped:
@@ -1552,7 +1553,8 @@ def _index(args: argparse.Namespace, config: Config) -> int:
     for entry in collect_reports(directory):
         print(
             f"{entry.command or 'other':<10} {entry.path.name}  ({entry.source}; "
-            f"data {entry.data_fingerprint}, config {entry.config_fingerprint})"
+            f"data {entry.data_fingerprint}, config {entry.config_fingerprint}, "
+            f"environment {entry.environment_fingerprint})"
         )
     print(f"\nwrote {path}")
     return 0

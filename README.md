@@ -73,7 +73,7 @@ excluded by construction and covered by tests.
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
 | Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
 | Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions | |
-| Tracking and provenance | Optional MLflow runs and model registry; SHA-256 fingerprints of the extract and the configuration in every report and bundle | |
+| Tracking and provenance | Optional MLflow runs and model registry; SHA-256 fingerprints of the extract, the configuration and the Python and library versions in every report and bundle | |
 
 ## Results
 
@@ -196,9 +196,9 @@ vgsales evaluate --synthetic 3000 --models global_median group_median ridge
 `make reproduce` runs the steps above except the search, in this order, and
 ends with `vgsales index`, which writes `reports/index.md`: every report in
 pipeline order with its data source, package version, creation time and the
-SHA-256 fingerprints of the extract and of the configuration it was computed
-from. The index flags a directory whose reports come from more than one
-extract or configuration. It needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
+SHA-256 fingerprints of the extract, of the configuration and of the
+environment it was computed from. The index flags a directory whose reports
+come from more than one extract, configuration or environment. It needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
 selected model and the model it is compared with, `TUNED=--tuned` applies
 saved parameters, and `SYNTHETIC=N_TITLES` runs the pipeline on the
 generator, with models saved under a `synthetic_` prefix:
@@ -232,7 +232,9 @@ the category fell back to the pooled quantile; a normalized forecast adds
 its predicted residual scale. `POST /predict/batch` forecasts up to 1,000
 releases together, so that the releases of one title on several consoles
 count each other in the platform features, and `GET /health` reports the
-model, the interval method, the fitting years and the calibration years. Invalid requests are answered with status 422 and one
+model, the interval method, the fitting years, the calibration years, and
+the fingerprints and library versions of the fit. Loading a bundle under
+other library versions than those it records raises a warning. Invalid requests are answered with status 422 and one
 entry per failed check.
 
 The Docker image fits and serves the bundle with the same library versions:

@@ -48,6 +48,7 @@ from vgsales.evaluation.reports import (
     cv_record,
     diagnostic_sections,
     diagnostic_table,
+    environment_line,
     fingerprint_line,
     interval_markdown,
     markdown_table,
@@ -217,6 +218,28 @@ def test_reports_show_short_fingerprints(
     json_path, _ = write_cv_report(results, tmp_path, metadata)
     record = json.loads(json_path.read_text(encoding="utf-8"))
     assert record["metadata"]["fingerprints"] == digests
+
+
+def test_reports_show_the_environment(
+    setup: tuple[dict[str, CVResult], dict],
+) -> None:
+    results, metadata = setup
+    environment = {
+        "python": "3.12.1",
+        "platform": "Linux x86_64",
+        "libraries": {"numpy": "2.0.0", "scikit-learn": "1.5.0"},
+    }
+    digests = {"data": "a" * 64, "config": "b" * 64, "environment": "e" * 64}
+    traced = {**metadata, "fingerprints": digests, "environment": environment}
+    text = cv_markdown(results, traced)
+    assert "configuration `bbbbbbbbbbbb`, environment `eeeeeeeeeeee`\n" in text
+    assert (
+        "- Environment: Python 3.12.1 on Linux x86_64; numpy 2.0.0, "
+        "scikit-learn 1.5.0\n"
+    ) in text
+    bare = environment_line({"environment": {**environment, "libraries": {}}})
+    assert bare == "- Environment: Python 3.12.1 on Linux x86_64"
+    assert environment_line(metadata) is None
 
 
 def test_write_cv_report(

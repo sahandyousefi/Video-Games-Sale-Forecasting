@@ -26,11 +26,13 @@ def report(
     source: str = "synthetic",
     data: str | None = "65dd1530de86",
     config: str = "0a1b2c3d4e5f",
+    environment: str | None = "9e8d7c6b5a49",
 ) -> Path:
     path = directory / name
+    recorded = f", environment `{environment}`" if environment else ""
     fingerprints = (
         f"- Fingerprints (SHA-256, first 12 digits): data `{data}`, "
-        f"configuration `{config}`\n"
+        f"configuration `{config}`{recorded}\n"
         if data
         else ""
     )
@@ -75,6 +77,7 @@ def test_read_entry_parses_the_report_header(tmp_path: Path) -> None:
         "synthetic",
     )
     assert (entry.version, entry.created) == ("0.1.0", "2026-12-03T10:00:00Z")
+    assert entry.environment_fingerprint == "9e8d7c6b5a49"
     assert (entry.data_fingerprint, entry.config_fingerprint) == (
         "65dd1530de86",
         "0a1b2c3d4e5f",
@@ -139,16 +142,31 @@ def test_index_flags_mixed_and_missing_fingerprints(tmp_path: Path) -> None:
         "configurations are not comparable.",
         "1 of 4 reports carry no fingerprint and cannot be checked against the "
         "others: drift_report.md.",
+        "1 of 4 reports record no environment: drift_report.md.",
     ]
     markdown = index_markdown(tmp_path, created="2026-12-03T12:00:00Z")
     assert all(f"- {note}" in markdown for note in notes)
-    assert "| extract | config |" in markdown
-    assert "| 111111111111 | 0a1b2c3d4e5f |" in markdown
+    assert "| extract | config | environment |" in markdown
+    assert "| 111111111111 | 0a1b2c3d4e5f | 9e8d7c6b5a49 |" in markdown
     same = tmp_path / "same"
     same.mkdir()
     report(same, "cv_comparison.md", "Model comparison")
     report(same, "holdout_ridge.md", "Holdout")
     assert fingerprint_notes(collect_reports(same)) == []
+
+
+def test_index_flags_mixed_and_missing_environments(tmp_path: Path) -> None:
+    report(tmp_path, "cv_comparison.md", "Model comparison")
+    report(tmp_path, "holdout_ridge.md", "Holdout", environment="333333333333")
+    report(tmp_path, "drift_report.md", "Drift", environment=None)
+    entries = collect_reports(tmp_path)
+    assert entries[-1].environment_fingerprint == "unknown"
+    assert fingerprint_notes(entries) == [
+        "The reports were computed under 2 different environments "
+        "(333333333333, 9e8d7c6b5a49); the Python and library versions of each "
+        "are listed in its header, and results can differ between versions.",
+        "1 of 3 reports record no environment: drift_report.md.",
+    ]
 
 
 def test_index_needs_reports(tmp_path: Path) -> None:
@@ -190,6 +208,11 @@ def test_index_command_indexes_the_reports_of_a_run(
     assert index.index("ablation_ridge.md") < index.index("challenge_group_median")
     assert "different extracts" not in index
     assert "carry no fingerprint" not in index
+    assert "environment" not in index.split("## Reports")[0]
+    assert len({e.environment_fingerprint for e in entries}) == 1
+    assert entries[0].environment_fingerprint != "unknown"
+    report_text = (reports / "ablation_ridge.md").read_text(encoding="utf-8")
+    assert "- Environment: Python " in report_text
     assert main(["index", "--report-dir", str(tmp_path / "missing")]) == 1
 
 

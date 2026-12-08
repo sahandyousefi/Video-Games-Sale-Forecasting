@@ -67,6 +67,18 @@ def test_health_describes_the_bundle(client: TestClient, bundle: ModelBundle) ->
         "a" * 64,
         "b" * 64,
     )
+    assert body["environment"] is None
+    record = {"python": "3.12.1", "platform": "Linux x86_64", "libraries": {}}
+    traced = dataclasses.replace(
+        bundle,
+        metadata={
+            "fingerprints": {**digests, "environment": "c" * 64},
+            "environment": record,
+        },
+    )
+    body = TestClient(create_app(traced)).get("/health").json()
+    assert body["environment_fingerprint"] == "c" * 64
+    assert body["environment"] == record
 
 
 def test_predict_matches_the_bundle(client: TestClient, bundle: ModelBundle) -> None:

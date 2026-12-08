@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import warnings
 from pathlib import Path
 
 import joblib
@@ -18,7 +19,7 @@ from vgsales.dataset import Dataset, prepare_dataset
 from vgsales.models.conformal import SplitConformalRegressor
 from vgsales.models.intervals import conformal_interval
 from vgsales.models.registry import make_model
-from vgsales.provenance import config_digest
+from vgsales.provenance import config_digest, environment, environment_digest
 from vgsales.serving.bundle import (
     HALF_WIDTH,
     PREDICTION_COLUMNS,
@@ -248,6 +249,20 @@ def test_save_and_load_round_trip(
     with pytest.warns(UserWarning, match="built with vgsales 0.0.1"):
         ModelBundle.load(older)
 
+    current = environment()
+    stale = {**current, "libraries": {**current["libraries"], "pandas": "1.5.3"}}
+    for record, expected in ((current, False), (stale, True)):
+        path = dataclasses.replace(
+            bundle, metadata={**bundle.metadata, "environment": record}
+        ).save(tmp_path / "environment.joblib")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            ModelBundle.load(path)
+        messages = [str(w.message) for w in caught]
+        assert (
+            any(f"pandas 1.5.3 -> {pd.__version__}" in m for m in messages) is expected
+        )
+
 
 def test_summary_is_plain_data(bundle: ModelBundle) -> None:
     summary = json.loads(json.dumps(bundle.summary()))
@@ -399,7 +414,10 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     assert bundle.fingerprints == {
         "data": dataset.fingerprint,
         "config": config_digest(load_config(config)),
+        "environment": environment_digest(environment()),
     }
+    assert bundle.environment == environment()
+    assert bundle.summary()["environment"]["python"] == environment()["python"]
     X_test, y_test = dataset.holdout()
     predicted = bundle.predict_features(X_test)
     covered = (y_test >= predicted["lower"]) & (y_test <= predicted["upper"])

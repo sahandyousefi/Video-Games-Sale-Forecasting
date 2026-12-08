@@ -6,10 +6,12 @@ in the order of the pipeline, with the title, data source, package version,
 creation time and fingerprints of the extract and the configuration read
 from each report (:mod:`vgsales.provenance`), the JSON file that holds its
 full results, and the figures. The index also flags reports that come from
-more than one data source, package version, extract or configuration, which
-happens when a directory mixes runs. Two runs on the same path can read
-different extracts, and two runs with the same configuration file can use
-different values after an edit; only the fingerprints tell these apart.
+more than one data source, package version, extract, configuration or
+environment, which happens when a directory mixes runs. Two runs on the
+same path can read different extracts, two runs with the same configuration
+file can use different values after an edit, and two runs of the same
+package version can use different library versions; only the fingerprints
+tell these apart.
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ _FINGERPRINTS = re.compile(
     r"configuration `([0-9a-f]+|unknown)`",
     re.MULTILINE,
 )
+_ENVIRONMENT = re.compile(
+    r"^- Fingerprints \(SHA-256[^)]*\):.*environment `([0-9a-f]+)`", re.MULTILINE
+)
 UNKNOWN: Final = "unknown"
 
 
@@ -73,9 +78,9 @@ class ReportEntry:
         Read from the report; ``unknown`` when absent.
     data : Path or None
         JSON file with the full results, when present.
-    data_fingerprint, config_fingerprint : str
-        Short digests of the extract and the configuration read from the
-        report; ``unknown`` when absent.
+    data_fingerprint, config_fingerprint, environment_fingerprint : str
+        Short digests of the extract, the configuration and the environment
+        read from the report; ``unknown`` when absent.
     """
 
     path: Path
@@ -88,6 +93,7 @@ class ReportEntry:
     data: Path | None
     data_fingerprint: str = UNKNOWN
     config_fingerprint: str = UNKNOWN
+    environment_fingerprint: str = UNKNOWN
 
 
 def _match(stem: str) -> tuple[int, str, str]:
@@ -116,6 +122,7 @@ def read_entry(path: Path) -> ReportEntry:
     source = _SOURCE.search(text)
     version = _VERSION.search(text)
     fingerprints = _FINGERPRINTS.search(text)
+    environment = _ENVIRONMENT.search(text)
     data = path.with_name(f"{data_stem}.json")
     return ReportEntry(
         path=path,
@@ -128,6 +135,7 @@ def read_entry(path: Path) -> ReportEntry:
         data=data if data.is_file() else None,
         data_fingerprint=fingerprints.group(1) if fingerprints else UNKNOWN,
         config_fingerprint=fingerprints.group(2) if fingerprints else UNKNOWN,
+        environment_fingerprint=environment.group(1) if environment else UNKNOWN,
     )
 
 
@@ -185,6 +193,7 @@ def index_table(entries: list[ReportEntry], directory: str | Path) -> pd.DataFra
             "generated": [entry.created for entry in entries],
             "extract": [entry.data_fingerprint for entry in entries],
             "config": [entry.config_fingerprint for entry in entries],
+            "environment": [entry.environment_fingerprint for entry in entries],
             "data": [link(entry.data) for entry in entries],
         }
     )
@@ -201,9 +210,10 @@ def fingerprint_notes(entries: list[ReportEntry]) -> list[str]:
     Returns
     -------
     list of str
-        One note per finding: more than one extract, more than one
-        configuration, and reports without fingerprints. Empty when every
-        report carries the same two fingerprints.
+        One note per finding: more than one extract, configuration or
+        environment, reports without data and configuration fingerprints,
+        and reports without an environment fingerprint. Empty when every
+        report carries the same three fingerprints.
     """
     notes = []
     for attribute, kind in (
@@ -226,6 +236,21 @@ def fingerprint_notes(entries: list[ReportEntry]) -> list[str]:
         notes.append(
             f"{len(missing)} of {len(entries)} reports carry no fingerprint and "
             "cannot be checked against the others: " + ", ".join(missing) + "."
+        )
+    environments = sorted({e.environment_fingerprint for e in entries} - {UNKNOWN})
+    if len(environments) > 1:
+        notes.append(
+            f"The reports were computed under {len(environments)} different "
+            f"environments ({', '.join(environments)}); the Python and library "
+            "versions of each are listed in its header, and results can differ "
+            "between versions."
+        )
+    unrecorded = [e.path.name for e in entries if e.environment_fingerprint == UNKNOWN]
+    if unrecorded:
+        notes.append(
+            f"{len(unrecorded)} of {len(entries)} reports record no environment: "
+            + ", ".join(unrecorded)
+            + "."
         )
     return notes
 

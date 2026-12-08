@@ -1,5 +1,6 @@
 import dataclasses
 import hashlib
+import platform
 from pathlib import Path
 
 import pandas as pd
@@ -11,11 +12,17 @@ from vgsales.dataset import load_dataset, prepare_dataset, prepare_series
 from vgsales.provenance import (
     CONFIG,
     DATA,
+    ENVIRONMENT,
     SHORT_LENGTH,
     config_digest,
+    environment,
+    environment_differences,
+    environment_digest,
     file_digest,
     fingerprints,
     frame_digest,
+    library_version,
+    provenance,
     short,
 )
 
@@ -79,3 +86,42 @@ def test_datasets_carry_the_digest_of_their_extract(
         {"series": {"by": ["genre"], "start": "2000-01-01", "min_titles": 3}}
     )
     assert prepare_series(raw, series).fingerprint == frame_digest(raw)
+
+
+def test_environment_records_python_and_installed_libraries() -> None:
+    record = environment()
+    assert record["python"] == platform.python_version()
+    assert record["platform"].startswith(platform.system())
+    assert record["libraries"]["pandas"] == pd.__version__
+    assert (
+        "not-a-distribution"
+        not in environment(("pandas", "not-a-distribution"))["libraries"]
+    )
+    assert library_version("not-a-distribution") is None
+    assert environment() == record
+    assert environment_digest(record) == environment_digest(
+        dict(reversed(list(record.items())))
+    )
+    changed = {**record, "libraries": {**record["libraries"], "pandas": "0.1"}}
+    assert environment_digest(changed) != environment_digest(record)
+
+
+def test_environment_differences_compare_shared_libraries() -> None:
+    recorded = {"python": "3.10.4", "libraries": {"numpy": "1.26.4", "shap": "0.44"}}
+    current = {"python": "3.12.1", "libraries": {"numpy": "2.0.0", "torch": "2.3"}}
+    assert environment_differences(recorded, current) == [
+        "Python 3.10.4 -> 3.12.1",
+        "numpy 1.26.4 -> 2.0.0",
+    ]
+    assert environment_differences(current, current) == []
+
+
+def test_provenance_adds_the_environment_fingerprint() -> None:
+    config = load_config()
+    record = provenance("ab" * 32, config)
+    assert record[ENVIRONMENT] == environment()
+    assert record["fingerprints"] == {
+        DATA: "ab" * 32,
+        CONFIG: config_digest(config),
+        ENVIRONMENT: environment_digest(environment()),
+    }

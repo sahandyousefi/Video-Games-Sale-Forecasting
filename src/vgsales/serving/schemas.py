@@ -22,7 +22,7 @@ field and, in a batch, the position of the release.
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -129,8 +129,10 @@ class HealthResponse(BaseModel):
     bundle; the latest of them, ``calibration_years``, calibrate the
     interval and the earlier ones fit the point model.
     ``data_fingerprint`` and ``config_fingerprint`` are the SHA-256 digests
-    of the extract and of the configuration the bundle was built from, null
-    for bundles that do not record them.
+    of the extract and of the configuration the bundle was built from, and
+    ``environment`` holds the Python and library versions of its fit with
+    their digest ``environment_fingerprint``; all are null for bundles that
+    do not record them.
     """
 
     status: Literal["ok"] = "ok"
@@ -144,3 +146,5 @@ class HealthResponse(BaseModel):
     calibration_years: list[int]
     data_fingerprint: str | None = None
     config_fingerprint: str | None = None
+    environment_fingerprint: str | None = None
+    environment: dict[str, Any] | None = None
