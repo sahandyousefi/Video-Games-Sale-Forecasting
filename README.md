@@ -48,7 +48,7 @@ excluded by construction and covered by tests.
 | Unit of observation | One release of a title on one console |
 | Target | Lifetime global sales $y$ in millions of units (`total_sales`), modelled as $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$ |
 | Sample | Rows with observed sales only; every forecast is conditional on the title being tracked |
-| Inputs | Console, genre, publisher, developer, release date, the release footprint of the title across consoles, and the critic score with a missingness indicator |
+| Inputs | Console, genre, publisher, developer, release date, the release footprint of the title across consoles, the earlier entries of its franchise, and the critic score with a missingness indicator |
 | Excluded | Regional sales (components of the target) and `last_update` (post-release); a guard at the start of every model pipeline rejects them |
 | Holdout | The latest 3 release years with observed sales, read once to score the selected model |
 | Model selection | Expanding-window cross-validation over the 5 preceding release years, with titles purged across every time boundary and all encoders fitted inside the training folds |
@@ -59,17 +59,21 @@ excluded by construction and covered by tests.
 | Component | Implementation | Reference |
 |---|---|---|
 | Baselines | Global median, genre-by-console median, ridge regression | |
-| Encoders | Frequency encoding and a temporal target encoder that uses strictly earlier release years with shrinkage | |
+| Encoders | Frequency encoding and a temporal target encoder that uses strictly earlier release years with shrinkage, for publisher, developer and franchise | |
+| Franchise history | Franchise key inferred from the title (subtitles, editions and sequel numbering removed); number of earlier entries, years since the latest entry, sequel indicator | |
 | Gradient boosting | XGBoost, LightGBM with native categorical splits, CatBoost with ordered target statistics in release order; rounds chosen by early stopping on an inner temporal fold; optional monotone constraints by input column | Chen and Guestrin (2016); Ke et al. (2017); Prokhorenkova et al. (2018) |
 | Neural network | Entity-embedding MLP in PyTorch with AdamW, dropout, learning-rate scheduling and seeded training | Guo and Berkhahn (2016) |
-| Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment | Wilcoxon (1945); Holm (1979) |
+| Forecast combination | Equal weights, and stacked weights on the simplex fitted to inner-fold forecasts, of ridge, LightGBM and CatBoost | Bates and Granger (1969); Wolpert (1992); Breiman (1996) |
+| Non-stationarity and retransformation | Exponential recency weights with a half-life selected on the folds; smearing retransformation to units from out-of-sample residuals | Duan (1983) |
+| Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment; champion and challenger compared on the holdout by a paired bootstrap over titles; seed stability, feature group ablation and monotonicity checks | Wilcoxon (1945); Holm (1979); Efron and Tibshirani (1993) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
-| Prediction intervals | LightGBM quantile regression, split conformal intervals, conformalized quantile regression; coverage by release year and genre with Wilson intervals; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Gneiting and Raftery (2007) |
+| Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007) |
+| Predictive distributions | Gaussian distribution of log sales with a fitted scale calibrated on recent years; LightGBM quantile regression on a grid of levels; CRPS and PIT histograms with uniformity tests | Harvey (1976); Gneiting and Raftery (2007) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
 | Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
 | Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions | |
-| Tracking | Optional MLflow runs and model registry | |
+| Tracking and provenance | Optional MLflow runs and model registry; SHA-256 fingerprints of the extract and the configuration in every report and bundle | |
 
 ## Results
 
@@ -85,7 +89,9 @@ list what a full run reports and where.
 |---|---|---|---|---|
 | Results to be filled from a full run | | | | |
 
-Source: `vgsales evaluate`, written to `reports/cv_comparison.md`.
+Source: `vgsales evaluate`, written to `reports/cv_comparison.md`. The
+comparison includes the equal-weight and stacked combinations, with the
+stacked weights of every fold.
 
 ### Holdout performance of the selected model
 
@@ -104,7 +110,7 @@ Source: `vgsales bundle --model <name>`, written to
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Spread of fold scores and holdout forecasts across random seeds | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods on the folds | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods and predictive distributions on the folds, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | Boosting models with and without a non-decreasing critic score effect, with the monotonicity of their prediction paths | `vgsales monotone` | `reports/monotone_comparison.md` |
@@ -133,7 +139,7 @@ missing are skipped with a note:
 
 | Extra | Installs | Needed for |
 |---|---|---|
-| `gbm` | XGBoost, LightGBM, CatBoost | Boosting models, quantile regression, conformalized quantile regression |
+| `gbm` | XGBoost, LightGBM, CatBoost | Boosting models and their combinations, quantile regression on interval levels and on a grid, conformalized quantile regression, the default point model of the conformal methods |
 | `dl` | PyTorch | Entity-embedding MLP, GRU series model |
 | `tune` | Optuna | `vgsales tune` |
 | `explain` | SHAP, matplotlib | `vgsales explain` |
@@ -167,16 +173,19 @@ vgsales monotone --tuned                         # constrained against unconstra
 vgsales train --model lightgbm --tuned           # refit on development years, score holdout
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
 vgsales seeds --tuned                            # spread of scores across seeds
-vgsales intervals                                # compare interval methods on the folds
+vgsales intervals                                # interval methods, distributions, adaptive conformal
 vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
 vgsales explain --holdout                        # SHAP and permutation importance
 vgsales series                                   # monthly segment forecasters
 vgsales drift                                    # drift of the holdout years
 ```
 
-Cross-validation scores of tuned models are optimistic, because the folds
-that select the parameters are the folds that score them; the holdout score
-is not. Every command also runs on the synthetic generator with
+The forecast combinations evaluated with the other models are set in the
+`combination` section, and the interval methods, the number of levels of
+the quantile grid and the step sizes of adaptive conformal inference in the
+`intervals` section. Cross-validation scores of tuned models are
+optimistic, because the folds that select the parameters are the folds that
+score them; the holdout score is not. Every command also runs on the synthetic generator with
 `--synthetic N_TITLES`. Such runs print their scores, labelled as synthetic,
 and write reports only to an explicit `--report-dir`:
 
@@ -267,11 +276,11 @@ bundle inside it and queries the service.
 |   |-- dataset.py             raw extract to features, target and holdout
 |   |-- provenance.py          SHA-256 fingerprints of the extract and configuration
 |   |-- tracking.py            optional MLflow tracking
-|   |-- data/                  schema, loading, cleaning, splits, series, synthetic data
-|   |-- features/              leakage-safe encoders, pre-release features, windows
-|   |-- models/                baselines, boosting, quantile and conformal models, neural/
+|   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, series, synthetic data
+|   |-- features/              leakage-safe encoders, pre-release and franchise features, windows
+|   |-- models/                baselines, boosting, combinations, quantile, conformal and Gaussian models, neural/
 |   |-- tuning/                search spaces and Optuna search
-|   |-- evaluation/            metrics, cross-validation, intervals, coverage, reports
+|   |-- evaluation/            metrics, cross-validation, intervals, distributions, coverage, reports
 |   |-- explain/               TreeSHAP, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI service
@@ -287,15 +296,23 @@ The forecasts apply to titles that VGChartz would track, and the sales are
 third-party estimates. Releases close to the data snapshot are
 right-censored; they are flagged and scored separately but not corrected.
 The critic score and the multi-platform footprint are only partly known
-before release. Temporal validation measures accuracy under the drift that
-occurred in the past, and conformal coverage holds only when the
-calibration years and the forecast years are exchangeable. Section 13 of the
-methodology discusses each point.
+before release, and the franchise of a title is inferred from its name by
+rules that miss some entries. Temporal validation measures accuracy under
+the drift that occurred in the past. Split conformal coverage holds only
+when the calibration years and the forecast years are exchangeable;
+adaptive conformal inference controls the miscoverage averaged over years,
+not the coverage of a given year. Section 13 of the methodology discusses
+each point.
 
 ## References
 
 Akiba, T., Sano, S., Yanase, T., Ohta, T., and Koyama, M. (2019). Optuna: A
 next-generation hyperparameter optimization framework. KDD 2019.
+
+Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
+Operational Research Quarterly, 20(4), 451-468.
+
+Breiman, L. (1996). Stacked regressions. Machine Learning, 24(1), 49-64.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
@@ -306,12 +323,24 @@ Cho, K., van Merriënboer, B., Gulcehre, C., Bahdanau, D., Bougares, F.,
 Schwenk, H., and Bengio, Y. (2014). Learning phrase representations using RNN
 encoder-decoder for statistical machine translation. EMNLP 2014.
 
+Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
+Journal of the American Statistical Association, 78(383), 605-610.
+
+Efron, B. and Tibshirani, R. J. (1993). An Introduction to the Bootstrap.
+Chapman and Hall.
+
+Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
+distribution shift. NeurIPS 2021.
+
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
 
 Guo, C. and Berkhahn, F. (2016). Entity embeddings of categorical variables.
 arXiv:1604.06737.
+
+Harvey, A. C. (1976). Estimating regression models with multiplicative
+heteroscedasticity. Econometrica, 44(3), 461-465.
 
 Holm, S. (1979). A simple sequentially rejective multiple test procedure.
 Scandinavian Journal of Statistics, 6(2), 65-70.
@@ -339,11 +368,17 @@ Prokhorenkova, L., Gusev, G., Vorobev, A., Dorogush, A. V., and Gulin, A.
 Romano, Y., Patterson, E., and Candès, E. (2019). Conformalized quantile
 regression. NeurIPS 2019.
 
+Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
+Conformal prediction under covariate shift. NeurIPS 2019.
+
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.
 
 Wilcoxon, F. (1945). Individual comparisons by ranking methods. Biometrics
 Bulletin, 1(6), 80-83.
+
+Wolpert, D. H. (1992). Stacked generalization. Neural Networks, 5(2),
+241-259.
 
 ## License
 

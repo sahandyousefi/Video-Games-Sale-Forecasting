@@ -176,7 +176,6 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.1 Update `README.md` for phases 13 to 15: the methods table, the analyses table, the configuration notes and the references.
 - [ ] 16.2 Record the Python version and the versions of the core and optional libraries in every report and bundle, and flag reports computed under different versions in `vgsales index`.
 - [ ] 16.3 Report the coverage and interval score of every interval method by quantile bins of the point forecast in `vgsales intervals`, as a check of conditional coverage across the range of predicted sales.
 - [ ] 16.4 Add slate forecasts: the predictive distribution of the total units of a set of releases by Monte Carlo draws from the Gaussian predictive distributions, with a shared year effect on the log scale whose variance is estimated from yearly mean out-of-sample residuals of the training years.
@@ -296,3 +295,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-08: 15.7a Add adaptive conformal inference (Gibbs and Candès, 2021): a working level updated after each block of release years from its realized miscoverage, conformal quantiles at levels outside (0, 1), the long-run bound, and a year-by-year evaluation that refits the point model and its calibration for every forecast year and compares step sizes with split conformal intervals (step size zero) on identical fits.
 - [x] 2026-12-08: 15.7b Add `intervals.adaptive_years` and `intervals.adaptive_gammas` to the configuration, and report the year-by-year coverage of adaptive and split conformal intervals, with the long-run miscoverage and its bound, in `vgsales intervals` and its report.
 - [x] 2026-12-08: 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
+- [x] 2026-12-08: 16.1 Update `README.md` for phases 13 to 15: the methods table, the analyses table, the configuration notes and the references.
