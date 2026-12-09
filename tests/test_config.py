@@ -404,6 +404,31 @@ def test_invalid_interval_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_slate_section() -> None:
+    cfg = load_config()
+    assert cfg.slate.year_effect_years == 8
+    assert cfg.slate.min_train_years == 5
+    assert cfg.slate.n_draws == 10_000
+    custom = config_from_dict({"slate": {"year_effect_years": 4, "n_draws": 500}})
+    assert custom.slate.year_effect_years == 4
+    assert custom.slate.n_draws == 500
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"slate": {"year_effect_years": 1}}, ValueError),
+        ({"slate": {"year_effect_years": 8.0}}, TypeError),
+        ({"slate": {"min_train_years": 0}}, ValueError),
+        ({"slate": {"n_draws": 99}}, ValueError),
+        ({"slate": {"alpha": 0.1}}, ValueError),
+    ],
+)
+def test_invalid_slate_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict(raw)
+
+
 def test_challenger_section_defaults() -> None:
     challenger = load_config().challenger
     assert challenger.champion is None

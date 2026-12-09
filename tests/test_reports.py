@@ -55,6 +55,7 @@ from vgsales.evaluation.reports import (
     pit_summary,
     series_markdown,
     shap_markdown,
+    slate_markdown,
     to_jsonable,
     write_ablation_report,
     write_challenge_report,
@@ -63,9 +64,11 @@ from vgsales.evaluation.reports import (
     write_interval_report,
     write_series_report,
     write_shap_report,
+    write_slate_report,
 )
 from vgsales.evaluation.retransform import compare_with_smearing
 from vgsales.evaluation.rolling import rolling_origin_evaluation, rolling_origins
+from vgsales.evaluation.slate import SLATE_COLUMNS, SlateEvaluation
 from vgsales.explain.local import LocalExplanation
 from vgsales.explain.permutation import PermutationResult
 from vgsales.explain.tree_shap import ShapExplanation
@@ -889,3 +892,99 @@ def test_adaptive_pivot(adaptive_setup) -> None:
     assert wide["n"].tolist() == split["n"].tolist()
     blocks = table.assign(val_end=table["val_start"] + 1)
     assert adaptive_pivot(blocks, "level").index.name == "years"
+
+
+def slate_evaluation() -> SlateEvaluation:
+    rows = []
+    for k, (year, observed) in enumerate([(2010, 5.0), (2011, 9.0)]):
+        for method, std, lower, upper in (
+            ("independent", 0.0, 6.0, 8.0),
+            ("year_effect", 0.2, 4.0, 10.0),
+        ):
+            covered = lower <= observed <= upper
+            rows.append(
+                {
+                    "method": method,
+                    "fold": k,
+                    "release_year": year,
+                    "n_releases": 40,
+                    "year_std": std,
+                    "observed": observed,
+                    "mean": 7.2,
+                    "median": 7.0,
+                    "lower": lower,
+                    "upper": upper,
+                    "covered": float(covered),
+                    "below": float(observed < lower),
+                    "above": float(observed > upper),
+                    "width_log": float(np.log1p(upper) - np.log1p(lower)),
+                    "interval_score_log": 1.0 if covered else 3.0,
+                    "crps_log": 0.2 if covered else 0.4,
+                    "pit": 0.3,
+                    "log_ratio": float(np.log1p(observed) - np.log1p(7.0)),
+                }
+            )
+    folds = pd.DataFrame(
+        {
+            "fold": [0, 1],
+            "train_start": [2000, 2000],
+            "train_end": [2009, 2010],
+            "val_start": [2010, 2011],
+            "val_end": [2010, 2011],
+            "n_train": [300, 340],
+            "n_val": [40, 40],
+            "n_purged": [0, 0],
+        }
+    )
+    effects = pd.DataFrame(
+        {
+            "fold": [0, 1],
+            "n_years": [4, 4],
+            "first_year": [2006, 2007],
+            "variance": [0.04, 0.04],
+            "std": [0.2, 0.2],
+        }
+    )
+    return SlateEvaluation(
+        per_slate=pd.DataFrame(rows).loc[:, list(SLATE_COLUMNS)],
+        year_effects=effects,
+        alpha=0.1,
+        n_draws=1000,
+        folds=folds,
+    )
+
+
+def test_slate_report(tmp_path: Path) -> None:
+    evaluation = slate_evaluation()
+    metadata = {
+        "source": "synthetic",
+        "config": {
+            "intervals": {"point_model": "lightgbm", "scale_model": "ridge"},
+            "slate": {"year_effect_years": 4},
+        },
+    }
+    json_path, md_path = write_slate_report(evaluation, tmp_path, metadata)
+    assert json_path.name == "slate_forecasts.json"
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    assert [row["method"] for row in record["summary"]] == [
+        "independent",
+        "year_effect",
+    ]
+    assert len(record["slates"]) == 4
+    assert [row["score"] for row in record["paired_tests"]] == [
+        "interval_score_log",
+        "crps_log",
+    ]
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "(point model: lightgbm; scale model: ridge)" in markdown
+    assert "central 90% intervals of the draws" in markdown
+    assert "| 0 | 2010 | 2006-2009 | 4 | 0.0400 | 0.2000 |" in markdown
+    assert "| Independent | 2 | 0 | 0.00 (0.00, 0.66) |" in markdown
+    assert "| Year effect | 2 | 2 | 1.00 (0.34, 1.00) |" in markdown
+    assert "| Interval score log | -2.0000 | 2 of 2 |" in markdown
+    assert "| 2010 | Independent | 40 | 5.000 | 7.000 | 6.000 to 8.000 | no |" in (
+        markdown
+    )
+    plain = slate_markdown(evaluation)
+    assert "(point model: the point model; scale model: the scale model)" in plain
+    assert "latest training years" in plain

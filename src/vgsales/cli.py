@@ -55,6 +55,13 @@ compares adaptive conformal intervals, whose level is updated after each
 year, with split conformal intervals on the same yearly fits. Like
 ``evaluate``, it never reads the holdout.
 
+``vgsales slate`` forecasts the total sales of the releases of each
+validation year of the expanding-window folds from the Gaussian predictive
+distributions of the ``gaussian`` interval method, with independent releases
+and with a year effect shared by the releases of one year, whose variance is
+estimated on the training years of each fold. It scores the coverage,
+interval score, CRPS and PIT of the totals and never reads the holdout.
+
 ``vgsales explain`` fits the configured boosting models on all development
 years and writes their TreeSHAP importance by input column. For the first
 model it adds local explanations of single titles and, when matplotlib is
@@ -211,6 +218,7 @@ from vgsales.evaluation.reports import (
     write_recency_report,
     write_series_report,
     write_shap_report,
+    write_slate_report,
     write_stability_report,
     write_tuning_report,
 )
@@ -224,6 +232,7 @@ from vgsales.evaluation.rolling import (
     rolling_origin_evaluation,
     rolling_origins,
 )
+from vgsales.evaluation.slate import evaluate_slates
 from vgsales.evaluation.stability import seed_sequence, stability_run, stability_table
 from vgsales.explain.local import (
     LocalExplanation,
@@ -1147,6 +1156,54 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _slate(args: argparse.Namespace, config: Config) -> int:
+    if config.target.transform != "log1p":
+        raise ValueError("slate forecasts need target.transform: log1p")
+    hint = interval_dependency("gaussian", config)
+    if hint is not None:
+        raise ImportError(f"the gaussian interval method is unavailable: {hint}")
+    settings = config.slate
+    estimator = make_interval_model("gaussian", config)
+    point = make_model(config.intervals.point_model, config)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+    alpha = config.intervals.alpha
+    n_draws = args.n_draws or settings.n_draws
+    result = evaluate_slates(
+        estimator,
+        point,
+        X,
+        y,
+        cv,
+        alpha=alpha,
+        year_effect_years=settings.year_effect_years,
+        min_train_years=settings.min_train_years,
+        gap_years=config.split.gap_years,
+        group_column=GROUP_COLUMN,
+        n_draws=n_draws,
+        seed=config.seed,
+    )
+    print("\nyear effect by fold (log(1 + sales) scale):")
+    print(result.year_effects.to_string(index=False, float_format="{:.4f}".format))
+    columns = ["release_year", "method", "n_releases", "observed", "median"]
+    columns += ["lower", "upper", "pit"]
+    print(f"\nslate totals in millions of units, central {1 - alpha:.0%} intervals:")
+    table = result.per_slate.loc[:, columns]
+    print(table.to_string(index=False, float_format="{:.3f}".format))
+    print(f"\nslate scores over {result.folds.shape[0]} folds ({n_draws} draws):")
+    print(result.summary().to_string(float_format="{:.3f}".format))
+    print("\nyear effect minus independent, signed-rank tests:")
+    print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        paths = write_slate_report(result, directory, metadata)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _explain_models(
     args: argparse.Namespace, config: Config
 ) -> tuple[list[str], list[str]]:
@@ -1906,6 +1963,19 @@ def _parser() -> argparse.ArgumentParser:
         "--methods", nargs="+", help="interval methods (default: intervals.methods)"
     )
     intervals.set_defaults(handler=_intervals)
+
+    slate = commands.add_parser(
+        "slate",
+        parents=[common],
+        help="forecast the total sales of each validation year with and without "
+        "a shared year effect",
+    )
+    slate.add_argument(
+        "--n-draws",
+        type=int,
+        help="Monte Carlo draws of each total (default: slate.n_draws)",
+    )
+    slate.set_defaults(handler=_slate)
 
     explain = commands.add_parser(
         "explain",

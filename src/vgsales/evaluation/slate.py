@@ -51,7 +51,7 @@ import pandas as pd
 from numpy.typing import ArrayLike
 from sklearn.base import BaseEstimator
 
-from vgsales.data.splits import ExpandingWindowSplit, Fold
+from vgsales.data.splits import ExpandingWindowSplit, Fold, describe_folds
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.evaluation.coverage import wilson_interval
 from vgsales.evaluation.cv import (
@@ -176,12 +176,16 @@ class SlateEvaluation:
         Nominal miscoverage of the slate intervals.
     n_draws : int
         Number of Monte Carlo draws of each forecast.
+    folds : pandas.DataFrame
+        Year ranges and sizes of the outer folds, as returned by
+        :func:`vgsales.data.splits.describe_folds`.
     """
 
     per_slate: pd.DataFrame
     year_effects: pd.DataFrame
     alpha: float
     n_draws: int
+    folds: pd.DataFrame
 
     def summary(self, confidence: float = 0.95) -> pd.DataFrame:
         """Aggregate the slate scores of each method.
@@ -400,5 +404,9 @@ def evaluate_slates(
     per_slate = pd.DataFrame(rows).loc[:, list(SLATE_COLUMNS)]
     year_effects = pd.DataFrame(effects).loc[:, list(YEAR_EFFECT_COLUMNS)]
     return SlateEvaluation(
-        per_slate=per_slate, year_effects=year_effects, alpha=alpha, n_draws=n_draws
+        per_slate=per_slate,
+        year_effects=year_effects,
+        alpha=alpha,
+        n_draws=n_draws,
+        folds=describe_folds(folds),
     )

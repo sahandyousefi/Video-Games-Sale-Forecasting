@@ -112,6 +112,7 @@ def test_one_slate_per_validation_year(evaluation) -> None:
     np.testing.assert_allclose(shared["year_std"], effects["std"])
     assert result.alpha == 0.1
     assert result.n_draws == 4000
+    assert result.folds["val_start"].tolist() == list(range(2018, 2030))
 
 
 def test_the_year_effect_widens_slate_intervals(evaluation) -> None:

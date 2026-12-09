@@ -880,6 +880,66 @@ def test_intervals_skip_the_figure_beyond_three_methods(
 
 
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
+def test_slate_forecasts_and_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "slate.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "slate:\n  year_effect_years: 4\n  min_train_years: 5\n  n_draws: 500\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["slate", "--config", str(path), "--synthetic", "2000"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "year effect by fold (log(1 + sales) scale):" in out
+    assert "slate totals in millions of units, central 90% intervals:" in out
+    assert "slate scores over 3 folds (500 draws):" in out
+    assert "year effect minus independent, signed-rank tests:" in out
+
+    record = json.loads((reports / "slate_forecasts.json").read_text("utf-8"))
+    assert record["n_draws"] == 500
+    assert record["methods"] == ["independent", "year_effect"]
+    assert len(record["folds"]) == 3
+    assert len(record["slates"]) == 2 * 3
+    assert [row["n_years"] for row in record["year_effects"]] == [4, 4, 4]
+    assert record["metadata"]["config"]["slate"]["year_effect_years"] == 4
+    markdown = (reports / "slate_forecasts.md").read_text("utf-8")
+    for heading in (
+        "# Slate forecasts",
+        "## Design",
+        "## Folds",
+        "## Year effect",
+        "## Scores",
+        "## Paired comparison",
+        "## Slates",
+    ):
+        assert heading in markdown
+    assert "drawn 500 times" in markdown
+    assert "(point model: ridge; scale model: ridge)" in markdown
+    assert "on the latest 4 training years" in markdown
+    assert "| Method | Slates | Covered | Coverage (95% CI) |" in markdown
+    assert "The data are synthetic" in markdown
+
+    assert main([*argv, "--n-draws", "200"]) == 0
+    assert "(200 draws)" in capsys.readouterr().out
+    too_long = tmp_path / "long.yaml"
+    too_long.write_text(
+        path.read_text("utf-8").replace(
+            "year_effect_years: 4", "year_effect_years: 20"
+        ),
+        encoding="utf-8",
+    )
+    assert main(["slate", "--config", str(too_long), "--synthetic", "2000"]) == 1
+    assert "year effect of the training years" in capsys.readouterr().err
+    identity = tmp_path / "identity.yaml"
+    identity.write_text("target:\n  transform: identity\n", encoding="utf-8")
+    assert main(["slate", "--config", str(identity), "--synthetic", "2000"]) == 1
+    assert "target.transform: log1p" in capsys.readouterr().err
+
+
 def test_intervals_runs_every_default_method(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

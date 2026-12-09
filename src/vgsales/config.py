@@ -870,6 +870,31 @@ class IntervalConfig:
 
 
 @dataclass(frozen=True)
+class SlateConfig:
+    """Slate forecasts of ``vgsales slate``.
+
+    The releases of each validation year of the expanding-window folds form
+    one slate, whose total is drawn ``n_draws`` times from the Gaussian
+    predictive distributions of the ``gaussian`` interval method, built
+    with the ``intervals`` settings, with and without a year effect shared
+    by the releases of one year (:mod:`vgsales.evaluation.slate`). The
+    variance of the year effect is estimated in every fold from the
+    out-of-sample residuals of ``intervals.point_model`` on the latest
+    ``year_effect_years`` training years, each predicted by a fit on
+    strictly earlier years that span at least ``min_train_years`` years.
+    """
+
+    year_effect_years: int = 8
+    min_train_years: int = 5
+    n_draws: int = 10_000
+
+    def __post_init__(self) -> None:
+        _require_int("slate.year_effect_years", self.year_effect_years, 2)
+        _require_int("slate.min_train_years", self.min_train_years, 1)
+        _require_int("slate.n_draws", self.n_draws, 100)
+
+
+@dataclass(frozen=True)
 class ExplainConfig:
     """TreeSHAP explanations of the boosting models.
 
@@ -1010,6 +1035,7 @@ class Config:
     monotone: MonotoneConfig = field(default_factory=MonotoneConfig)
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
+    slate: SlateConfig = SlateConfig()
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
     tracking: TrackingConfig = TrackingConfig()
@@ -1052,6 +1078,7 @@ _SECTIONS: dict[str, type] = {
     "monotone": MonotoneConfig,
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
+    "slate": SlateConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
     "tracking": TrackingConfig,
@@ -1080,8 +1107,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
         ``challenger``, ``combination``, ``stability``, ``monotone``,
-        ``ablation``, ``intervals``, ``explain``, ``drift``, ``tracking`` and
-        ``output``.
+        ``ablation``, ``intervals``, ``slate``, ``explain``, ``drift``,
+        ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

@@ -338,6 +338,19 @@ intervals:
   # and cqr intervals have their own point forecast, so neither is served.
   bundle_method: conformal
 
+slate:
+  # Slate forecasts of `vgsales slate`: the releases of each validation year
+  # of the expanding-window folds form one slate, whose total is drawn
+  # n_draws times from the Gaussian predictive distributions of the gaussian
+  # interval method above, with and without a year effect shared by the
+  # releases of one year. The variance of the year effect is estimated in
+  # every fold from the out-of-sample residuals of intervals.point_model on
+  # the latest year_effect_years training years, each predicted by a fit on
+  # strictly earlier years spanning at least min_train_years years.
+  year_effect_years: 8
+  min_train_years: 5
+  n_draws: 10000
+
 explain:
   # Boosting models (gbm extras) fitted on all development years by
   # `vgsales explain` and explained by TreeSHAP (explain extras) on at most

@@ -41,6 +41,7 @@ PIPELINE: Final = (
     ("challenge_*", "challenge", None),
     ("seed_stability", "seeds", None),
     ("interval_comparison", "intervals", "interval_metrics"),
+    ("slate_forecasts", "slate", None),
     ("bundle_*", "bundle", None),
     ("shap_importance", "explain", None),
     ("series_comparison", "series", "series_metrics"),

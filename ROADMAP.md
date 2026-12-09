@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -22,7 +22,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, explain, drift, recency, tune, index)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, slate, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -176,7 +176,6 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.5b Add a `slate` configuration section and a `vgsales slate` command that runs the slate evaluation and writes a report.
 - [ ] 16.6 Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year (`vgsales bundle --update-level`), keep the history of levels in the bundle and return it from `/health`.
 - [ ] 16.7 Add `notebooks/03_intervals.ipynb`, a walkthrough of the interval methods, the predictive distributions and adaptive conformal inference on synthetic data.
 - [ ] 16.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
@@ -297,3 +296,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-09: 16.3 Report the coverage and interval score of every interval method by quantile bins of the point forecast in `vgsales intervals`, as a check of conditional coverage across the range of predicted sales.
 - [x] 2026-12-09: 16.4 Add slate forecasts: the predictive distribution of the total units of a set of releases by Monte Carlo draws from the Gaussian predictive distributions, with a shared year effect on the log scale whose variance is estimated from yearly mean out-of-sample residuals of the training years.
 - [x] 2026-12-09: 16.5a Evaluate slate intervals on the expanding-window folds: the releases of each validation year form one slate, forecast with and without the year effect estimated on the training years of the fold and scored by the coverage, interval score, CRPS and PIT of the total, with a paired test of the two forecasts; add a shared year shock to the synthetic generator.
+- [x] 2026-12-09: 16.5b Add a `slate` configuration section and a `vgsales slate` command that runs the slate evaluation and writes a report.
