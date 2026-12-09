@@ -1,12 +1,17 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import binomtest
+from scipy.stats import binomtest, chi2_contingency
 
 from vgsales.evaluation.coverage import (
+    FORECAST_BIN,
     GROUP_COLUMNS,
+    HOMOGENEITY_COLUMNS,
     coverage_by,
+    coverage_by_forecast,
+    coverage_homogeneity,
     coverage_table,
+    forecast_bins,
     plot_coverage_reliability,
     wilson_interval,
 )
@@ -143,3 +148,86 @@ def test_reliability_figure(tables, tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="at most 3"):
         plot_coverage_reliability(many, by_genre, alpha=0.2)
+
+
+def test_forecast_bins_have_equal_size() -> None:
+    rng = np.random.default_rng(0)
+    values = rng.lognormal(size=103)
+    bins = forecast_bins(values, 5)
+    sizes = np.bincount(bins)[1:]
+    assert sizes.sum() == 103
+    assert sizes.max() - sizes.min() <= 1
+    # Bins are ordered: every forecast of a bin is at most every forecast of
+    # the next bin.
+    for k in range(1, 5):
+        assert values[bins == k].max() <= values[bins == k + 1].min()
+
+
+def test_forecast_bins_split_ties_by_order() -> None:
+    bins = forecast_bins([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 2.0, 3.0], 4)
+    assert bins.tolist() == [1, 1, 2, 2, 3, 3, 4, 4]
+
+
+def test_forecast_bins_validate_the_number_of_bins() -> None:
+    with pytest.raises(ValueError, match="between 2"):
+        forecast_bins([0.1, 0.2, 0.3], 1)
+    with pytest.raises(ValueError, match="between 2"):
+        forecast_bins([0.1, 0.2, 0.3], 4)
+    with pytest.raises(TypeError, match="integer"):
+        forecast_bins([0.1, 0.2, 0.3], 2.0)
+
+
+def test_coverage_by_forecast() -> None:
+    predictions, _ = make_predictions()
+    wide = predictions.assign(lower=0.0, upper=5.0)
+    results = {"quantile": result_of(predictions), "conformal": result_of(wide)}
+    table = coverage_by_forecast(results, n_bins=2)
+    assert list(table.columns) == [
+        "method",
+        FORECAST_BIN,
+        "forecast_low",
+        "forecast_high",
+        *GROUP_COLUMNS,
+    ]
+    assert table["method"].tolist() == ["quantile"] * 2 + ["conformal"] * 2
+    first = table[table["method"] == "quantile"].set_index(FORECAST_BIN)
+    assert first["n"].tolist() == [4, 4]
+    # The four lowest forecasts are 0.2, 0.2, 0.2 and 0.4 (rows 12, 16, 17, 13).
+    assert first.loc[1, "forecast_low"] == pytest.approx(0.2)
+    assert first.loc[1, "forecast_high"] == pytest.approx(0.4)
+    assert first.loc[2, "forecast_low"] == pytest.approx(0.5)
+    assert first.loc[2, "forecast_high"] == pytest.approx(1.0)
+    # Row 12 lies below its interval and row 17 too; row 15 lies above.
+    assert first["covered"].tolist() == [2, 3]
+    assert first.loc[1, "below"] == pytest.approx(0.5)
+    assert first.loc[2, "above"] == pytest.approx(0.25)
+    assert (table[table["method"] == "conformal"]["coverage"] == 1.0).all()
+    with pytest.raises(ValueError, match="must not be empty"):
+        coverage_by_forecast({})
+
+
+def test_coverage_homogeneity_matches_scipy() -> None:
+    table = pd.DataFrame(
+        {
+            "method": ["a", "a", "a", "b", "b", "b"],
+            FORECAST_BIN: [1, 2, 3, 1, 2, 3],
+            "n": [40, 40, 40, 40, 40, 40],
+            "covered": [30, 36, 39, 40, 40, 40],
+        }
+    ).assign(coverage=lambda t: t["covered"] / t["n"])
+    tests = coverage_homogeneity(table, alpha=0.1)
+    assert list(tests.columns) == list(HOMOGENEITY_COLUMNS)
+    assert list(tests.index) == ["a", "b"]
+    counts = np.array([[30, 36, 39], [10, 4, 1]])
+    reference = chi2_contingency(counts, correction=False)
+    assert tests.loc["a", "statistic"] == pytest.approx(reference.statistic)
+    assert tests.loc["a", "p_value"] == pytest.approx(reference.pvalue)
+    assert tests.loc["a", "dof"] == 2
+    assert tests.loc["a", "spread"] == pytest.approx(0.225)
+    assert tests.loc["a", "max_deviation"] == pytest.approx(0.15)
+    # Every row of b is covered, so the coverage is equal across bins.
+    assert tests.loc["b", "statistic"] == 0.0
+    assert tests.loc["b", "p_value"] == 1.0
+    assert tests.loc["b", "max_deviation"] == pytest.approx(0.1)
+    with pytest.raises(ValueError, match="no group column"):
+        coverage_homogeneity(table.drop(columns=FORECAST_BIN), alpha=0.1)

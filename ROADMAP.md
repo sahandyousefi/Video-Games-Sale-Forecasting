@@ -176,7 +176,6 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.3 Report the coverage and interval score of every interval method by quantile bins of the point forecast in `vgsales intervals`, as a check of conditional coverage across the range of predicted sales.
 - [ ] 16.4 Add slate forecasts: the predictive distribution of the total units of a set of releases by Monte Carlo draws from the Gaussian predictive distributions, with a shared year effect on the log scale whose variance is estimated from yearly mean out-of-sample residuals of the training years.
 - [ ] 16.5 Evaluate slate intervals on the expanding-window folds, with the releases of each validation year as one slate, with and without the shared year effect, and add a `vgsales slate` command and report.
 - [ ] 16.6 Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year (`vgsales bundle --update-level`), keep the history of levels in the bundle and return it from `/health`.
@@ -296,3 +295,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-08: 15.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 - [x] 2026-12-08: 16.1 Update `README.md` for phases 13 to 15: the methods table, the analyses table, the configuration notes and the references.
 - [x] 2026-12-08: 16.2 Record the Python version and the versions of the core and optional libraries in every report and bundle, and flag reports computed under different versions in `vgsales index`.
+- [x] 2026-12-09: 16.3 Report the coverage and interval score of every interval method by quantile bins of the point forecast in `vgsales intervals`, as a check of conditional coverage across the range of predicted sales.

@@ -728,7 +728,9 @@ class IntervalConfig:
     ``adaptive_years`` development years, one year per step, with split
     conformal intervals around ``point_model`` refitted for every year and
     the working level updated with each step size in ``adaptive_gammas``;
-    None skips the evaluation.
+    None skips the evaluation. Coverage across the range of the forecast is
+    reported on ``forecast_bins`` equal-size bins of the point forecast of
+    each method.
     """
 
     alpha: float = 0.1
@@ -757,8 +759,10 @@ class IntervalConfig:
     bundle_method: str = "conformal"
     adaptive_years: int | None = 10
     adaptive_gammas: tuple[float, ...] = (0.1, 0.25, 0.5)
+    forecast_bins: int = 5
 
     def __post_init__(self) -> None:
+        _require_int("intervals.forecast_bins", self.forecast_bins, 2)
         if self.bundle_method not in BUNDLE_INTERVAL_METHODS:
             raise ValueError(
                 f"intervals.bundle_method must be one of {BUNDLE_INTERVAL_METHODS}, "

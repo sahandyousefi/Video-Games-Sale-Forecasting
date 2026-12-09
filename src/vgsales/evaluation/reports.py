@@ -67,7 +67,11 @@ from vgsales.evaluation.bootstrap import (
     BootstrapComparison,
 )
 from vgsales.evaluation.combination import weight_matrix
-from vgsales.evaluation.coverage import METHOD_COLUMN
+from vgsales.evaluation.coverage import (
+    FORECAST_BIN,
+    METHOD_COLUMN,
+    coverage_homogeneity,
+)
 from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
 from vgsales.evaluation.interval_cv import (
     IntervalCVResult,
@@ -2011,6 +2015,7 @@ def interval_markdown(
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
+    by_forecast: pd.DataFrame | None = None,
 ) -> str:
     """Render the interval comparison as a markdown document.
 
@@ -2029,6 +2034,9 @@ def interval_markdown(
     adaptive : mapping of str to AdaptiveConformalResult, optional
         Year-by-year adaptive and split conformal intervals from
         :func:`vgsales.evaluation.adaptive.compare_adaptive`.
+    by_forecast : pandas.DataFrame, optional
+        Coverage by bins of the point forecast from
+        :func:`vgsales.evaluation.coverage.coverage_by_forecast`.
 
     Returns
     -------
@@ -2119,6 +2127,8 @@ def interval_markdown(
             "without a generation.",
             markdown_table(coverage_pivot(by_generation, "platform_generation")),
         ]
+    if by_forecast is not None:
+        sections += _forecast_section(by_forecast, first.alpha)
     if adaptive:
         sections += _adaptive_section(adaptive, metadata)
     figure = metadata.get("figure")
@@ -2128,6 +2138,69 @@ def interval_markdown(
             f"![Coverage by release year and genre]({figure})",
         ]
     return "\n\n".join(sections) + "\n"
+
+
+def _forecast_section(by_forecast: pd.DataFrame, alpha: float) -> list[str]:
+    n_bins = by_forecast[FORECAST_BIN].nunique()
+    table = pd.DataFrame(
+        {
+            "Method": by_forecast[METHOD_COLUMN],
+            "Bin": by_forecast[FORECAST_BIN].astype(int),
+            "Forecast range": [
+                f"{low:.3f} to {high:.3f}"
+                for low, high in zip(
+                    by_forecast["forecast_low"],
+                    by_forecast["forecast_high"],
+                    strict=True,
+                )
+            ],
+            "n": by_forecast["n"].astype(int),
+            "Coverage (95% CI)": [
+                f"{c:.3f} ({lo:.3f}, {hi:.3f})"
+                for c, lo, hi in zip(
+                    by_forecast["coverage"],
+                    by_forecast["coverage_low"],
+                    by_forecast["coverage_high"],
+                    strict=True,
+                )
+            ],
+            "Below": by_forecast["below"],
+            "Above": by_forecast["above"],
+            "Width log": by_forecast["width_log"],
+            "Interval score log": by_forecast["interval_score_log"],
+        }
+    )
+    tests = coverage_homogeneity(by_forecast, alpha)
+    summary = pd.DataFrame(
+        {
+            "Chi-square": [f"{v:.1f}" for v in tests["statistic"]],
+            "dof": tests["dof"].astype(int),
+            "p-value": [f"{v:.3g}" for v in tests["p_value"]],
+            "Spread": tests["spread"],
+            "Max deviation": tests["max_deviation"],
+        },
+        index=tests.index.rename("Method"),
+    )
+    return [
+        "## Coverage by forecast range",
+        f"The out-of-fold rows of each method are split into {n_bins} bins of "
+        "equal size by the method's own point forecast, numbered from the "
+        "lowest; the forecast range is in millions of units. Pooled coverage "
+        "can be close to the nominal level while the intervals are too "
+        "narrow for small releases and too wide for large ones, when the "
+        "spread of the errors on the log(1 + sales) scale depends on the "
+        "size of the release. Below and Above are the shares under and over "
+        "the interval, and Width log and Interval score log are means on the "
+        "log(1 + sales) scale. Coverage intervals are Wilson intervals.",
+        markdown_table(table, float_format="{:.3f}", index=False),
+        "Pearson's chi-square test of independence between coverage and bin "
+        f"tests equal coverage across bins, with {n_bins - 1} degrees of "
+        "freedom. It treats rows as independent, which titles of one release "
+        "year are not, so the p-value is approximate. Spread is the largest "
+        "minus the smallest bin coverage, and Max deviation the largest "
+        "distance of a bin coverage from the nominal level.",
+        markdown_table(summary, float_format="{:.3f}"),
+    ]
 
 
 def _grid_section(results: Mapping[str, IntervalCVResult]) -> list[str]:
@@ -2170,6 +2243,7 @@ def interval_record(
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
+    by_forecast: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, interval scores and coverage tables in a JSON-ready dict."""
     methods = {
@@ -2209,6 +2283,13 @@ def interval_record(
     }
     if by_generation is not None:
         record["coverage_by_generation"] = by_generation.to_dict(orient="records")
+    if by_forecast is not None:
+        alpha = next(iter(results.values())).alpha
+        tests = coverage_homogeneity(by_forecast, alpha).reset_index()
+        record["coverage_by_forecast"] = {
+            "bins": by_forecast.to_dict(orient="records"),
+            "tests": tests.to_dict(orient="records"),
+        }
     if adaptive:
         record["adaptive"] = adaptive_record(adaptive)
     return to_jsonable(record)
@@ -2222,11 +2303,14 @@ def write_interval_report(
     metadata: Mapping[str, Any] | None = None,
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
+    by_forecast: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``interval_metrics.json`` and ``interval_comparison.md``.
 
     ``by_generation`` adds the coverage by console generation to both files,
-    and ``adaptive`` the year-by-year adaptive conformal results.
+    ``adaptive`` the year-by-year adaptive conformal results and
+    ``by_forecast`` the coverage by bins of the point forecast with the test
+    of equal coverage across bins.
 
     Returns
     -------
@@ -2236,11 +2320,11 @@ def write_interval_report(
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
     record = interval_record(
-        results, by_year, by_genre, metadata, by_generation, adaptive
+        results, by_year, by_genre, metadata, by_generation, adaptive, by_forecast
     )
     json_path = _write(directory / INTERVALS_JSON, _dump(record))
     markdown = interval_markdown(
-        results, by_year, by_genre, metadata, by_generation, adaptive
+        results, by_year, by_genre, metadata, by_generation, adaptive, by_forecast
     )
     md_path = _write(directory / INTERVALS_MARKDOWN, markdown)
     return json_path, md_path

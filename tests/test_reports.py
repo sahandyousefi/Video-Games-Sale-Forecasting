@@ -25,7 +25,7 @@ from vgsales.evaluation.adaptive import (
     conformal_steps,
 )
 from vgsales.evaluation.bootstrap import paired_bootstrap
-from vgsales.evaluation.coverage import coverage_table
+from vgsales.evaluation.coverage import coverage_by_forecast, coverage_table
 from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
 from vgsales.evaluation.interval_cv import compare_intervals, pit_table
 from vgsales.evaluation.reports import (
@@ -633,6 +633,37 @@ def test_interval_report_with_coverage_by_generation(interval_setup, tmp_path) -
     assert "| platform_generation | n | conformal | wide |" in markdown
     without = interval_markdown(results, by_year, by_genre, metadata)
     assert "console generation" not in without
+
+
+def test_interval_report_with_coverage_by_forecast(interval_setup, tmp_path) -> None:
+    results, by_year, by_genre, metadata = interval_setup
+    by_forecast = coverage_by_forecast(results, n_bins=4)
+    json_path, md_path = write_interval_report(
+        results,
+        by_year,
+        by_genre,
+        tmp_path,
+        metadata,
+        by_forecast=by_forecast,
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    section = record["coverage_by_forecast"]
+    assert len(section["bins"]) == 2 * 4
+    assert {"method", "forecast_bin", "forecast_low", "coverage"} <= set(
+        section["bins"][0]
+    )
+    assert [row["method"] for row in section["tests"]] == ["conformal", "wide"]
+    assert section["tests"][0]["dof"] == 3
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "## Coverage by forecast range" in markdown
+    assert "split into 4 bins of equal size" in markdown
+    assert "| Method | Bin | Forecast range | n | Coverage (95% CI) |" in markdown
+    assert "with 3 degrees of freedom" in markdown
+    assert "| Method | Chi-square | dof | p-value | Spread | Max deviation |" in (
+        markdown
+    )
+    without = interval_markdown(results, by_year, by_genre, metadata)
+    assert "forecast range" not in without
 
 
 def test_interval_report_with_calibration_weights(setup, tmp_path: Path) -> None:

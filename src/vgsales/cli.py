@@ -45,9 +45,10 @@ The GRU is skipped with a note when PyTorch is not installed.
 
 ``vgsales intervals`` compares the configured prediction interval methods
 on the same expanding-window folds, reports their coverage, width and
-interval score, and their coverage by release year, by genre and by console
-generation, with a reliability figure of up to three methods when
-matplotlib is installed. For weighted conformal intervals it also reports
+interval score, and their coverage by release year, by genre, by console
+generation and by equal-size bins of the point forecast, with a test of
+equal coverage across these bins and a reliability figure of up to three
+methods when matplotlib is installed. For weighted conformal intervals it also reports
 the effective calibration size and the share of unbounded rows of each
 fold. Over the last ``intervals.adaptive_years`` development years it
 compares adaptive conformal intervals, whose level is updated after each
@@ -170,9 +171,12 @@ from vgsales.evaluation.adaptive import (
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
 from vgsales.evaluation.combination import WeightRecorder, weight_matrix
 from vgsales.evaluation.coverage import (
+    FORECAST_BIN,
     MAX_FIGURE_METHODS,
     METHOD_COLUMN,
     coverage_by,
+    coverage_by_forecast,
+    coverage_homogeneity,
     coverage_table,
     plot_coverage_reliability,
 )
@@ -1096,6 +1100,13 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     by_generation = coverage_table(results, platform_generation(X["console"]))
     print("\ncoverage by release year:")
     print(coverage_pivot(by_year, RELEASE_YEAR).to_string(float_format="{:.3f}".format))
+    by_forecast = coverage_by_forecast(results, config.intervals.forecast_bins)
+    print("\ncoverage by bin of the point forecast (lowest first):")
+    wide = coverage_pivot(by_forecast, FORECAST_BIN)
+    print(wide.to_string(float_format="{:.3f}".format))
+    print("\nchi-square test of equal coverage across forecast bins:")
+    tests = coverage_homogeneity(by_forecast, alpha)
+    print(tests.to_string(float_format="{:.3f}".format))
     print("\nPIT shares of the pooled out-of-fold rows:")
     print(pit_summary(pit_table(results)).to_string(float_format="{:.3f}".format))
     distribution = distribution_pit_table(results)
@@ -1122,7 +1133,14 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         if figure is not None:
             metadata["figure"] = COVERAGE_FIGURE.as_posix()
         paths = write_interval_report(
-            results, by_year, by_genre, directory, metadata, by_generation, adaptive
+            results,
+            by_year,
+            by_genre,
+            directory,
+            metadata,
+            by_generation,
+            adaptive,
+            by_forecast,
         )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))

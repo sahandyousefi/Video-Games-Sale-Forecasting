@@ -24,6 +24,17 @@ correlated, so the band understates the sampling uncertainty.
 
 The reliability figure plots the coverage of every method by release year
 and by genre, with these bands, against the nominal level.
+
+Coverage across the range of the forecast is checked by binning the rows of
+each method on its own point forecast :math:`\hat y_i` into :math:`B` bins
+of equal size. Coverage conditional on the features cannot be guaranteed
+without distributional assumptions (Barber et al., 2021), but the forecast
+is a function of the features, so coverage that drifts from the low to the
+high bins shows a width that does not follow the spread of the errors, for
+example when that spread depends on the size of the release. Equal coverage
+across bins is tested by Pearson's chi-square test of independence between
+the coverage indicator and the bin, with :math:`B - 1` degrees of freedom.
+The test treats rows as independent, so its p-value is approximate.
 """
 
 from __future__ import annotations
@@ -35,7 +46,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from scipy.stats import norm
+from scipy.stats import chi2_contingency, norm
 
 from vgsales.evaluation.interval_cv import IntervalCVResult
 from vgsales.evaluation.intervals import interval_metrics
@@ -55,6 +66,15 @@ GROUP_COLUMNS: Final = (
     "interval_score_log",
 )
 METHOD_COLUMN: Final = "method"
+FORECAST_BIN: Final = "forecast_bin"
+FORECAST_RANGE: Final = ("forecast_low", "forecast_high")
+HOMOGENEITY_COLUMNS: Final = (
+    "statistic",
+    "dof",
+    "p_value",
+    "spread",
+    "max_deviation",
+)
 
 # First three categorical slots of the reference palette, one marker each so
 # that the methods stay distinguishable without colour.
@@ -209,6 +229,140 @@ def coverage_table(
         table.insert(0, METHOD_COLUMN, method)
         frames.append(table)
     return pd.concat(frames, ignore_index=True)
+
+
+def forecast_bins(y_pred: ArrayLike, n_bins: int) -> np.ndarray:
+    """Assign forecasts to bins of equal size, numbered from the lowest.
+
+    Parameters
+    ----------
+    y_pred : array-like of float
+        Point forecasts.
+    n_bins : int
+        Number of bins, at least 2 and at most the number of forecasts.
+
+    Returns
+    -------
+    numpy.ndarray of int
+        Bin of each forecast in ``1, ..., n_bins``. Bin sizes differ by at
+        most one; tied forecasts are split by their order, so that heavily
+        tied forecasts still fill every bin.
+
+    Raises
+    ------
+    ValueError
+        If ``n_bins`` is invalid for the number of forecasts.
+    """
+    values = np.asarray(y_pred, dtype=np.float64).ravel()
+    if isinstance(n_bins, bool) or not isinstance(n_bins, int | np.integer):
+        raise TypeError(f"n_bins must be an integer, got {n_bins!r}")
+    if not 2 <= n_bins <= values.size:
+        raise ValueError(
+            f"n_bins must lie between 2 and the number of forecasts "
+            f"({values.size}), got {n_bins}"
+        )
+    order = np.argsort(values, kind="stable")
+    bins = np.empty(values.size, dtype=np.int64)
+    bins[order] = np.arange(values.size) * n_bins // values.size + 1
+    return bins
+
+
+def coverage_by_forecast(
+    results: Mapping[str, IntervalCVResult],
+    n_bins: int = 5,
+    *,
+    confidence: float = 0.95,
+) -> pd.DataFrame:
+    """Coverage and interval score of each method by bins of its point forecast.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Cross-validated intervals keyed by method name.
+    n_bins : int, default 5
+        Number of equal-size bins of the out-of-fold point forecasts of each
+        method, from :func:`forecast_bins`.
+    confidence : float, default 0.95
+        Level of the Wilson interval of the coverage.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Long table with the columns ``method``, ``forecast_bin``,
+        ``forecast_low`` and ``forecast_high`` (the smallest and largest
+        forecast of the bin, in millions of units) and
+        :data:`GROUP_COLUMNS`, in the order of ``results``.
+    """
+    frames = []
+    for method, result in results.items():
+        predictions = result.predictions
+        bins = pd.Series(
+            forecast_bins(predictions["y_pred"], n_bins),
+            index=predictions.index,
+            name=FORECAST_BIN,
+        )
+        table = coverage_by(predictions, bins, result.alpha, confidence=confidence)
+        ranges = predictions["y_pred"].groupby(bins.to_numpy()).agg(["min", "max"])
+        table.insert(0, FORECAST_RANGE[0], ranges["min"])
+        table.insert(1, FORECAST_RANGE[1], ranges["max"])
+        table = table.reset_index()
+        table.insert(0, METHOD_COLUMN, method)
+        frames.append(table)
+    if not frames:
+        raise ValueError("results must not be empty")
+    return pd.concat(frames, ignore_index=True)
+
+
+def coverage_homogeneity(
+    table: pd.DataFrame, alpha: float, label: str = FORECAST_BIN
+) -> pd.DataFrame:
+    """Test equal coverage across the groups of each method.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Long coverage table, as returned by :func:`coverage_by_forecast` or
+        :func:`coverage_table`.
+    alpha : float
+        Nominal miscoverage of the intervals.
+    label : str, default "forecast_bin"
+        Name of the group column.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by method, with the columns of :data:`HOMOGENEITY_COLUMNS`:
+        Pearson's chi-square statistic of the groups by covered and missed
+        rows, its degrees of freedom and p-value, the largest minus the
+        smallest group coverage, and the largest distance of a group
+        coverage from the nominal level ``1 - alpha``. When every row of a
+        method is covered, or none is, the statistic is 0 and the p-value 1.
+    """
+    if label not in table.columns:
+        raise ValueError(f"the table has no group column {label!r}")
+    nominal = 1.0 - float(alpha)
+    rows = {}
+    for method, frame in table.groupby(METHOD_COLUMN, sort=False):
+        covered = frame["covered"].to_numpy(dtype=np.int64)
+        missed = frame["n"].to_numpy(dtype=np.int64) - covered
+        counts = np.vstack([covered, missed])
+        dof = len(frame) - 1
+        if dof == 0 or counts.sum(axis=1).min() == 0:
+            statistic, p_value = 0.0, 1.0
+        else:
+            test = chi2_contingency(counts, correction=False)
+            statistic, p_value = float(test.statistic), float(test.pvalue)
+        coverage = frame["coverage"].to_numpy(dtype=np.float64)
+        rows[method] = {
+            "statistic": statistic,
+            "dof": dof,
+            "p_value": p_value,
+            "spread": float(coverage.max() - coverage.min()),
+            "max_deviation": float(np.abs(coverage - nominal).max()),
+        }
+    out = pd.DataFrame.from_dict(rows, orient="index").loc[:, list(HOMOGENEITY_COLUMNS)]
+    out.index.name = METHOD_COLUMN
+    return out
 
 
 def _style(ax, grid_axis: str) -> None:

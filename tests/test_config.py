@@ -331,6 +331,7 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.n_levels == 19
     assert cfg.intervals.adaptive_years == 10
     assert cfg.intervals.adaptive_gammas == (0.1, 0.25, 0.5)
+    assert cfg.intervals.forecast_bins == 5
     skipped = config_from_dict({"intervals": {"adaptive_years": None}})
     assert skipped.intervals.adaptive_years is None
     integral = config_from_dict({"intervals": {"adaptive_gammas": [1]}})
@@ -394,6 +395,8 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"scale_floor": "0.1"}}, TypeError),
         ({"intervals": {"n_levels": 0}}, ValueError),
         ({"intervals": {"n_levels": 19.0}}, TypeError),
+        ({"intervals": {"forecast_bins": 1}}, ValueError),
+        ({"intervals": {"forecast_bins": 5.0}}, TypeError),
     ],
 )
 def test_invalid_interval_section(raw: dict, error: type) -> None:

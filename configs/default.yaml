@@ -328,6 +328,10 @@ intervals:
   # intervals on the same fits. null skips the evaluation.
   adaptive_years: 10
   adaptive_gammas: [0.1, 0.25, 0.5]
+  # Conditional coverage check of `vgsales intervals`: the out-of-fold rows of
+  # each method are split into forecast_bins bins of equal size by its point
+  # forecast, and coverage and interval score are reported by bin.
+  forecast_bins: 5
   # Interval method of the serving bundle built by `vgsales bundle`, around
   # the bundle's point model with the settings above: conformal, mondrian or
   # normalized. Weighted intervals depend on the forecast batch, and quantile

@@ -633,6 +633,9 @@ def test_intervals_compares_methods_and_writes_reports(
     assert "cross-validated central 90% intervals" in out
     assert "coverage by release year:" in out
     assert "PIT shares of the pooled out-of-fold rows:" in out
+    bins = out.split("coverage by bin of the point forecast (lowest first):")[1]
+    assert len(bins.strip().split("\n\n")[0].splitlines()) == 2 + 5
+    assert "chi-square test of equal coverage across forecast bins:" in out
     folds = out.split("folds:")[1].split("cross-validated")[0]
     assert len(folds.strip().splitlines()) == 1 + 3
     assert "around ridge over the last 10 development years" in out
@@ -651,6 +654,8 @@ def test_intervals_compares_methods_and_writes_reports(
     assert methods == ["split", "aci_0.1", "aci_0.25", "aci_0.5"]
     assert len(adaptive["per_year"]) == 4 * 10
     assert "## Adaptive conformal intervals" in markdown
+    assert len(record["coverage_by_forecast"]["bins"]) == 5
+    assert "## Coverage by forecast range" in markdown
     has_figure = original("matplotlib") is not None
     assert (reports / "figures" / "interval_coverage.png").is_file() == has_figure
     assert ("## Reliability figure" in markdown) == has_figure
