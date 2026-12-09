@@ -29,7 +29,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian predictive distributions, slate totals with a shared year effect, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI application
@@ -176,7 +176,7 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.5 Evaluate slate intervals on the expanding-window folds, with the releases of each validation year as one slate, with and without the shared year effect, and add a `vgsales slate` command and report.
+- [ ] 16.5b Add a `slate` configuration section and a `vgsales slate` command that runs the slate evaluation and writes a report.
 - [ ] 16.6 Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year (`vgsales bundle --update-level`), keep the history of levels in the bundle and return it from `/health`.
 - [ ] 16.7 Add `notebooks/03_intervals.ipynb`, a walkthrough of the interval methods, the predictive distributions and adaptive conformal inference on synthetic data.
 - [ ] 16.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
@@ -296,3 +296,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-08: 16.2 Record the Python version and the versions of the core and optional libraries in every report and bundle, and flag reports computed under different versions in `vgsales index`.
 - [x] 2026-12-09: 16.3 Report the coverage and interval score of every interval method by quantile bins of the point forecast in `vgsales intervals`, as a check of conditional coverage across the range of predicted sales.
 - [x] 2026-12-09: 16.4 Add slate forecasts: the predictive distribution of the total units of a set of releases by Monte Carlo draws from the Gaussian predictive distributions, with a shared year effect on the log scale whose variance is estimated from yearly mean out-of-sample residuals of the training years.
+- [x] 2026-12-09: 16.5a Evaluate slate intervals on the expanding-window folds: the releases of each validation year form one slate, forecast with and without the year effect estimated on the training years of the fold and scored by the coverage, interval score, CRPS and PIT of the total, with a paired test of the two forecasts; add a shared year shock to the synthetic generator.

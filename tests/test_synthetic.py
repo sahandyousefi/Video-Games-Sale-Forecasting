@@ -83,6 +83,8 @@ def test_sales_missing_rows_have_no_regional_values(frame: pd.DataFrame) -> None
         {"snapshot": "2024-02-30"},
         {"franchise_share": -0.1},
         {"n_franchises": 0},
+        {"year_effect_std": -0.1},
+        {"year_effect_std": float("nan")},
     ],
 )
 def test_invalid_spec_raises(kwargs: dict) -> None:
@@ -99,6 +101,29 @@ def test_zero_franchise_share_reproduces_default_frame() -> None:
     spec = SyntheticSpec(n_titles=80, franchise_share=0.0, n_franchises=5)
     expected = make_synthetic(SyntheticSpec(n_titles=80), seed=2)
     pd.testing.assert_frame_equal(make_synthetic(spec, seed=2), expected)
+
+
+def test_zero_year_effect_reproduces_default_frame() -> None:
+    spec = SyntheticSpec(n_titles=80, year_effect_std=0.0)
+    expected = make_synthetic(SyntheticSpec(n_titles=80), seed=2)
+    pd.testing.assert_frame_equal(make_synthetic(spec, seed=2), expected)
+
+
+def test_year_effect_shifts_the_sales_of_one_year_together() -> None:
+    spec = SyntheticSpec(n_titles=3000, year_effect_std=1.0)
+    base = make_synthetic(SyntheticSpec(n_titles=3000), seed=5)
+    shifted = make_synthetic(spec, seed=5)
+
+    def yearly_mean(frame: pd.DataFrame) -> pd.Series:
+        tracked = frame.dropna(subset=["total_sales", "release_date"])
+        year = pd.to_datetime(tracked["release_date"]).dt.year
+        return np.log(tracked["total_sales"]).groupby(year).mean()
+
+    difference = yearly_mean(shifted) - yearly_mean(base)
+    years = np.arange(spec.start_year, spec.end_year + 1)
+    shocks = np.random.default_rng([5, 2]).normal(0.0, 1.0, years.size)
+    shocks = pd.Series(shocks, index=years).loc[difference.index]
+    assert np.corrcoef(difference, shocks)[0, 1] > 0.9
 
 
 def test_franchise_entries_are_numbered_in_release_order() -> None:

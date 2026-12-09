@@ -75,6 +75,7 @@ class SyntheticSpec:
     snapshot: str = "2024-06-30"
     franchise_share: float = 0.0
     n_franchises: int = 20
+    year_effect_std: float = 0.0
 
     def __post_init__(self) -> None:
         counts = (self.n_titles, self.n_publishers, self.n_developers)
@@ -95,6 +96,8 @@ class SyntheticSpec:
         )
         if not all(0.0 <= p <= 1.0 for p in probabilities):
             raise ValueError("probabilities must lie in [0, 1]")
+        if not (np.isfinite(self.year_effect_std) and self.year_effect_std >= 0.0):
+            raise ValueError("year_effect_std must be finite and non-negative")
         date.fromisoformat(self.snapshot)
 
 
@@ -132,6 +135,12 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
     use a generator of their own, so a share of zero reproduces the frame
     generated without franchises.
 
+    With ``spec.year_effect_std`` above zero, the log sales of all releases
+    of one year share a normal shock with that standard deviation, which
+    stands for market conditions that the features do not describe. The
+    shocks also use a generator of their own, so zero reproduces the frame
+    generated without them.
+
     Parameters
     ----------
     spec : SyntheticSpec, optional
@@ -156,6 +165,10 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
         -1,
     )
     franchise_effect = franchise_rng.normal(0.0, 1.0, spec.n_franchises)
+    n_years = spec.end_year - spec.start_year + 1
+    year_shock = np.random.default_rng([seed, 2]).normal(
+        0.0, spec.year_effect_std, n_years
+    )
     entries: dict[int, list[tuple[int, int]]] = {}
 
     publishers = [f"Publisher {i:02d}" for i in range(spec.n_publishers)]
@@ -204,6 +217,7 @@ def make_synthetic(spec: SyntheticSpec | None = None, seed: int = 0) -> pd.DataF
                 + platform_effect[str(platform)]
                 + 0.5 * quality
                 - 0.8 * lifecycle
+                + year_shock[year - spec.start_year]
             )
             sales = max(round(float(np.exp(mu + rng.normal(0.0, 0.8))), 2), 0.01)
             # Tracking probability rises with quality, which also raises sales.
