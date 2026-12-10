@@ -177,6 +177,26 @@ adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
 
+## Phase 17: Heavy tails, decision costs and distributional deep learning
+
+The Gaussian predictive distribution of phase 15 assumes light tails on the
+log scale, which its tail ratio and the continuous PIT only check, while
+unit sales keep a heavy right tail after the log transform. The predictive
+distributions are scored by proper scores but not by the cost of the
+decisions they inform: a production volume or a marketing budget is set at
+a quantile whose level depends on the relative cost of over- and
+under-supply, not at the median. The entity-embedding network of phase 5
+gives a point forecast only. The conformal methods are tested on fixed
+examples, but their finite-sample coverage is not checked by simulation
+against the guarantee. This phase addresses these gaps.
+
+- [ ] 17.1 Add a Student-t predictive distribution of log sales, with location from the point model, scale from the scale model and the scale factor and degrees of freedom estimated by maximum likelihood on the calibration years, its closed-form CRPS, and register it as the interval method `student_t`.
+- [ ] 17.2 Add a simulation of the finite-sample coverage of split, Mondrian and normalized conformal intervals and of adaptive conformal inference on exchangeable data and under a shift of the residual scale, with a `vgsales simulate` command and report.
+- [ ] 17.3 Add a decision-based evaluation: production quantities at the critical fractile $c_u / (c_u + c_o)$ of each predictive distribution, compared with quantities derived from the point forecast by their realized newsvendor cost on the folds, with a `decisions` configuration section and a `vgsales decisions` command.
+- [ ] 17.4 Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss summed over the quantile grid with non-crossing quantiles by construction, and register it as the interval method `mlp_quantile_grid`.
+- [ ] 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
+- [ ] 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
