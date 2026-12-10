@@ -64,6 +64,7 @@ guarantee is kept.
 
 from __future__ import annotations
 
+import copy
 import math
 
 import numpy as np
@@ -75,6 +76,7 @@ from sklearn.utils.validation import check_is_fitted
 from vgsales.data.splits import holdout_split
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.models.adaptive import served_quantile
 
 
 def _check_alpha(alpha: float) -> float:
@@ -270,6 +272,32 @@ class SplitConformalRegressor(RegressorMixin, BaseEstimator):
         check_is_fitted(self, "quantile_")
         center = self.predict(X)
         return center - self.quantile_, center + self.quantile_
+
+    def at_level(self, level: float) -> SplitConformalRegressor:
+        """Copy of the fitted model whose intervals use a working level.
+
+        The point model and the calibration scores are shared with this
+        model; only the conformal quantile is recomputed, at the working
+        miscoverage ``level`` of adaptive conformal inference, with the rank
+        kept within the calibration scores
+        (:func:`vgsales.models.adaptive.served_quantile`).
+
+        Parameters
+        ----------
+        level : float
+            Working miscoverage, any finite number.
+
+        Returns
+        -------
+        SplitConformalRegressor
+            The copy, with ``level_`` set to ``level`` and ``capped_`` True
+            when a quantile had to be clipped to the calibration scores.
+        """
+        check_is_fitted(self, "quantile_")
+        model = copy.copy(self)
+        model.quantile_, model.capped_ = served_quantile(self.scores_, level)
+        model.level_ = float(level)
+        return model
 
 
 class ConformalQuantileRegressor(SplitConformalRegressor):

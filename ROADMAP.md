@@ -32,7 +32,7 @@ release years that the model has not seen.
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
-|   `-- serving/               model bundle and FastAPI application
+|   `-- serving/               model bundle with adaptive level updates and FastAPI application
 |-- tests/                     unit and integration tests on synthetic data
 |-- Dockerfile
 |-- LICENSE
@@ -176,7 +176,7 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.6 Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year (`vgsales bundle --update-level`), keep the history of levels in the bundle and return it from `/health`.
+- [ ] 16.6b Add `intervals.bundle_gamma` to the configuration and `vgsales bundle --update-level`, which loads a saved bundle, updates its level year by year from the uncensored releases of the release years after its fitting years and its latest update, saves it and reports the levels.
 - [ ] 16.7 Add `notebooks/03_intervals.ipynb`, a walkthrough of the interval methods, the predictive distributions and adaptive conformal inference on synthetic data.
 - [ ] 16.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
@@ -297,3 +297,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-09: 16.4 Add slate forecasts: the predictive distribution of the total units of a set of releases by Monte Carlo draws from the Gaussian predictive distributions, with a shared year effect on the log scale whose variance is estimated from yearly mean out-of-sample residuals of the training years.
 - [x] 2026-12-09: 16.5a Evaluate slate intervals on the expanding-window folds: the releases of each validation year form one slate, forecast with and without the year effect estimated on the training years of the fold and scored by the coverage, interval score, CRPS and PIT of the total, with a paired test of the two forecasts; add a shared year shock to the synthetic generator.
 - [x] 2026-12-09: 16.5b Add a `slate` configuration section and a `vgsales slate` command that runs the slate evaluation and writes a report.
+- [x] 2026-12-10: 16.6a Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year, with the quantiles of the split, Mondrian and normalized methods recomputed at the new level and clipped to the calibration scores, keep the history of levels in the bundle and return it from `/health`.

@@ -34,6 +34,18 @@ def client(bundle: ModelBundle) -> TestClient:
     return TestClient(create_app(bundle))
 
 
+@pytest.fixture(scope="module")
+def updated(bundle: ModelBundle) -> ModelBundle:
+    config = config_from_dict({"seed": 3, "split": {"min_train_years": 5}})
+    raw = make_synthetic(SyntheticSpec(n_titles=900), seed=3)
+    X_test, y_test = prepare_dataset(raw, config).holdout()
+    for year in (2020, 2021):
+        rows = (X_test["release_year"] == year).to_numpy()
+        sales = np.asarray(y_test)[rows]
+        bundle = bundle.update_level(X_test.loc[rows], sales, gamma=0.5)
+    return bundle
+
+
 def release(bundle: ModelBundle, **changes: Any) -> dict[str, Any]:
     seen = bundle.features.categories
     body = {
@@ -59,6 +71,8 @@ def test_health_describes_the_bundle(client: TestClient, bundle: ModelBundle) ->
     assert body["nominal_coverage"] == pytest.approx(0.9)
     assert body["fitting_years"] == list(bundle.features.release_years)
     assert body["calibration_years"] == list(bundle.calibration_years)
+    assert body["working_level"] == pytest.approx(0.1)
+    assert (body["level_history"], body["level_bound"]) == ([], None)
     assert body["data_fingerprint"] is None
     digests = {"data": "a" * 64, "config": "b" * 64}
     traced = dataclasses.replace(bundle, metadata={"fingerprints": digests})
@@ -79,6 +93,27 @@ def test_health_describes_the_bundle(client: TestClient, bundle: ModelBundle) ->
     body = TestClient(create_app(traced)).get("/health").json()
     assert body["environment_fingerprint"] == "c" * 64
     assert body["environment"] == record
+
+
+def test_health_returns_the_history_of_levels(
+    updated: ModelBundle, client: TestClient
+) -> None:
+    body = TestClient(create_app(updated)).get("/health").json()
+    assert body["working_level"] == pytest.approx(updated.level)
+    assert [step["release_year"] for step in body["level_history"]] == [2020, 2021]
+    first, second = body["level_history"]
+    assert first["level"] == pytest.approx(0.1)
+    assert second["level"] == pytest.approx(first["next_level"])
+    assert second["next_level"] == pytest.approx(updated.level)
+    assert body["level_bound"] == pytest.approx(updated.level_bound())
+    payload = {"title": "Orbit Harvest", "console": "PS4", "genre": "Action"}
+    payload["release_date"] = "2023-11-14"
+    served = TestClient(create_app(updated)).post("/predict", json=payload).json()
+    nominal = client.post("/predict", json=payload).json()
+    assert served["forecast"]["prediction"] == pytest.approx(
+        nominal["forecast"]["prediction"]
+    )
+    assert served["forecast"]["half_width"] == pytest.approx(updated.quantile)
 
 
 def test_predict_matches_the_bundle(client: TestClient, bundle: ModelBundle) -> None:

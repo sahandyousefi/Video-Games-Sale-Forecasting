@@ -3,8 +3,10 @@
 Endpoints:
 
 - ``GET /health``: the model, versions, interval method, nominal coverage,
-  release years, the data, configuration and environment fingerprints, and
-  the Python and library versions of the fit of the loaded bundle.
+  the working level of the intervals with the history of its adaptive
+  updates, release years, the data, configuration and environment
+  fingerprints, and the Python and library versions of the fit of the
+  loaded bundle.
 - ``POST /predict``: the point forecast and central prediction interval of
   one planned release (:class:`vgsales.serving.schemas.ReleaseRequest`),
   with the calibration applied to its interval.
@@ -48,6 +50,7 @@ from vgsales.serving.schemas import (
     ErrorResponse,
     Forecast,
     HealthResponse,
+    LevelStep,
     PredictResponse,
     ReleaseRequest,
 )
@@ -187,6 +190,11 @@ def create_app(bundle: ModelBundle) -> FastAPI:
             created=bundle.created,
             interval_method=bundle.interval_method,
             nominal_coverage=1.0 - bundle.alpha,
+            working_level=bundle.level,
+            level_history=[
+                LevelStep(**step.to_dict()) for step in bundle.level_history
+            ],
+            level_bound=bundle.level_bound(),
             fitting_years=list(bundle.features.release_years),
             calibration_years=list(bundle.calibration_years),
             data_fingerprint=bundle.fingerprints.get(DATA),

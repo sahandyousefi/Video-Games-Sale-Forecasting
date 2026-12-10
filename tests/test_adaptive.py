@@ -22,6 +22,7 @@ from vgsales.models.adaptive import (
     AdaptiveLevel,
     adaptive_quantile,
     long_run_bound,
+    served_quantile,
     update_level,
 )
 from vgsales.models.conformal import conformal_quantile
@@ -86,6 +87,21 @@ def test_adaptive_quantile_at_the_boundaries() -> None:
         adaptive_quantile(scores, math.nan)
     with pytest.raises(ValueError, match="non-empty"):
         adaptive_quantile([], 0.1)
+
+
+def test_served_quantile_clips_the_rank_to_the_scores() -> None:
+    scores = np.arange(1.0, 20.0)
+    for level in (0.05, 0.1, 0.5, 0.97):
+        assert served_quantile(scores, level) == (
+            adaptive_quantile(scores, level),
+            False,
+        )
+    for level in (0.04, 0.0, -0.3):
+        assert served_quantile(scores, level) == (19.0, True)
+    for level in (1.0, 1.4):
+        assert served_quantile(scores, level) == (1.0, True)
+    with pytest.raises(ValueError, match="finite"):
+        served_quantile(scores, math.inf)
 
 
 def test_update_level_and_bound() -> None:

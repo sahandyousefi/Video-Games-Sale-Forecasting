@@ -122,12 +122,37 @@ class ErrorResponse(BaseModel):
     detail: list[ErrorDetail]
 
 
+class LevelStep(BaseModel):
+    """One update of the working level of the bundle."""
+
+    release_year: int = Field(description="Release year whose sales were scored")
+    n: int = Field(ge=1, description="Releases of that year scored")
+    level: float = Field(description="Working miscoverage of the scored intervals")
+    miscoverage: float = Field(
+        ge=0.0, le=1.0, description="Share of the releases outside their intervals"
+    )
+    gamma: float = Field(ge=0.0, description="Step size of the update")
+    next_level: float = Field(description="Working miscoverage after the update")
+    quantile: float = Field(description="Conformal quantile served at next_level")
+    capped: bool = Field(
+        description="True when the quantile at next_level was clipped to the "
+        "calibration scores"
+    )
+    created: str
+
+
 class HealthResponse(BaseModel):
     """Response of ``GET /health``.
 
     ``fitting_years`` spans the release years of all rows given to the
     bundle; the latest of them, ``calibration_years``, calibrate the
     interval and the earlier ones fit the point model.
+    ``working_level`` is the miscoverage at which the intervals are served:
+    the nominal ``1 - nominal_coverage`` until the bundle is updated with
+    the observed sales of a later release year, and the level of the
+    adaptive conformal rule afterwards. ``level_history`` lists those
+    updates in order, and ``level_bound`` is the bound on the deviation of
+    their mean miscoverage from the nominal level (null without updates).
     ``data_fingerprint`` and ``config_fingerprint`` are the SHA-256 digests
     of the extract and of the configuration the bundle was built from, and
     ``environment`` holds the Python and library versions of its fit with
@@ -142,6 +167,9 @@ class HealthResponse(BaseModel):
     created: str
     interval_method: str
     nominal_coverage: float
+    working_level: float
+    level_history: list[LevelStep] = Field(default_factory=list)
+    level_bound: float | None = None
     fitting_years: list[int]
     calibration_years: list[int]
     data_fingerprint: str | None = None

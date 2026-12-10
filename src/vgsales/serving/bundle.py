@@ -41,6 +41,19 @@ calibration rows are exchangeable (within a category for ``mondrian``); for
 releases after the fitting years it holds only to the extent that the sales
 distribution does not drift.
 
+Once the sales of a release year after the fitting years are observed, the
+bundle can update the working level of its intervals with the adaptive
+conformal rule of :mod:`vgsales.models.adaptive`
+(:meth:`ModelBundle.update_level`). With :math:`\alpha_t` the level at which
+the intervals of year :math:`t` were served and :math:`\mathrm{err}_t` the
+share of its releases outside them, the next level is
+:math:`\alpha_{t+1} = \alpha_t + \gamma (\alpha - \mathrm{err}_t)`, and the
+quantiles :math:`\hat q` (and :math:`\hat q_g`) are recomputed at
+:math:`\alpha_{t+1}` from the stored calibration scores. The point model and
+the calibration rows are not changed. Each update is recorded in
+:attr:`ModelBundle.level_history`, so the sequence of levels, and the bound
+on the long-run miscoverage that it implies, can be audited.
+
 A request row describes one release with the columns of
 :data:`REQUEST_COLUMNS`. Text is normalised as in cleaning, so that
 categories match the fitted encoders. The platform features of a request
@@ -56,9 +69,10 @@ warning that lists them.
 
 from __future__ import annotations
 
+import copy
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from numbers import Number
 from pathlib import Path
@@ -77,6 +91,7 @@ from vgsales.data.cleaning import normalise_text
 from vgsales.data.schema import CATEGORICAL, VALUE_RANGES
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.features.prerelease import build_prerelease_features
+from vgsales.models.adaptive import long_run_bound, update_level
 from vgsales.models.conformal import SplitConformalRegressor
 from vgsales.models.intervals import conformal_interval
 from vgsales.models.mondrian import MondrianConformalRegressor
@@ -318,8 +333,63 @@ def _conformal_part(model: BaseEstimator) -> SplitConformalRegressor:
     return inner
 
 
+def _with_conformal_part(
+    model: BaseEstimator, part: SplitConformalRegressor
+) -> BaseEstimator:
+    """Return ``model`` with its conformal part replaced, without changing it."""
+    if not isinstance(model, TransformedTargetRegressor):
+        return part
+    wrapper = copy.copy(model)
+    wrapper.regressor_ = part
+    return wrapper
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass(frozen=True)
+class LevelUpdate:
+    """One update of the working level of a bundle.
+
+    Attributes
+    ----------
+    release_year : int
+        Release year whose observed sales were scored.
+    n : int
+        Releases of that year scored.
+    level : float
+        Working level :math:`\\alpha_t` of the intervals that were scored.
+    miscoverage : float
+        Share :math:`\\mathrm{err}_t` of the releases outside their intervals.
+    gamma : float
+        Step size of the update.
+    next_level : float
+        Working level :math:`\\alpha_{t+1}` after the update.
+    quantile : float
+        Conformal quantile served at ``next_level`` (the pooled one for
+        ``mondrian``).
+    capped : bool
+        True when a quantile at ``next_level`` was clipped to the calibration
+        scores, because the level prescribes the whole real line or the
+        empty set.
+    created : str
+        UTC time of the update in ISO format.
+    """
+
+    release_year: int
+    n: int
+    level: float
+    miscoverage: float
+    gamma: float
+    next_level: float
+    quantile: float
+    capped: bool
+    created: str = field(default_factory=_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the update as plain Python types."""
+        return asdict(self)
 
 
 @dataclass(frozen=True, eq=False)
@@ -341,10 +411,10 @@ class ModelBundle:
     alpha : float
         Nominal miscoverage of the interval.
     quantile : float
-        Conformal quantile :math:`\\hat q`: the half-width on the modelling
-        scale for ``conformal``, the pooled fallback half-width for
-        ``mondrian``, and the quantile of the normalized scores, which
-        multiplies the scale, for ``normalized``.
+        Conformal quantile :math:`\\hat q` at the working level: the
+        half-width on the modelling scale for ``conformal``, the pooled
+        fallback half-width for ``mondrian``, and the quantile of the
+        normalized scores, which multiplies the scale, for ``normalized``.
     calibration_years : tuple of int
         First and last release year of the calibration rows.
     n_train, n_calibration : int
@@ -364,6 +434,11 @@ class ModelBundle:
         :data:`vgsales.config.BUNDLE_INTERVAL_METHODS`.
     scale_model : str or None
         Registered name of the scale model of the ``normalized`` method.
+    working_level : float or None
+        Working miscoverage of the intervals after the latest level update;
+        None until the first update, when the intervals use ``alpha``.
+    level_history : tuple of LevelUpdate
+        Level updates in the order they were applied.
     """
 
     model: BaseEstimator
@@ -380,9 +455,113 @@ class ModelBundle:
     created: str = field(default_factory=_now)
     metadata: dict[str, Any] = field(default_factory=dict)
     # Plain defaults stay class attributes, so bundles saved before these
-    # fields existed load as split conformal bundles.
+    # fields existed load as split conformal bundles at the nominal level.
     interval_method: str = "conformal"
     scale_model: str | None = None
+    working_level: float | None = None
+    level_history: tuple[LevelUpdate, ...] = ()
+
+    @property
+    def level(self) -> float:
+        """Working miscoverage at which the intervals are served."""
+        return self.alpha if self.working_level is None else self.working_level
+
+    def level_bound(self) -> float | None:
+        """Bound on the mean miscoverage of the updated years.
+
+        Returns
+        -------
+        float or None
+            :func:`vgsales.models.adaptive.long_run_bound` for the updates so
+            far, or None before the first update, when the step size changed
+            between updates, or when it is zero (no bound).
+        """
+        gammas = {step.gamma for step in self.level_history}
+        if len(gammas) != 1:
+            return None
+        gamma = gammas.pop()
+        if gamma == 0.0:
+            return None
+        return long_run_bound(self.alpha, gamma, len(self.level_history))
+
+    def update_level(self, X: pd.DataFrame, y: ArrayLike, gamma: float) -> ModelBundle:
+        """Update the working level from the observed sales of a later year.
+
+        The intervals of the releases in ``X`` are computed at the current
+        working level and compared with their observed sales. The share
+        outside them updates the level by the adaptive conformal rule, and the
+        quantiles are recomputed at the new level from the stored calibration
+        scores.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Feature frame of the releases of one release year, after the
+            fitting years and after the year of the latest update. Releases
+            whose sales are still accumulating should be left out, since
+            their observed sales understate the lifetime total.
+        y : array-like of float
+            Observed sales in millions of units.
+        gamma : float
+            Step size of the update, at least zero.
+
+        Returns
+        -------
+        ModelBundle
+            A new bundle with the updated level and the update appended to
+            :attr:`level_history`; this bundle is not changed.
+
+        Raises
+        ------
+        ValueError
+            If ``X`` spans several release years or a year that is not after
+            the fitting years and the latest update, or ``y`` does not hold
+            one finite non-negative value per row.
+        """
+        self.features.check_columns(X)
+        years = pd.unique(X[RELEASE_YEAR])
+        if len(years) != 1:
+            raise ValueError(
+                "a level update takes the releases of one release year, got "
+                f"{sorted(int(year) for year in years)}"
+            )
+        year = int(years[0])
+        last = self.features.release_years[1]
+        if self.level_history:
+            last = max(last, self.level_history[-1].release_year)
+        if year <= last:
+            raise ValueError(
+                f"release year {year} is not after the fitting years and the "
+                f"latest level update (up to {last})"
+            )
+        sales = np.asarray(y, dtype=np.float64)
+        if sales.shape != (len(X),) or not np.isfinite(sales).all():
+            raise ValueError(f"y must hold {len(X)} finite values")
+        if (sales < 0).any():
+            raise ValueError("y must hold non-negative sales")
+        predicted = self.predict_features(X)
+        lower = predicted["lower"].to_numpy()
+        upper = predicted["upper"].to_numpy()
+        miscoverage = float(np.mean((sales < lower) | (sales > upper)))
+        next_level = update_level(self.level, self.alpha, miscoverage, gamma)
+        part = _conformal_part(self.model).at_level(next_level)
+        step = LevelUpdate(
+            release_year=year,
+            n=len(X),
+            level=self.level,
+            miscoverage=miscoverage,
+            gamma=float(gamma),
+            next_level=next_level,
+            quantile=float(part.quantile_),
+            capped=bool(part.capped_),
+        )
+        return replace(
+            self,
+            model=_with_conformal_part(self.model, part),
+            quantile=float(part.quantile_),
+            working_level=next_level,
+            level_history=(*self.level_history, step),
+        )
 
     def build_features(self, requests: pd.DataFrame) -> pd.DataFrame:
         """Compute the pre-release feature frame of request rows.
@@ -527,6 +706,9 @@ class ModelBundle:
             "interval": self.interval_details(),
             "alpha": self.alpha,
             "nominal_coverage": 1.0 - self.alpha,
+            "working_level": self.level,
+            "level_history": [step.to_dict() for step in self.level_history],
+            "level_bound": self.level_bound(),
             "quantile": self.quantile,
             "calibration_years": list(self.calibration_years),
             "n_train": self.n_train,

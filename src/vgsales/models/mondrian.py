@@ -50,6 +50,7 @@ from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
 from vgsales.data.platforms import with_platform_columns
+from vgsales.models.adaptive import served_quantile
 from vgsales.models.conformal import (
     SplitConformalRegressor,
     conformal_quantile,
@@ -126,6 +127,8 @@ class MondrianConformalRegressor(SplitConformalRegressor):
         Calibration rows of every category present in the calibration set.
     group_quantiles_ : pandas.Series
         Conformal quantile of every category with enough calibration rows.
+    calibration_keys_ : numpy.ndarray
+        Category of every calibration row, in the order of ``scores_``.
     """
 
     def __init__(
@@ -164,6 +167,7 @@ class MondrianConformalRegressor(SplitConformalRegressor):
         }
         self.group_sizes_ = sizes.rename("n_calibration")
         self.group_quantiles_ = pd.Series(quantiles, dtype=np.float64, name="quantile")
+        self.calibration_keys_ = keys
 
     def fit(self, X: pd.DataFrame, y: np.ndarray) -> MondrianConformalRegressor:
         """Fit the point model and calibrate the pooled and category quantiles.
@@ -206,6 +210,35 @@ class MondrianConformalRegressor(SplitConformalRegressor):
         center = self.predict(X)
         half_width = self.interval_quantiles(X)
         return center - half_width, center + half_width
+
+    def at_level(self, level: float) -> MondrianConformalRegressor:
+        """Copy of the fitted model whose intervals use a working level.
+
+        The pooled quantile and the quantile of every category that has its
+        own are recomputed at ``level``; the categories with their own
+        quantile stay those of the fit. One working level is shared by all
+        categories, so it corrects the marginal coverage, not the coverage
+        within a category.
+
+        Raises
+        ------
+        ValueError
+            If the model was fitted without recording the categories of its
+            calibration rows.
+        """
+        keys = getattr(self, "calibration_keys_", None)
+        if keys is None:
+            raise ValueError(
+                "the categories of the calibration rows were not recorded; refit "
+                "the model to change its level"
+            )
+        model = super().at_level(level)
+        quantiles = {}
+        for key in self.group_quantiles_.index:
+            quantiles[key], capped = served_quantile(self.scores_[keys == key], level)
+            model.capped_ = model.capped_ or capped
+        model.group_quantiles_ = pd.Series(quantiles, dtype=np.float64, name="quantile")
+        return model
 
     def calibration_table(self) -> pd.DataFrame:
         """Tabulate the calibration of every category.

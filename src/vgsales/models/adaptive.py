@@ -39,6 +39,13 @@ working level and widens the intervals of the next year. With
 :math:`\gamma = 0` the level stays at :math:`\alpha` and the method reduces
 to split conformal prediction.
 
+A served interval needs finite bounds, so :func:`served_quantile` keeps the
+rank within :math:`[1, n_t]`: the largest calibration score replaces the
+whole real line and the smallest one replaces the empty set. The level
+recursion itself is unchanged, and the steps at which the rank was clipped
+are flagged, since the served interval then differs from the one the method
+prescribes.
+
 Gibbs and Candès (2021) update after every observation. Here the sales of
 all releases of a year are observed together, so :math:`\mathrm{err}_t` is
 the miscoverage rate of the block rather than an indicator. Their argument
@@ -87,6 +94,18 @@ def _check_gamma(gamma: float) -> float:
     return float(gamma)
 
 
+def _sorted_scores(scores: ArrayLike, level: float) -> tuple[np.ndarray, int]:
+    """Sorted scores and the rank of the conformal quantile at ``level``."""
+    values = np.sort(np.asarray(scores, dtype=np.float64))
+    if values.ndim != 1 or values.size == 0 or not np.isfinite(values).all():
+        raise ValueError("scores must be a non-empty one-dimensional finite array")
+    if not math.isfinite(level):
+        raise ValueError(f"level must be finite, got {level}")
+    # Rounding guards against products such as 20 * 0.9 landing just above 18.
+    rank = math.ceil(round((values.size + 1) * (1.0 - float(level)), 9))
+    return values, rank
+
+
 def adaptive_quantile(scores: ArrayLike, level: float) -> float:
     """Conformal quantile of calibration scores at any working level.
 
@@ -109,19 +128,41 @@ def adaptive_quantile(scores: ArrayLike, level: float) -> float:
     ValueError
         If the scores are empty or not finite, or ``level`` is not finite.
     """
-    values = np.sort(np.asarray(scores, dtype=np.float64))
-    if values.ndim != 1 or values.size == 0 or not np.isfinite(values).all():
-        raise ValueError("scores must be a non-empty one-dimensional finite array")
-    if not math.isfinite(level):
-        raise ValueError(f"level must be finite, got {level}")
-    n = values.size
-    # Rounding guards against products such as 20 * 0.9 landing just above 18.
-    rank = math.ceil(round((n + 1) * (1.0 - float(level)), 9))
-    if rank > n:
+    values, rank = _sorted_scores(scores, level)
+    if rank > values.size:
         return math.inf
     if rank < 1:
         return -math.inf
     return float(values[rank - 1])
+
+
+def served_quantile(scores: ArrayLike, level: float) -> tuple[float, bool]:
+    """Conformal quantile at a working level, with the rank kept within the scores.
+
+    Parameters
+    ----------
+    scores : array-like of float
+        Nonconformity scores of the calibration rows.
+    level : float
+        Working miscoverage :math:`\\alpha_t`, any finite number.
+
+    Returns
+    -------
+    quantile : float
+        The score of rank :math:`\\min\\{\\max\\{k_t, 1\\}, n\\}`, equal to
+        :func:`adaptive_quantile` whenever that is finite.
+    capped : bool
+        True when the rank was clipped, that is when :func:`adaptive_quantile`
+        gives the whole real line or the empty set.
+
+    Raises
+    ------
+    ValueError
+        If the scores are empty or not finite, or ``level`` is not finite.
+    """
+    values, rank = _sorted_scores(scores, level)
+    clipped = min(max(rank, 1), values.size)
+    return float(values[clipped - 1]), clipped != rank
 
 
 def update_level(level: float, alpha: float, miscoverage: float, gamma: float) -> float:

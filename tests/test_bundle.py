@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import warnings
@@ -16,6 +17,7 @@ from vgsales.data.loading import coerce_raw
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.data.temporal import RELEASE_YEAR, apply_release_scope
 from vgsales.dataset import Dataset, prepare_dataset
+from vgsales.models.adaptive import adaptive_quantile, long_run_bound
 from vgsales.models.conformal import SplitConformalRegressor
 from vgsales.models.intervals import conformal_interval
 from vgsales.models.registry import make_model
@@ -377,6 +379,152 @@ def test_identity_transform_gives_additive_intervals(dataset: Dataset) -> None:
     out = bundle.predict_features(X_test)
     center = bundle.model.predict(X_test)
     np.testing.assert_allclose(out["upper"], np.maximum(center + bundle.quantile, 0.0))
+
+
+def holdout_year(dataset: Dataset, year: int) -> tuple[pd.DataFrame, np.ndarray]:
+    X_test, y_test = dataset.holdout()
+    kept = (X_test[RELEASE_YEAR] == year).to_numpy()
+    return X_test.loc[kept], np.asarray(y_test)[kept]
+
+
+def test_update_level_applies_the_adaptive_rule(
+    bundle: ModelBundle, dataset: Dataset, tmp_path: Path
+) -> None:
+    X_year, y_year = holdout_year(dataset, 2020)
+    before = bundle.predict_features(X_year)
+    outside = (y_year < before["lower"]) | (y_year > before["upper"])
+    updated = bundle.update_level(X_year, y_year, gamma=0.5)
+
+    expected = 0.1 + 0.5 * (0.1 - outside.mean())
+    assert updated.level == pytest.approx(expected)
+    (step,) = updated.level_history
+    assert (step.release_year, step.n) == (2020, len(X_year))
+    assert step.level == pytest.approx(0.1)
+    assert step.miscoverage == pytest.approx(outside.mean())
+    assert step.next_level == pytest.approx(expected)
+    scores = bundle.model.regressor_.scores_
+    assert updated.quantile == pytest.approx(adaptive_quantile(scores, expected))
+    assert step.quantile == updated.quantile
+    assert not step.capped
+    # The update returns a new bundle and leaves the point forecasts unchanged.
+    assert (bundle.level, bundle.level_history, bundle.working_level) == (0.1, (), None)
+    after = updated.predict_features(X_year)
+    np.testing.assert_allclose(after["prediction"], before["prediction"])
+    np.testing.assert_allclose(
+        updated.interval_terms(X_year)[HALF_WIDTH], updated.quantile
+    )
+
+    X_next, y_next = holdout_year(dataset, 2021)
+    twice = updated.update_level(X_next, y_next, gamma=0.5)
+    assert twice.level_history[0] == step
+    assert twice.level_history[1].level == pytest.approx(expected)
+    assert twice.level_bound() == pytest.approx(long_run_bound(0.1, 0.5, 2))
+    summary = json.loads(json.dumps(twice.summary()))
+    assert summary["working_level"] == pytest.approx(twice.level)
+    assert [s["release_year"] for s in summary["level_history"]] == [2020, 2021]
+    loaded = ModelBundle.load(twice.save(tmp_path / "updated.joblib"))
+    assert loaded.level_history == twice.level_history
+    pd.testing.assert_frame_equal(
+        loaded.predict_features(X_next), twice.predict_features(X_next)
+    )
+    assert bundle.level_bound() is None
+    mixed = twice.update_level(*holdout_year(dataset, 2022), gamma=0.25)
+    assert mixed.level_bound() is None
+
+
+def test_update_level_rejects_years_out_of_order(
+    bundle: ModelBundle, dataset: Dataset
+) -> None:
+    X_year, y_year = holdout_year(dataset, 2021)
+    updated = bundle.update_level(X_year, y_year, gamma=0.1)
+    with pytest.raises(ValueError, match="not after the fitting years"):
+        updated.update_level(X_year, y_year, gamma=0.1)
+    with pytest.raises(ValueError, match="not after the fitting years"):
+        updated.update_level(*holdout_year(dataset, 2020), gamma=0.1)
+    X_dev, y_dev = dataset.development()
+    last = X_dev[RELEASE_YEAR] == X_dev[RELEASE_YEAR].max()
+    with pytest.raises(ValueError, match="not after the fitting years"):
+        bundle.update_level(X_dev.loc[last], np.asarray(y_dev)[last.to_numpy()], 0.1)
+    X_test, y_test = dataset.holdout()
+    with pytest.raises(ValueError, match="one release year"):
+        bundle.update_level(X_test, y_test, gamma=0.1)
+    with pytest.raises(ValueError, match="finite values"):
+        bundle.update_level(X_year, y_year[:-1], gamma=0.1)
+    with pytest.raises(ValueError, match="non-negative"):
+        bundle.update_level(X_year, -y_year - 1.0, gamma=0.1)
+    with pytest.raises(ValueError, match="gamma"):
+        bundle.update_level(X_year, y_year, gamma=-0.1)
+
+
+def test_update_level_caps_quantiles_outside_the_scores(
+    bundle: ModelBundle, dataset: Dataset
+) -> None:
+    X_year, y_year = holdout_year(dataset, 2020)
+    # Sales far above every interval push the level below zero.
+    wide = bundle.update_level(X_year, y_year * 0 + 1e6, gamma=10.0)
+    assert wide.level < 0
+    assert wide.level_history[0].miscoverage == 1.0
+    assert wide.level_history[0].capped
+    assert wide.quantile == pytest.approx(bundle.model.regressor_.scores_.max())
+    # Sales inside every interval raise it above one.
+    center = bundle.predict_features(X_year)["prediction"].to_numpy()
+    narrow = bundle.update_level(X_year, center, gamma=20.0)
+    assert narrow.level > 1
+    assert narrow.level_history[0].capped
+    assert narrow.quantile == pytest.approx(bundle.model.regressor_.scores_.min())
+
+
+@pytest.mark.parametrize("method", ["mondrian", "normalized"])
+def test_update_level_recomputes_the_quantiles_of_the_method(
+    method: str, dataset: Dataset
+) -> None:
+    config = config_from_dict(
+        {
+            **SETTINGS,
+            "intervals": {
+                "calibration_years": 6,
+                "min_group_size": 10,
+                "scale_folds": None,
+            },
+        }
+    )
+    X, y = dataset.development()
+    bundle = fit_bundle("ridge", config, X, y, dataset.reference, method=method)
+    updated = bundle.update_level(*holdout_year(dataset, 2020), gamma=0.1)
+    fitted, refitted = bundle.model.regressor_, updated.model.regressor_
+    level = updated.level
+    assert level != bundle.alpha
+    assert not refitted.capped_
+    assert refitted.quantile_ == pytest.approx(adaptive_quantile(fitted.scores_, level))
+    if method == "mondrian":
+        keys = fitted.calibration_keys_
+        assert list(refitted.group_quantiles_.index) == list(
+            fitted.group_quantiles_.index
+        )
+        for key, value in refitted.group_quantiles_.items():
+            assert value == pytest.approx(
+                adaptive_quantile(fitted.scores_[keys == key], level)
+            )
+        legacy = copy.copy(fitted)
+        del legacy.calibration_keys_
+        with pytest.raises(ValueError, match="refit the model"):
+            legacy.at_level(level)
+    else:
+        X_test, _ = dataset.holdout()
+        old = bundle.interval_terms(X_test)[HALF_WIDTH]
+        new = updated.interval_terms(X_test)[HALF_WIDTH]
+        np.testing.assert_allclose(new / old, refitted.quantile_ / fitted.quantile_)
+
+
+def test_bundles_without_level_fields_serve_the_nominal_level(
+    bundle: ModelBundle,
+) -> None:
+    legacy = dataclasses.replace(bundle)
+    object.__delattr__(legacy, "working_level")
+    object.__delattr__(legacy, "level_history")
+    assert legacy.level == legacy.alpha
+    assert legacy.level_history == ()
+    assert legacy.summary()["level_history"] == []
 
 
 def test_reference_must_have_release_dates(dataset: Dataset, config: Config) -> None:
