@@ -940,6 +940,7 @@ def test_slate_forecasts_and_report(
     assert "target.transform: log1p" in capsys.readouterr().err
 
 
+@pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_runs_every_default_method(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

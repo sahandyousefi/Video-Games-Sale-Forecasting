@@ -1016,12 +1016,12 @@ def _coverage_figure(
     by_year: pd.DataFrame, by_genre: pd.DataFrame, alpha: float, directory: Path
 ) -> Path | None:
     if importlib.util.find_spec("matplotlib") is None:
-        print('skipped the reliability figure: pip install "vgsales[viz]"')
+        print('\nskipped the reliability figure: pip install "vgsales[viz]"')
         return None
     n_methods = by_year[METHOD_COLUMN].nunique()
     if n_methods > MAX_FIGURE_METHODS:
         print(
-            f"skipped the reliability figure: it shows at most "
+            f"\nskipped the reliability figure: it shows at most "
             f"{MAX_FIGURE_METHODS} methods, got {n_methods}"
         )
         return None
