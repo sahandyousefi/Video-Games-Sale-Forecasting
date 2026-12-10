@@ -328,6 +328,7 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.scale_folds == 3
     assert cfg.intervals.scale_floor == pytest.approx(0.05)
     assert cfg.intervals.bundle_method == "conformal"
+    assert cfg.intervals.bundle_gamma == pytest.approx(0.25)
     assert cfg.intervals.n_levels == 19
     assert cfg.intervals.adaptive_years == 10
     assert cfg.intervals.adaptive_gammas == (0.1, 0.25, 0.5)
@@ -391,6 +392,9 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"adaptive_gammas": [0.0]}}, ValueError),
         ({"intervals": {"adaptive_gammas": [0.1, 0.1]}}, ValueError),
         ({"intervals": {"adaptive_gammas": ["0.1"]}}, TypeError),
+        ({"intervals": {"bundle_gamma": 0}}, ValueError),
+        ({"intervals": {"bundle_gamma": float("inf")}}, ValueError),
+        ({"intervals": {"bundle_gamma": "0.25"}}, TypeError),
         ({"intervals": {"scale_floor": 1.5}}, ValueError),
         ({"intervals": {"scale_floor": "0.1"}}, TypeError),
         ({"intervals": {"n_levels": 0}}, ValueError),

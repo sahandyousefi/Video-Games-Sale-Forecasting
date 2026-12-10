@@ -337,6 +337,13 @@ intervals:
   # normalized. Weighted intervals depend on the forecast batch, and quantile
   # and cqr intervals have their own point forecast, so neither is served.
   bundle_method: conformal
+  # Step size of the adaptive conformal update applied by
+  # `vgsales bundle --update-level` once the sales of release years after the
+  # bundle's fitting years are observed: the working level moves by
+  # bundle_gamma * (alpha - miscoverage of the year). The year-by-year
+  # evaluation of `vgsales intervals` compares step sizes on the development
+  # years.
+  bundle_gamma: 0.25
 
 slate:
   # Slate forecasts of `vgsales slate`: the releases of each validation year

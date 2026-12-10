@@ -724,7 +724,10 @@ class IntervalConfig:
     which is checked when the method is built. ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
-    above. Adaptive conformal inference is evaluated over the last
+    above, and ``bundle_gamma`` the positive step size with which
+    ``vgsales bundle --update-level`` corrects the bundle's working level
+    from the sales of later release years. Adaptive conformal inference is
+    evaluated over the last
     ``adaptive_years`` development years, one year per step, with split
     conformal intervals around ``point_model`` refitted for every year and
     the working level updated with each step size in ``adaptive_gammas``;
@@ -757,6 +760,7 @@ class IntervalConfig:
     scale_floor: float = 0.05
     n_levels: int = 19
     bundle_method: str = "conformal"
+    bundle_gamma: float = 0.25
     adaptive_years: int | None = 10
     adaptive_gammas: tuple[float, ...] = (0.1, 0.25, 0.5)
     forecast_bins: int = 5
@@ -821,6 +825,12 @@ class IntervalConfig:
         if len(set(gammas)) != len(gammas):
             raise ValueError(f"intervals.adaptive_gammas has duplicates: {gammas}")
         object.__setattr__(self, "adaptive_gammas", tuple(float(g) for g in gammas))
+        gamma = self.bundle_gamma
+        if isinstance(gamma, bool) or not isinstance(gamma, int | float):
+            raise TypeError(f"intervals.bundle_gamma must be a number, got {gamma!r}")
+        if not 0.0 < gamma < float("inf"):
+            raise ValueError(f"intervals.bundle_gamma must be positive, got {gamma}")
+        object.__setattr__(self, "bundle_gamma", float(gamma))
 
     def _check_scale(self) -> None:
         if not isinstance(self.scale_model, str) or not self.scale_model:

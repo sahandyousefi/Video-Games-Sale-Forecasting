@@ -620,3 +620,59 @@ def test_bundle_command_with_an_interval_method(
     assert record["bundle"]["interval_method"] == method
     markdown = (reports / "bundle_ridge.md").read_text(encoding="utf-8")
     assert described in markdown
+
+
+def test_bundle_command_updates_the_level_of_a_saved_bundle(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "bundle.yaml"
+    config.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        f"output:\n  model_dir: {tmp_path / 'models'}\n",
+        encoding="utf-8",
+    )
+    common = ["bundle", "--config", str(config), "--synthetic", "900"]
+    common += ["--model", "ridge"]
+    assert main(common) == 0
+    path = tmp_path / "models" / "ridge_bundle.joblib"
+    fitted = ModelBundle.load(path)
+    capsys.readouterr()
+
+    moved = tmp_path / "moved.joblib"
+    reports = tmp_path / "reports"
+    argv = [*common, "--update-level", "--output", str(moved)]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "releases after 2019, 37 used and 10 right-censored left out" in out
+    table = out.split("working level by release year (step size 0.25):")[1]
+    assert [line.split()[0] for line in table.strip().splitlines()[2:5]] == [
+        "2020",
+        "2021",
+        "2022",
+    ]
+    assert "bound on its deviation from 0.1" in out
+    updated = ModelBundle.load(moved)
+    assert [step.release_year for step in updated.level_history] == [
+        2020,
+        2021,
+        2022,
+    ]
+    assert sum(step.n for step in updated.level_history) == 37
+    assert ModelBundle.load(path).summary() == fitted.summary()
+
+    record = json.loads((reports / "bundle_levels_ridge.json").read_text("utf-8"))
+    assert record["bundle"]["working_level"] == pytest.approx(updated.level)
+    assert len(record["bundle"]["level_history"]) == 3
+    markdown = (reports / "bundle_levels_ridge.md").read_text("utf-8")
+    assert "## Levels by release year" in markdown
+    assert "Gibbs, I. and Candès, E. (2021)" in markdown
+
+    again = [*common, "--update-level", "--bundle", str(moved)]
+    assert main(again) == 1
+    assert "no uncensored release after 2022" in capsys.readouterr().err
+    assert main([*common, "--update-level", "--gamma", "0"]) == 1
+    assert "--gamma must be a positive step size" in capsys.readouterr().err
+    assert main([*common, "--update-level", "--interval-method", "mondrian"]) == 1
+    assert "apply when a bundle is fitted" in capsys.readouterr().err
+    assert main([*common, "--gamma", "0.5"]) == 1
+    assert "apply with --update-level" in capsys.readouterr().err

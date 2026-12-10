@@ -34,7 +34,12 @@ normalized conformal intervals (``intervals.bundle_method``, or
 ``--interval-method``) calibrated on the latest
 ``intervals.calibration_years``. It scores the bundle once on the holdout,
 with the coverage of its intervals by release year, and saves it for the
-prediction service.
+prediction service. ``vgsales bundle --update-level`` fits nothing: it loads
+a saved bundle (``--bundle``), takes the uncensored releases of the release
+years after its fitting years and its latest update, applies the adaptive
+conformal update of its working level one year at a time with step size
+``intervals.bundle_gamma`` (or ``--gamma``), saves the bundle and reports
+the levels.
 
 ``vgsales serve`` answers HTTP requests for forecasts and intervals from a
 saved bundle (:mod:`vgsales.serving.api`); it needs the serve extras.
@@ -129,6 +134,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import logging
+import math
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -214,6 +220,7 @@ from vgsales.evaluation.reports import (
     write_drift_report,
     write_holdout_report,
     write_interval_report,
+    write_level_report,
     write_monotone_report,
     write_recency_report,
     write_series_report,
@@ -728,7 +735,82 @@ def _print_bundle(bundle: ModelBundle) -> None:
         )
 
 
+def _default_bundle(config: Config, name: str | None = None) -> Path:
+    name = name or config.models.train
+    return Path(config.output.model_dir) / f"{name}_bundle.joblib"
+
+
+def _last_level_year(bundle: ModelBundle) -> int:
+    last = bundle.features.release_years[1]
+    if bundle.level_history:
+        last = max(last, bundle.level_history[-1].release_year)
+    return last
+
+
+def _update_level(args: argparse.Namespace, config: Config) -> int:
+    if args.interval_method is not None or args.tuned:
+        raise ValueError(
+            "--interval-method and --tuned apply when a bundle is fitted, not "
+            "with --update-level"
+        )
+    gamma = config.intervals.bundle_gamma if args.gamma is None else args.gamma
+    if not 0.0 < gamma < math.inf:
+        raise ValueError(f"--gamma must be a positive step size, got {gamma}")
+    path = args.bundle or _default_bundle(config, args.model)
+    bundle = ModelBundle.load(path)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    last = _last_level_year(bundle)
+    years = dataset.features[RELEASE_YEAR].to_numpy()
+    later = years > last
+    kept = later & ~dataset.censored
+    print(
+        f"\nlevel updates of {bundle.model_name} from {path}: releases after "
+        f"{last}, {int(kept.sum())} used and {int((later & dataset.censored).sum())} "
+        "right-censored left out"
+    )
+    if not kept.any():
+        raise ValueError(f"no uncensored release after {last} to update the level")
+    start = len(bundle.level_history)
+    for year in np.unique(years[kept]):
+        rows = kept & (years == year)
+        bundle = bundle.update_level(
+            dataset.features.loc[rows], dataset.target[rows], gamma
+        )
+    table = pd.DataFrame([step.to_dict() for step in bundle.level_history[start:]])
+    columns = ["n", "level", "miscoverage", "next_level", "quantile", "capped"]
+    print(f"\nworking level by release year (step size {gamma:g}):")
+    print(
+        table.set_index("release_year")
+        .loc[:, columns]
+        .to_string(float_format="{:.4f}".format)
+    )
+    bound = bundle.level_bound()
+    print(
+        f"\nworking level {bundle.level:.4f} for nominal miscoverage "
+        f"{bundle.alpha:g}, after {len(bundle.level_history)} updates"
+    )
+    if bound is not None:
+        mean = np.mean([step.miscoverage for step in bundle.level_history])
+        print(
+            f"mean miscoverage {mean:.4f}; bound on its deviation from "
+            f"{bundle.alpha:g}: {bound:.4f}"
+        )
+    saved = bundle.save(args.output or path)
+    print(f"\nsaved {saved}")
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = {**_metadata(config, dataset, source), "bundle_path": str(saved)}
+        paths = write_level_report(bundle.summary(), directory, metadata)
+        print("wrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _bundle(args: argparse.Namespace, config: Config) -> int:
+    if args.update_level:
+        return _update_level(args, config)
+    if args.bundle is not None or args.gamma is not None:
+        raise ValueError("--bundle and --gamma apply with --update-level")
     name = args.model or config.models.train
     tuned = _tuned_params(args, config, [name])
     tracker = make_tracker(config.tracking)
@@ -772,8 +854,7 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
         columns = ["n", "coverage", "coverage_low", "coverage_high"]
         print(by_year.loc[:, columns].to_string(float_format="{:.3f}".format))
 
-        default = Path(config.output.model_dir) / f"{name}_bundle.joblib"
-        saved = bundle.save(args.output or default)
+        saved = bundle.save(args.output or _default_bundle(config, name))
         tracker.log_artifact(saved, "bundle")
         print(f"\nsaved {saved}")
         directory = _report_dir(args, config, source)
@@ -1886,7 +1967,7 @@ def _parser() -> argparse.ArgumentParser:
         "bundle",
         parents=[common],
         help="fit and save the serving bundle with conformal intervals, scored "
-        "on the holdout",
+        "on the holdout, or update the interval level of a saved bundle",
     )
     bundle.add_argument("--model", help="point model (default: models.train)")
     bundle.add_argument(
@@ -1894,8 +1975,30 @@ def _parser() -> argparse.ArgumentParser:
         choices=BUNDLE_INTERVAL_METHODS,
         help="interval method of the bundle (default: intervals.bundle_method)",
     )
-    bundle.add_argument("--output", type=Path, help="path of the saved bundle")
+    bundle.add_argument(
+        "--output",
+        type=Path,
+        help="path of the saved bundle (with --update-level: default the "
+        "updated bundle's own path)",
+    )
     bundle.add_argument("--tuned", action="store_true", help=tuned_help)
+    bundle.add_argument(
+        "--update-level",
+        action="store_true",
+        help="instead of fitting, update the working level of a saved bundle "
+        "from the uncensored releases after its fitting years and latest update",
+    )
+    bundle.add_argument(
+        "--bundle",
+        type=Path,
+        help="bundle to update (default: the bundle of --model or models.train "
+        "in output.model_dir)",
+    )
+    bundle.add_argument(
+        "--gamma",
+        type=float,
+        help="step size of the update (default: intervals.bundle_gamma)",
+    )
     bundle.set_defaults(handler=_bundle)
 
     serve = commands.add_parser("serve", help="serve a model bundle over HTTP")

@@ -3036,6 +3036,108 @@ def write_bundle_report(
     return json_path, md_path
 
 
+_LEVEL_COLUMNS = (
+    ("n", "Releases"),
+    ("level", "Level"),
+    ("miscoverage", "Miscoverage"),
+    ("gamma", "Step size"),
+    ("next_level", "Next level"),
+    ("quantile", "Next quantile"),
+    ("capped", "Clipped"),
+)
+
+
+def level_markdown(
+    summary: Mapping[str, Any], metadata: Mapping[str, Any] | None = None
+) -> str:
+    """Render the level updates of a bundle as markdown.
+
+    Parameters
+    ----------
+    summary : mapping
+        Output of :meth:`vgsales.serving.bundle.ModelBundle.summary` for a
+        bundle with at least one level update.
+    metadata : mapping, optional
+        As for :func:`bundle_markdown`.
+
+    Returns
+    -------
+    str
+        Markdown document.
+    """
+    metadata = metadata or {}
+    history = pd.DataFrame(summary["level_history"]).set_index("release_year")
+    history["capped"] = history["capped"].map({True: "yes", False: "no"})
+    history.index.name = "Release year"
+    lines = _source_lines(metadata, scores=False)
+    if metadata.get("bundle_path"):
+        lines.append(f"- Bundle file: {metadata['bundle_path']}")
+    alpha = summary["alpha"]
+    rule = (
+        f"The bundle serves central intervals with nominal miscoverage alpha = "
+        f"{alpha:g}. After the sales of a release year after its fitting years are "
+        "observed, the share err_t of the uncensored releases of that year outside "
+        "the intervals served at the working level alpha_t updates the level to "
+        "alpha_t + gamma (alpha - err_t) (Gibbs and Candès, 2021), and the "
+        "conformal quantiles are recomputed at the new level from the calibration "
+        "scores of the bundle. The point model and the calibration rows are not "
+        "changed. A level whose quantile would be the whole real line or the empty "
+        "set is served with the largest or the smallest calibration score; such "
+        "steps are marked as clipped."
+    )
+    mean = float(history["miscoverage"].mean())
+    deviation = abs(mean - alpha)
+    bound = summary.get("level_bound")
+    closing = (
+        f"Over {len(history)} updated years the mean miscoverage is {mean:.4f}, "
+        f"a deviation of {deviation:.4f} from alpha. "
+    )
+    if bound is None:
+        closing += "The step size changed between updates, so no bound applies."
+    else:
+        closing += (
+            f"The adaptive rule bounds this deviation by {bound:.4f} for any "
+            "sequence of years; the bound shrinks with the number of updates."
+        )
+    sections = [
+        f"# Interval level updates: {summary['model']}",
+        "\n".join(lines),
+        "## Update rule",
+        rule,
+        "## Levels by release year",
+        markdown_table(_labelled(history, _LEVEL_COLUMNS)),
+        "## Long-run miscoverage",
+        f"The working level is now {summary['working_level']:.4f}. {closing}",
+        "## References",
+        "Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under "
+        "distribution shift. Advances in Neural Information Processing Systems "
+        "34.",
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def write_level_report(
+    summary: Mapping[str, Any],
+    directory: str | Path,
+    metadata: Mapping[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    """Write ``bundle_levels_<model>.json`` and ``.md`` to ``directory``.
+
+    Returns
+    -------
+    tuple of Path
+        Paths of the JSON and markdown files.
+    """
+    metadata = {"created": _now(), **(metadata or {})}
+    directory = Path(directory)
+    record = to_jsonable({"metadata": metadata, "bundle": summary})
+    name = summary["model"]
+    json_path = _write(directory / f"bundle_levels_{name}.json", _dump(record))
+    markdown = level_markdown(summary, metadata)
+    md_path = _write(directory / f"bundle_levels_{name}.md", markdown)
+    return json_path, md_path
+
+
 _NUMERIC_DRIFT = (
     ("missing_reference", "Missing ref"),
     ("missing_current", "Missing cur"),
