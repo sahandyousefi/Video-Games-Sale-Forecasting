@@ -18,9 +18,10 @@ carry no information about the market.
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
 | Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian and quantile-grid distributions and adaptive conformal intervals are evaluated on the development years but not served |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods and the Gaussian and quantile-grid distributions are evaluated on the development years but not served |
+| Interval level | The nominal $\alpha$ until the bundle is updated; `vgsales bundle --update-level` then moves the working level by the adaptive conformal rule of Gibbs and Candès (2021) from the uncensored releases of each later release year, with step size `intervals.bundle_gamma` (0.25), and recomputes the quantiles at that level (section 12.1) |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, the release dates of the title on other consoles, and the earlier entries of its franchise as inferred from the title; features as in section 5 |
-| Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, and SHA-256 fingerprints of the extract and the configuration (section 12.3) |
+| Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the working level with the history of its updates, the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, SHA-256 fingerprints of the extract and the configuration, and the Python and library versions of the fit with their fingerprint (section 12.3) |
 | License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
 | Questions | Issues on the GitHub repository |
 
@@ -46,6 +47,10 @@ difference lies below zero.
   section 2.3.
 - Providing a reference forecast against which analyst forecasts and
   post-launch sales can be compared.
+- Forecasting the total units of a slate of releases of one year with an
+  interval that accounts for the market conditions they share
+  (`vgsales slate`, section 9.13), rather than summing the intervals of
+  individual releases.
 
 ### 2.2 Primary users
 
@@ -97,7 +102,9 @@ recorded for every row and used to split the evaluation.
 | PIT histogram, chi-square test | quantile bins | Calibration of the median and of both bounds; separates a biased median from an interval of the wrong width (section 9.8) |
 | CRPS in closed form, continuous PIT with the Kolmogorov-Smirnov test | $\log(1 + y)$ | Score and calibration of the Gaussian predictive distribution (section 9.9) |
 | $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the quantile-grid and Gaussian distributions at the same $K$ levels (section 9.10) |
-| Mean yearly coverage, deviation from $\alpha$ and its bound | interval | Long-run calibration of adaptive (Gibbs and Candès, 2021) and split conformal intervals over consecutive years (section 9.11) |
+| Mean yearly coverage, deviation from $\alpha$ and its bound | interval | Long-run calibration of adaptive (Gibbs and Candès, 2021) and split conformal intervals over consecutive years (section 9.11), and of the updated levels of the served bundle (section 12.1) |
+| Coverage by bin of the point forecast, chi-square test of equal coverage | interval | Calibration across the range of predicted sales, where a residual scale that depends on the size of the release shows (section 9.12) |
+| Coverage, interval score, CRPS and PIT of slate totals | $\log(1 + S)$ | Calibration of the total of the releases of one year, with and without the shared year effect (section 9.13) |
 
 Variation is reported as the fold mean and standard deviation, the pooled
 value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
@@ -176,11 +183,17 @@ reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram of
 each method, the CRPS and PIT of the Gaussian and quantile-grid
 distributions and, for normalized intervals, the spread of the predicted
 scale. The same report compares adaptive and split conformal intervals year
-by year over the last `intervals.adaptive_years` (10) development years.
+by year over the last `intervals.adaptive_years` (10) development years, and
+reports the coverage and interval score of every method by bin of its point
+forecast with a chi-square test of equal coverage across the bins.
 
 | Method | Mean coverage | Deviation from $\alpha$ | Bound | RMS deviation by year | Width (log) |
 |---|---|---|---|---|---|
 | Results to be filled from a full run | | | | | |
+
+| Method | Coverage, lowest forecast bin | Coverage, highest forecast bin | Chi-square p | Spread |
+|---|---|---|---|---|
+| Results to be filled from a full run | | | | |
 
 Source: `vgsales intervals`, `reports/interval_comparison.md`.
 
@@ -231,6 +244,26 @@ models to be non-decreasing in it (section 7.6). Source: `vgsales monotone`,
 
 Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
 
+### 7.9 Slate totals
+
+| Forecast | Slates | Coverage | Interval score (log) | CRPS (log) | Mean log ratio |
+|---|---|---|---|---|---|
+| Independent releases | Results to be filled from a full run | | | | |
+| Year effect | | | | | |
+
+One slate per validation year, with the estimated standard deviation of the
+year effect in each fold and the paired signed-rank test of the interval
+scores. Source: `vgsales slate`, `reports/slate_forecasts.md`.
+
+### 7.10 Level updates of the served bundle
+
+| Release year | Releases | Level | Miscoverage | Next level | Clipped |
+|---|---|---|---|---|---|
+| Results to be filled from a run on later release years | | | | | |
+
+Source: `vgsales bundle --update-level`, `reports/bundle_levels_<name>.md`,
+and `/health` of the service.
+
 ## 8. Ethical considerations
 
 - Data. The rows describe products and companies, not people. The sales
@@ -254,7 +287,10 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
    below the conditional mean (section 6), and errors are large for the
    best-selling titles. Volumes summed over a slate of releases should use
    smeared forecasts (`target.retransform: smearing`), whose total is
-   calibrated on the latest training years (section 6.5).
+   calibrated on the latest training years (section 6.5), and the interval
+   of such a total should come from `vgsales slate` (section 9.13): releases
+   of one year share market conditions, so summing their intervals, or
+   drawing them independently, understates the uncertainty of the total.
 2. Coverage is guaranteed only under exchangeability of the calibration
    years and the forecast years. Check the holdout coverage by year and by
    console generation before use, and expect under-coverage after a market
@@ -262,9 +298,12 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
    effective calibration size or a large unbounded share, the forecast years
    differ strongly from the calibration years. When adaptive conformal
    intervals stay close to the nominal level over the years while split
-   conformal intervals do not, coverage shifts between consecutive years,
-   and the bundle should be recalibrated on the latest years as soon as
-   their sales are known.
+   conformal intervals do not, coverage shifts between consecutive years.
+   Update the level of the served bundle with `vgsales bundle
+   --update-level` as soon as the sales of a later release year are known,
+   with a step size that the year-by-year evaluation supports, and rebuild
+   the bundle on the latest years when its level moves far from $\alpha$ or
+   its steps are clipped (section 12.1).
 3. Forecasts made before reviews and ports are known are less accurate than
    the cross-validated scores of the full model suggest; the `launch_day`
    ablation gives the expected loss.
@@ -281,9 +320,10 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
 7. Load bundles only from trusted locations and with the library versions
    that wrote them, since joblib unpickles arbitrary objects. Build the
    service image with `make docker-bundle`, which fits the bundle inside it.
-8. Check that the reports behind a decision share one data and one
-   configuration fingerprint. `vgsales index` notes mixed or missing
-   fingerprints, and `/health` returns those of the served bundle.
+8. Check that the reports behind a decision share one data, one
+   configuration and one environment fingerprint. `vgsales index` notes
+   mixed or missing fingerprints, and `/health` returns those of the served
+   bundle with its library versions.
 9. Treat differences between boosting models that are smaller than their
    seed standard deviation (section 7.7) as ties. Apply a monotone
    constraint only when the comparison of section 7.6 shows no loss of
@@ -297,6 +337,11 @@ Source: `vgsales seeds`, `reports/seed_stability.md` (section 7.7).
     key does not recognise as forecasts without franchise history; for
     sequels, the forecast leans on the sales of earlier entries in the
     training years.
+12. Check coverage across the range of the forecast (section 9.12) before
+    relying on the interval of a very large or a very small forecast. When
+    the coverage of the served method falls in the highest or the lowest
+    forecast bins, prefer a method whose width depends on the release, such
+    as normalized intervals, if its interval score is similar.
 
 ## References
 

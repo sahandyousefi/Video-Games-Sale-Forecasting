@@ -67,11 +67,12 @@ excluded by construction and covered by tests.
 | Non-stationarity and retransformation | Exponential recency weights with a half-life selected on the folds; smearing retransformation to units from out-of-sample residuals | Duan (1983) |
 | Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment; champion and challenger compared on the holdout by a paired bootstrap over titles; seed stability, feature group ablation and monotonicity checks | Wilcoxon (1945); Holm (1979); Efron and Tibshirani (1993) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
-| Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007) |
+| Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals, and across the range of the forecast with a chi-square test; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007) |
 | Predictive distributions | Gaussian distribution of log sales with a fitted scale calibrated on recent years; LightGBM quantile regression on a grid of levels; CRPS and PIT histograms with uniformity tests | Harvey (1976); Gneiting and Raftery (2007) |
+| Slate forecasts | Monte Carlo distribution of the total units of the releases of one year, with a year effect shared by those releases whose variance is a moment estimate from out-of-sample residuals | Searle et al. (1992) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
-| Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; FastAPI service with single and batch endpoints; non-root Docker image | |
+| Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; working level updated by the adaptive conformal rule from the sales of later release years; FastAPI service with single and batch endpoints; non-root Docker image | Gibbs and Candès (2021) |
 | Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions | |
 | Tracking and provenance | Optional MLflow runs and model registry; SHA-256 fingerprints of the extract, the configuration and the Python and library versions in every report and bundle | |
 
@@ -110,7 +111,9 @@ Source: `vgsales bundle --model <name>`, written to
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Spread of fold scores and holdout forecasts across random seeds | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods and predictive distributions on the folds, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods and predictive distributions on the folds, coverage across the range of the forecast, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
+| Totals of the releases of each validation year, with and without a shared year effect | `vgsales slate` | `reports/slate_forecasts.md` |
+| Working level of a saved bundle updated from the sales of later release years | `vgsales bundle --update-level` | `reports/bundle_levels_<name>.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | Boosting models with and without a non-decreasing critic score effect, with the monotonicity of their prediction paths | `vgsales monotone` | `reports/monotone_comparison.md` |
@@ -174,6 +177,7 @@ vgsales train --model lightgbm --tuned           # refit on development years, s
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
 vgsales seeds --tuned                            # spread of scores across seeds
 vgsales intervals                                # interval methods, distributions, adaptive conformal
+vgsales slate                                    # slate totals with a shared year effect
 vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
 vgsales explain --holdout                        # SHAP and permutation importance
 vgsales series                                   # monthly segment forecasters
@@ -232,10 +236,22 @@ the category fell back to the pooled quantile; a normalized forecast adds
 its predicted residual scale. `POST /predict/batch` forecasts up to 1,000
 releases together, so that the releases of one title on several consoles
 count each other in the platform features, and `GET /health` reports the
-model, the interval method, the fitting years, the calibration years, and
-the fingerprints and library versions of the fit. Loading a bundle under
+model, the interval method, the working level of the intervals with the
+history of its updates, the fitting years, the calibration years, and the
+fingerprints and library versions of the fit. Loading a bundle under
 other library versions than those it records raises a warning. Invalid requests are answered with status 422 and one
 entry per failed check.
+
+Once the sales of release years after the fitting years are known, the
+working level of a saved bundle is updated by the adaptive conformal rule,
+one release year at a time, from the releases that are no longer
+right-censored. The point model and the calibration scores are kept; the
+conformal quantiles are recomputed at the new level, and the history of
+levels is stored in the bundle:
+
+```bash
+vgsales bundle --model ridge --update-level --gamma 0.25
+```
 
 The Docker image fits and serves the bundle with the same library versions:
 
@@ -307,8 +323,10 @@ rules that miss some entries. Temporal validation measures accuracy under
 the drift that occurred in the past. Split conformal coverage holds only
 when the calibration years and the forecast years are exchangeable;
 adaptive conformal inference controls the miscoverage averaged over years,
-not the coverage of a given year. Section 13 of the methodology discusses
-each point.
+not the coverage of a given year, and an updated bundle reacts to a shift
+only after a year of observed sales. Slate totals assume Gaussian errors on
+the log scale and a year effect as the only dependence between releases.
+Section 13 of the methodology discusses each point.
 
 ## References
 
@@ -373,6 +391,9 @@ Prokhorenkova, L., Gusev, G., Vorobev, A., Dorogush, A. V., and Gulin, A.
 
 Romano, Y., Patterson, E., and Candès, E. (2019). Conformalized quantile
 regression. NeurIPS 2019.
+
+Searle, S. R., Casella, G., and McCulloch, C. E. (1992). Variance
+Components. Wiley.
 
 Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
 Conformal prediction under covariate shift. NeurIPS 2019.

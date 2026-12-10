@@ -968,9 +968,101 @@ yearly coverage from $1 - \alpha$, the mean width of the bounded years and
 the number of unbounded years, with the coverage and the working level of
 every year. A large $\gamma$ reacts within a year to a shift but makes the
 width fluctuate; a small one behaves like split conformal prediction over a
-short horizon. The served bundle keeps the nominal level; updating its
-level once a year as the sales of the latest year become known is the
-corresponding use in production.
+short horizon. Section 12.1 applies the same update to the served bundle
+once the sales of release years after its fitting years are known.
+
+### 9.12 Coverage across the range of the forecast
+
+Coverage by release year, genre and console generation checks the interval
+within groups defined by the inputs. A residual scale that grows or shrinks
+with the size of a release shows instead across the range of the point
+forecast. For each method, `vgsales intervals` sorts the pooled
+out-of-fold rows by the method's own point forecast $\hat y_i$ and splits
+them into $B$ = `intervals.forecast_bins` (5) bins of equal size, with ties
+broken by row order so that every bin is filled. For bin $b$ it reports the
+range of the forecasts, the coverage with its Wilson interval, the shares
+below and above, and the mean width and interval score on the log scale.
+With $O_{b1}$ and $O_{b0}$ the covered and missed rows of bin $b$, $n_b$ its
+size and $\bar c$ the pooled coverage of the method, Pearson's statistic
+
+$$
+X^2 = \sum_{b=1}^{B} \left[
+\frac{(O_{b1} - n_b \bar c)^2}{n_b \bar c}
++ \frac{(O_{b0} - n_b (1 - \bar c))^2}{n_b (1 - \bar c)}
+\right]
+$$
+
+is referred to the $\chi^2_{B-1}$ distribution as a test of equal coverage
+across the bins, and is reported with the spread between the largest and
+the smallest bin coverage and the largest distance of a bin from
+$1 - \alpha$. The bins are formed from the forecast, which is known before
+release; bins of the observed sales would show undercoverage in both tails
+by construction. When the scale depends on the forecast, a method of
+constant width on the log scale, such as split conformal intervals,
+over-covers the bins with small residuals and under-covers those with large
+ones, while normalized intervals, conformalized quantile regression and the
+predictive distributions should reduce the spread. The test treats rows as
+independent, so under the dependence of releases within a year its p-value
+is approximate.
+
+### 9.13 Slate forecasts
+
+Budgets are set for a slate of releases rather than for one title. For the
+releases $i$ of a slate, the Gaussian distribution of section 9.9 gives
+$z_i \sim N(\hat\mu_i, \hat\sigma_i^2)$. Releases of one year share market
+conditions that the features do not describe, such as the installed base
+of the platforms and the strength of competing releases, so their errors
+are correlated and the uncertainty of the total
+$S = \sum_i y_i$ is larger than independent forecasts imply. `models.slate`
+decomposes the error of release $i$, released in year $t(i)$, into a
+component shared by the releases of that year and an idiosyncratic one,
+
+$$
+z_i - \hat\mu_i = \tau_i\, \eta_{t(i)}
++ \left(\hat\sigma_i^2 - \tau_i^2\right)^{1/2} \varepsilon_i,
+\qquad \tau_i = \min\{\tau, \hat\sigma_i\},
+$$
+
+with independent standard normal $\eta_t$ and $\varepsilon_i$. Every
+release keeps its predictive distribution, and the year effect adds the
+covariance $\tau_i \tau_j$ between releases of the same year; $\tau = 0$
+gives independent releases. The variance $\tau^2$ is estimated from
+out-of-sample residuals $r_i = z_i - \hat\mu(x_i)$ of the latest
+`slate.year_effect_years` (8) training years, each year predicted by the
+point model fitted on strictly earlier years that span at least
+`slate.min_train_years` (5) years. If $r_i = \delta_t + e_i$ with
+$E[\delta_t^2] = \tau^2$, $E[e_i \mid t] = 0$ and within-year variance
+$\omega_t^2$, the mean residual of the $n_t$ rows of year $t$ satisfies
+$E[\bar r_t^2] = \tau^2 + \omega_t^2 / n_t$, and with $s_t^2$ the sample
+variance of the residuals of year $t$,
+
+$$
+\hat\tau^2 = \max\left\{0,\; \frac{1}{T} \sum_{t=1}^{T}
+\left(\bar r_t^2 - \frac{s_t^2}{n_t}\right)\right\}
+$$
+
+over the $T$ years with at least two residuals is the moment estimator of
+the between-group variance of a one-way random effects model (Searle et
+al., 1992) with the group mean held at zero, unbiased before truncation.
+The second moment is taken around zero, so a bias of the point model that
+persists across years counts as shared error of the total. The total in
+millions of units, $S = \sum_i \max\{e^{z_i} - 1, 0\}$, has no closed form;
+it is drawn by Monte Carlo (`slate.n_draws`, 10,000 draws), and quantiles of
+the draws give its central interval.
+
+`vgsales slate` evaluates the slate forecasts on the expanding-window folds
+(`evaluation.slate`). In each fold the Gaussian method and $\hat\tau^2$ are
+fitted on the training rows, and the releases of the validation year form
+one slate, forecast with independent releases and with the year effect
+from the same random numbers, so that the two forecasts differ only through
+$\tau$. Each forecast of a total is scored by the coverage of its central
+interval, its width and interval score on the $\log(1 + S)$ scale, the CRPS
+of the draws on that scale in the energy form of Gneiting and Raftery
+(2007), the PIT of the observed total and the log ratio of the observed
+total to the median forecast. The per-slate interval scores of the two
+forecasts are compared with the paired Wilcoxon signed-rank test. There is
+one slate per validation year, so coverage over five slates is a coarse
+check, and the test has the resolution discussed in section 7.3.
 
 ## 10. Explanations
 
@@ -1032,10 +1124,38 @@ their own point forecast, so neither is served. The FastAPI service
 interval and the calibration applied to it: the half-width, the Mondrian
 category and whether it fell back to the pooled quantile, or the predicted
 scale. Responses also list the categories not seen in fitting, and `/health`
-returns the interval method, the fitting and calibration years and the
-fingerprints of section 12.3. Bundles are pickled with joblib and must be
-loaded from trusted locations with the library versions that wrote them,
-which is why `make docker-bundle` fits the bundle inside the service image.
+returns the interval method, the working level and its history (below), the
+fitting and calibration years, and the fingerprints and library versions of
+section 12.3. Bundles are pickled with joblib and must be loaded from
+trusted locations with the library versions that wrote them, which is why
+`make docker-bundle` fits the bundle inside the service image.
+
+Once the sales of release years after the fitting years are observed,
+`vgsales bundle --update-level` applies the update of section 9.11 to a
+saved bundle, one release year at a time in calendar order, with step size
+$\gamma$ = `intervals.bundle_gamma` (0.25, or `--gamma`) and starting level
+$\alpha_1 = \alpha$. The share $\mathrm{err}_t$ of the uncensored releases
+of year $t$ outside the intervals served at the working level $\alpha_t$
+gives $\alpha_{t+1} = \alpha_t + \gamma(\alpha - \mathrm{err}_t)$.
+Right-censored releases are left out, since their observed sales
+understate the lifetime total and would count as misses below the
+interval. The conformal quantile is recomputed at $\alpha_{t+1}$ from the
+calibration scores stored in the bundle: the pooled and category quantiles
+of a Mondrian bundle, and the quantile of the normalized scores of a
+normalized bundle. The point model, the calibration rows and the set of
+categories with their own quantile do not change, so the new sales enter
+the interval only through the level. When the rank
+$\lceil (n + 1)(1 - \alpha_{t+1}) \rceil$ falls outside $[1, n]$, the
+method prescribes an unbounded or an empty interval; the bundle then serves
+the largest or the smallest calibration score, keeps the unclipped level
+for the next update and flags the step. A year is accepted only after the
+fitting years and the latest update. Each update records the year, the
+number of releases, $\alpha_t$, $\mathrm{err}_t$, $\gamma$, $\alpha_{t+1}$
+and the new quantile; `/health` returns the working level, this history
+and, while $\gamma$ is constant, the bound of section 9.11 for the updated
+years, and `reports/bundle_levels_<name>.md` lists them. In a Mondrian
+bundle one working level is shared by all categories, so the update
+corrects the marginal coverage, not the coverage within a category.
 
 ### 12.2 Drift monitoring
 
@@ -1090,6 +1210,18 @@ report in a directory and adds a note when the reports were computed from
 more than one extract or configuration, or when a report carries no
 fingerprint, since results computed from different inputs are not
 comparable.
+
+The same data and configuration can give different results under
+different library versions, for example after a change in the default of
+an estimator or in the tree construction of a boosting library. Every
+report and bundle therefore also records its environment: the Python
+version, the operating system and machine type, and the versions of the
+installed core and optional libraries. The environment fingerprint is the
+SHA-256 digest of that record as canonical JSON, and reports list the
+versions in their header. `vgsales index` adds a note when the reports of a
+directory were computed under more than one environment, and loading a
+bundle under other versions of the libraries it recorded raises a warning
+that lists them.
 
 ## 13. Assumptions and limitations
 
@@ -1146,6 +1278,20 @@ comparable.
 11. Combination weights. Stacked weights (section 6.8) rest on the
     forecasts of three recent years and vary between outer folds; when they
     do, equal weights are the more stable choice.
+12. Slate totals. The slate forecast of section 9.13 assumes Gaussian
+    errors on the log scale, a year effect of the same variance in every
+    year, and no dependence other than the year effect. Ports of one title
+    share the quality of the title, so the variance of a slate that holds
+    several ports of a title is understated, and with few training years
+    $\hat\tau^2$ is imprecise. The evaluation has one slate per validation
+    year.
+13. Level updates. An updated bundle (section 12.1) corrects its level only
+    after a year of observed sales, so it reacts to a shift one year late at
+    the earliest, and the releases of a year that are still accumulating
+    sales do not enter its update. Its bound concerns the mean miscoverage
+    over the updated years and is loose over the few years between two
+    rebuilds of a bundle. Coverage across the range of the forecast
+    (section 9.12) is checked on the folds, not after an update.
 
 ## 14. Results
 
@@ -1161,7 +1307,8 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and quantile-grid distributions, and adaptive conformal coverage by year | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and quantile-grid distributions, adaptive conformal coverage by year and coverage across the range of the forecast | `vgsales intervals` | `reports/interval_comparison.md` |
+| Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
@@ -1169,7 +1316,10 @@ Results to be filled from a full run on the VGChartz extract:
 
 `make reproduce` runs these commands in this order and writes
 `reports/index.md`, which lists every report with its data source, package
-version, creation time and fingerprints (section 12.3). The test suite and
+version, creation time and fingerprints (section 12.3). Level updates of a
+bundle (`vgsales bundle --update-level`, `reports/bundle_levels_<name>.md`)
+are not part of it, since they need sales of release years after those of
+the extract the bundle was fitted on. The test suite and
 the examples in `reports/examples/` use the synthetic generator, whose
 numbers carry no information about the market.
 
@@ -1325,6 +1475,9 @@ Neural Information Processing Systems 31.
 
 Romano, Y., Patterson, E., and Candès, E. (2019). Conformalized quantile
 regression. Advances in Neural Information Processing Systems 32.
+
+Searle, S. R., Casella, G., and McCulloch, C. E. (1992). Variance
+Components. Wiley.
 
 Siddiqi, N. (2006). Credit Risk Scorecards: Developing and Implementing
 Intelligent Credit Scoring. Wiley.
