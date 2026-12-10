@@ -176,7 +176,6 @@ uncertainties. The served bundle keeps its nominal level, although the
 adaptive conformal rule of phase 15 shows how to correct it as the sales of
 each new year become known. This phase addresses these gaps.
 
-- [ ] 16.7 Add `notebooks/03_intervals.ipynb`, a walkthrough of the interval methods, the predictive distributions and adaptive conformal inference on synthetic data.
 - [ ] 16.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 
 ## Completed
@@ -298,3 +297,4 @@ each new year become known. This phase addresses these gaps.
 - [x] 2026-12-09: 16.5b Add a `slate` configuration section and a `vgsales slate` command that runs the slate evaluation and writes a report.
 - [x] 2026-12-10: 16.6a Let the serving bundle update its working level with the adaptive conformal rule from the observed sales of a later release year, with the quantiles of the split, Mondrian and normalized methods recomputed at the new level and clipped to the calibration scores, keep the history of levels in the bundle and return it from `/health`.
 - [x] 2026-12-10: 16.6b Add `intervals.bundle_gamma` to the configuration and `vgsales bundle --update-level`, which loads a saved bundle, updates its level year by year from the uncensored releases of the release years after its fitting years and its latest update, saves it and reports the levels.
+- [x] 2026-12-10: 16.7 Add `notebooks/03_intervals.ipynb`, a walkthrough of the interval methods, the predictive distributions and adaptive conformal inference on synthetic data.

@@ -8,6 +8,7 @@ from vgsales.config import DEFAULT_CONFIG_PATH, load_config
 ROOT = DEFAULT_CONFIG_PATH.parents[1]
 EDA = ROOT / "notebooks" / "01_eda.ipynb"
 MODELING = ROOT / "notebooks" / "02_modeling.ipynb"
+INTERVALS = ROOT / "notebooks" / "03_intervals.ipynb"
 
 
 def _cells(path: Path) -> list[dict]:
@@ -30,7 +31,7 @@ def _run(path: Path) -> dict[str, object]:
     return namespace
 
 
-@pytest.mark.parametrize("path", [EDA, MODELING], ids=lambda path: path.stem)
+@pytest.mark.parametrize("path", [EDA, MODELING, INTERVALS], ids=lambda path: path.stem)
 def test_notebook_is_committed_without_outputs(path: Path) -> None:
     for cell in _cells(path):
         if cell["cell_type"] == "code":
@@ -56,3 +57,16 @@ def test_modeling_notebook_runs_on_synthetic_data() -> None:
     assert namespace["bundle"].features.unseen(
         namespace["bundle"].build_features(namespace["requests"])
     ) == {"developer": ["Unseen Studio"]}
+
+
+def test_intervals_notebook_runs_on_synthetic_data() -> None:
+    namespace = _run(INTERVALS)
+    assert namespace["SOURCE"] == "synthetic"
+    available = namespace["available"]
+    assert {"conformal", "mondrian", "normalized", "gaussian"} <= set(available)
+    assert set(namespace["comparison"].index) == set(available)
+    bundle = namespace["bundle"]
+    years = [step.release_year for step in bundle.level_history]
+    assert years == sorted(years)
+    assert years[0] > bundle.features.release_years[1]
+    assert bundle.level == pytest.approx(bundle.level_history[-1].next_level)

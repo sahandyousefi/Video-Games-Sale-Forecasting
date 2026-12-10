@@ -251,7 +251,11 @@ make docker-run BUNDLE=models/lightgbm_bundle.joblib
 coverage by release year, missingness and right-censoring.
 [`notebooks/02_modeling.ipynb`](notebooks/02_modeling.ipynb) runs the
 pipeline end to end, from the folds to a forecast for a planned release.
-Both fall back to the synthetic generator when the extract is absent.
+[`notebooks/03_intervals.ipynb`](notebooks/03_intervals.ipynb) compares the
+interval methods on the folds, checks their coverage by group and across the
+range of the forecast, scores the predictive distributions, runs adaptive
+conformal inference year by year and updates the level of a serving bundle.
+All three fall back to the synthetic generator when the extract is absent.
 
 ```bash
 make check   # ruff check, ruff format --check and pytest
@@ -270,7 +274,7 @@ bundle inside it and queries the service.
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
-|-- notebooks/                 original notebook, EDA and modelling walkthrough
+|-- notebooks/                 original notebook, EDA, modelling and interval walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
 |   |-- cli.py                 command-line entry point
