@@ -51,6 +51,24 @@ For a Gaussian predictive distribution :math:`N(\mu_i, \sigma_i^2)` of
 It is computed on the modelling scale only; on the original scale the
 distribution is a shifted log-normal.
 
+For a location-scale Student-t distribution with location :math:`\mu`,
+scale :math:`\sigma` and :math:`\nu > 1` degrees of freedom, with
+:math:`F_\nu` and :math:`f_\nu` the distribution and density functions of
+the standard t,
+
+.. math::
+
+    \mathrm{CRPS} = \sigma \left\{
+        \omega \left[2 F_\nu(\omega) - 1\right]
+        + 2 f_\nu(\omega) \frac{\nu + \omega^2}{\nu - 1}
+        - \frac{2 \sqrt{\nu}\, B\left(\tfrac{1}{2}, \nu - \tfrac{1}{2}\right)}
+               {(\nu - 1)\, B\left(\tfrac{1}{2}, \tfrac{\nu}{2}\right)^2}
+    \right\},
+
+with :math:`B` the beta function (Jordan et al., 2019). The score is
+finite only for :math:`\nu > 1`, where the distribution has a mean, and
+tends to the Gaussian form as :math:`\nu \to \infty`.
+
 Probability integral transform
 ------------------------------
 
@@ -60,7 +78,8 @@ and :math:`F_i` is continuous, the :math:`u_i` are uniform on
 :math:`[0, 1]` (Dawid, 1984; Gneiting, Balabdaoui and Raftery, 2007). A
 U-shaped PIT histogram indicates underdispersed forecasts, a hump-shaped one
 overdispersed forecasts, and a sloped one bias. For the Gaussian,
-:math:`u_i = \Phi(\omega_i)`; its histogram uses :math:`B` equal bins.
+:math:`u_i = \Phi(\omega_i)`, and for the Student-t,
+:math:`u_i = F_\nu(\omega_i)`; their histograms use :math:`B` equal bins.
 
 For a quantile forecast the PIT is known only up to the bin between two
 consecutive predicted quantiles: row :math:`i` falls in bin
@@ -77,6 +96,11 @@ of bins, and, for a continuous PIT, with the one-sample Kolmogorov-Smirnov
 test. Both treat rows as independent. Titles of one publisher or release
 year share shocks, so the p-values are approximate and small p-values should
 be read together with the histogram.
+
+References
+----------
+Jordan, A., Krüger, F., and Lerch, S. (2019). Evaluating probabilistic
+forecasts with scoringRules. Journal of Statistical Software, 90(12), 1-37.
 """
 
 from __future__ import annotations
@@ -87,7 +111,7 @@ from typing import Final
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from scipy import stats
+from scipy import special, stats
 
 PROBABILISTIC_METRICS: Final = ("crps_log", "crps")
 HISTOGRAM_COLUMNS: Final = ("lower", "upper", "count", "share", "expected")
@@ -246,6 +270,63 @@ def gaussian_pit(z_true: ArrayLike, mean: ArrayLike, std: ArrayLike) -> np.ndarr
     """PIT values :math:`\\Phi((z - \\mu) / \\sigma)` of Gaussian forecasts."""
     omega, _ = _gaussian(z_true, mean, std)
     return stats.norm.cdf(omega)
+
+
+def _check_df(df: float) -> float:
+    if isinstance(df, bool) or not float(df) > 1.0:
+        raise ValueError(f"df must exceed 1 for a finite CRPS, got {df}")
+    return float(df)
+
+
+def student_t_crps(
+    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: float
+) -> float:
+    """Mean closed-form CRPS of location-scale Student-t forecasts.
+
+    Parameters
+    ----------
+    z_true : array-like of shape (n_rows,)
+        Observed target on the modelling scale.
+    loc, scale : array-like or float
+        Location and positive scale of each forecast, broadcast to the shape
+        of ``z_true``.
+    df : float
+        Degrees of freedom, greater than one; ``inf`` gives the Gaussian
+        score of :func:`gaussian_crps`.
+
+    Returns
+    -------
+    float
+        Mean CRPS on the modelling scale.
+    """
+    df = _check_df(df)
+    if math.isinf(df):
+        return gaussian_crps(z_true, loc, scale)
+    omega, sigma = _gaussian(z_true, loc, scale)
+    # Log-beta terms keep the constant accurate for large df.
+    log_ratio = special.betaln(0.5, df - 0.5) - 2.0 * special.betaln(0.5, df / 2.0)
+    constant = 2.0 * math.sqrt(df) * math.exp(log_ratio) / (df - 1.0)
+    score = sigma * (
+        omega * (2.0 * stats.t.cdf(omega, df) - 1.0)
+        + 2.0 * stats.t.pdf(omega, df) * (df + omega**2) / (df - 1.0)
+        - constant
+    )
+    return float(score.mean())
+
+
+def student_t_pit(
+    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: float
+) -> np.ndarray:
+    """PIT values :math:`F_\\nu((z - \\mu) / \\sigma)` of Student-t forecasts.
+
+    ``df`` must exceed one; ``inf`` gives the Gaussian PIT of
+    :func:`gaussian_pit`.
+    """
+    df = _check_df(df)
+    if math.isinf(df):
+        return gaussian_pit(z_true, loc, scale)
+    omega, _ = _gaussian(z_true, loc, scale)
+    return stats.t.cdf(omega, df)
 
 
 def quantile_pit_bins(
