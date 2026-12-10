@@ -99,7 +99,7 @@ from vgsales.explain.permutation import (
     rank_correlation,
 )
 from vgsales.explain.tree_shap import importance_table
-from vgsales.models.intervals import METHOD_SUMMARIES
+from vgsales.models.intervals import METHOD_SUMMARIES, SCALE_MODEL_METHODS
 from vgsales.monitoring.report import PREDICTION, DriftReport
 from vgsales.provenance import CONFIG, DATA, ENVIRONMENT, SHORT_LENGTH, short
 
@@ -1639,6 +1639,7 @@ _DIAGNOSTIC_COLUMNS = {
     "floored_share": ("Floored share", "{:.3f}"),
     "scale_factor": ("Scale factor", "{:.3f}"),
     "tail_ratio": ("Tail ratio", "{:.3f}"),
+    "degrees_of_freedom": ("Degrees of freedom", "{:.1f}"),
 }
 
 DIAGNOSTIC_SECTIONS: Final = {
@@ -1677,6 +1678,19 @@ DIAGNOSTIC_SECTIONS: Final = {
         "divides the conformal quantile of the absolute standardized "
         "calibration residuals by the Gaussian half-width; above 1 the "
         "residuals have heavier tails than the Gaussian at the nominal level.",
+    ),
+    "student_t": (
+        "Predictive tails",
+        "Diagnostics of the Student-t predictive distributions, with the "
+        "validation rows of each fold as the forecast batch. Scale P90/P10, "
+        "the floored share and the scale factor are as for the Gaussian "
+        "distributions; the scale factor and the degrees of freedom are "
+        "estimated together by maximum likelihood on the calibration years. "
+        "Few degrees of freedom mean heavy tails; at the upper bound of 200 "
+        "the distribution is close to the Gaussian. The tail ratio divides the "
+        "conformal quantile of the absolute standardized calibration residuals "
+        "by the t half-width; near 1 the fitted tails match the residuals at "
+        "the nominal level.",
     ),
 }
 
@@ -1914,14 +1928,14 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f"at least {settings.get('min_group_size')} calibration rows per "
                 "category, the pooled quantile otherwise)"
             )
-        if method in ("normalized", "gaussian") and settings.get("point_model"):
+        if method in SCALE_MODEL_METHODS and settings.get("point_model"):
             folds = settings.get("scale_folds")
             residuals = (
                 f"absolute residuals cross-fitted over {folds} title folds"
                 if folds
                 else "in-sample absolute residuals"
             )
-            if method == "gaussian":
+            if method != "normalized":
                 residuals = f"the log of the {residuals}"
             summary += (
                 f" (point model: {settings['point_model']}; scale model: "
@@ -2095,11 +2109,12 @@ def interval_markdown(
         summary = pit_summary(distribution, statistic="ks")
         sections += [
             "## Predictive distributions",
-            "Methods that give a Gaussian predictive distribution of "
-            "log(1 + sales) are also scored by its continuous ranked "
+            "Methods that give a Gaussian or Student-t predictive distribution "
+            "of log(1 + sales) are also scored by its continuous ranked "
             "probability score in closed form (CRPS log above; Gneiting et al., "
-            "2005). It scores the whole distribution, so it is comparable "
-            "between these methods but not with CRPS3. The table gives the "
+            "2005; Jordan et al., 2019). It scores the whole distribution, so "
+            "it is comparable between these methods but not with CRPS3. The "
+            "table gives the "
             "continuous PIT, the predictive distribution function evaluated "
             "at the observation, of the pooled out-of-fold rows on ten equal "
             "bins, and the one-sample Kolmogorov-Smirnov test of uniformity. "
@@ -2229,7 +2244,8 @@ def _grid_section(results: Mapping[str, IntervalCVResult]) -> list[str]:
         "which approximates the CRPS (CRPS grid, on the log(1 + sales) scale "
         "and in millions of units), and by the PIT binned between consecutive "
         "grid quantiles. Quantile regression on the grid is scored on its own "
-        "quantiles and the Gaussian distributions on theirs, so the CRPS grid "
+        "quantiles and the Gaussian and Student-t distributions on theirs, so "
+        "the CRPS grid "
         "columns compare the two on equal terms. The table gives the share of "
         f"observations, in percent, in each of the {n_levels + 1} bins, "
         "numbered from the lowest; under calibration every bin holds "

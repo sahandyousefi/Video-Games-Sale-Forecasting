@@ -38,10 +38,12 @@ from vgsales.evaluation.probabilistic import (
     quantile_crps,
     quantile_grid,
     quantile_pit_bins,
+    student_t_crps,
 )
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, make_quantile_interval
 from vgsales.models.registry import is_available, make_model
+from vgsales.models.student_t import StudentTRegressor
 
 
 class MedianBand(RegressorMixin, BaseEstimator):
@@ -315,20 +317,20 @@ def test_predictive_distributions_are_scored_by_the_crps(
     assert "crps_log" not in result.point_metrics
     frame = result.predictions
     assert set(DISTRIBUTION_COLUMNS) <= set(frame.columns)
-    assert (frame["std_log"] > 0).all()
+    assert (frame["scale_log"] > 0).all()
     np.testing.assert_allclose(
         np.log1p(frame["y_pred"]), frame["mean_log"], rtol=1e-9, atol=1e-12
     )
     z = np.log1p(frame["y_true"].to_numpy())
-    pooled = gaussian_crps(z, frame["mean_log"], frame["std_log"])
+    pooled = gaussian_crps(z, frame["mean_log"], frame["scale_log"])
     assert result.summary().loc["pooled", "crps_log"] == pytest.approx(pooled)
     for k, rows in frame.groupby("fold"):
         expected = gaussian_crps(
-            np.log1p(rows["y_true"]), rows["mean_log"], rows["std_log"]
+            np.log1p(rows["y_true"]), rows["mean_log"], rows["scale_log"]
         )
         assert result.per_fold.loc[k, "crps_log"] == pytest.approx(expected)
     # The interval bounds are the Gaussian quantiles on the log scale.
-    upper = frame["mean_log"] + stats.norm.ppf(0.95) * frame["std_log"]
+    upper = frame["mean_log"] + stats.norm.ppf(0.95) * frame["scale_log"]
     np.testing.assert_allclose(np.log1p(frame["upper"]), upper)
     # Without the log1p scale the distribution is not scored.
     X, y = data
@@ -346,7 +348,7 @@ def test_continuous_pit_of_the_predictive_distributions(
     frame = gaussian_result.predictions
     z = np.log1p(frame["y_true"].to_numpy())
     np.testing.assert_allclose(
-        pit, stats.norm.cdf(z, frame["mean_log"], frame["std_log"])
+        pit, stats.norm.cdf(z, frame["mean_log"], frame["scale_log"])
     )
     histogram = gaussian_result.distribution_pit_histogram()
     assert len(histogram) == PIT_BINS
@@ -416,7 +418,7 @@ def test_gaussian_distributions_are_scored_on_the_requested_grid(
     frame = result.predictions
     levels = quantile_grid(19)
     mean = frame["mean_log"].to_numpy()[:, None]
-    std = frame["std_log"].to_numpy()[:, None]
+    std = frame["scale_log"].to_numpy()[:, None]
     # Quantiles below zero sales are raised to zero before scoring.
     quantiles = np.maximum(mean + std * stats.norm.ppf(levels), 0.0)
     z = np.log1p(frame["y_true"].to_numpy())
@@ -436,3 +438,45 @@ def test_gaussian_distributions_are_scored_on_the_requested_grid(
     coarse = cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2)
     with pytest.raises(ValueError, match="different quantile grids"):
         grid_pit_table({"gaussian": result, "grid": coarse})
+
+
+def test_student_t_distributions_are_scored_with_the_df_of_each_fold(
+    data, splitter, gaussian_result: IntervalCVResult
+) -> None:
+    config = load_config()
+    model = StudentTRegressor(
+        make_model("ridge", config), make_model("ridge", config), alpha=0.1
+    )
+    X, y = data
+    result = cross_validate_intervals(model, X, y, splitter, alpha=0.1, n_levels=19)
+    assert result.has_distribution and result.has_grid
+    assert "degrees_of_freedom" in result.diagnostics
+    frame = result.predictions
+    per_fold = result.per_fold.set_index("fold")["degrees_of_freedom"]
+    np.testing.assert_allclose(frame["df"], frame["fold"].map(per_fold))
+    z = np.log1p(frame["y_true"].to_numpy())
+    pooled = student_t_crps(z, frame["mean_log"], frame["scale_log"], frame["df"])
+    assert result.summary().loc["pooled", "crps_log"] == pytest.approx(pooled)
+    for k, rows in frame.groupby("fold"):
+        expected = student_t_crps(
+            np.log1p(rows["y_true"]), rows["mean_log"], rows["scale_log"], per_fold[k]
+        )
+        assert result.per_fold.loc[k, "crps_log"] == pytest.approx(expected)
+    np.testing.assert_allclose(
+        result.distribution_pit(),
+        stats.t.cdf(z, frame["df"], frame["mean_log"], frame["scale_log"]),
+    )
+    upper = frame["mean_log"] + stats.t.ppf(0.95, frame["df"]) * frame["scale_log"]
+    np.testing.assert_allclose(np.log1p(frame["upper"]), upper)
+    levels = quantile_grid(19)
+    df = frame["df"].to_numpy()[:, None]
+    standard = stats.t.ppf(levels[None, :], df)
+    loc = frame["mean_log"].to_numpy()[:, None]
+    scale = frame["scale_log"].to_numpy()[:, None]
+    quantiles = np.maximum(loc + scale * standard, 0.0)
+    np.testing.assert_array_equal(
+        frame[GRID_BIN_COLUMN], quantile_pit_bins(z, quantiles, levels)
+    )
+    assert np.isinf(gaussian_result.predictions["df"]).all()
+    table = distribution_pit_table({"gaussian": gaussian_result, "student_t": result})
+    assert set(table["method"]) == {"gaussian", "student_t"}

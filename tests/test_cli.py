@@ -16,6 +16,7 @@ from vgsales.config import DEFAULT_CONFIG_PATH, config_from_dict, load_config
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
 from vgsales.models.registry import is_available
+from vgsales.models.student_t import DF_BOUNDS
 from vgsales.models.target import SmearedTargetRegressor
 from vgsales.models.weighting import RecencyWeightedRegressor
 from vgsales.provenance import file_digest
@@ -836,6 +837,37 @@ def test_intervals_score_the_gaussian_distribution(
     assert gaussian["summary"]["pooled"]["crps_grid_log"] > 0
     assert "## Quantile grid" in markdown
     assert "CRPS grid log pooled" in markdown
+
+
+def test_intervals_score_the_student_t_distribution(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "student_t.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "gaussian", "student_t"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "predictive tails by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    student = record["methods"]["student_t"]
+    assert student["summary"]["pooled"]["crps_log"] > 0
+    assert student["distribution_pit"]["test"]["name"] == "kolmogorov_smirnov"
+    low, high = DF_BOUNDS
+    assert all(
+        low <= fold["degrees_of_freedom"] <= high for fold in student["per_fold"]
+    )
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Predictive tails" in markdown
+    assert "Degrees of freedom" in markdown
+    assert "- student_t: Student-t predictive distribution" in markdown
+    section = markdown.split("## Predictive distributions")[1].split("## ")[0]
+    assert "| gaussian |" in section and "| student_t |" in section
 
 
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")

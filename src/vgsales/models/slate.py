@@ -77,6 +77,7 @@ Components. Wiley.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -95,7 +96,7 @@ from vgsales.evaluation.cv import (
     fit_fold_model,
     resolve_folds,
 )
-from vgsales.evaluation.interval_cv import predict_log_distribution
+from vgsales.evaluation.interval_cv import distribution_df, predict_log_distribution
 
 YEAR_COLUMNS: Final = ("n", "mean_residual", "within_variance", "excess")
 RESIDUAL_COLUMNS: Final = (FOLD_COLUMN, RELEASE_YEAR, "residual")
@@ -467,6 +468,11 @@ def forecast_slate(
     distribution = predict_log_distribution(model, X)
     if distribution is None:
         raise TypeError(f"{type(model).__name__} gives no predictive distribution")
+    if math.isfinite(distribution_df(model)):
+        raise TypeError(
+            f"{type(model).__name__} gives a Student-t distribution; slate "
+            "forecasts need a Gaussian one"
+        )
     mean, std = distribution
     draws = simulate_slate(
         mean,

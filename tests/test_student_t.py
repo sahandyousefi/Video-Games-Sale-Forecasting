@@ -10,6 +10,7 @@ from sklearn.linear_model import LinearRegression
 from vgsales.evaluation.probabilistic import (
     gaussian_crps,
     gaussian_pit,
+    standard_quantiles,
     student_t_crps,
     student_t_pit,
 )
@@ -89,11 +90,28 @@ def test_student_t_crps_tends_to_the_gaussian_score() -> None:
     np.testing.assert_array_equal(
         student_t_pit(z, 0.2, 0.9, math.inf), gaussian_pit(z, 0.2, 0.9)
     )
-    for df in (1.0, 0.5, True):
+    for df in (1.0, 0.5, [3.0, np.nan, 3.0]):
         with pytest.raises(ValueError, match="df must exceed 1"):
             student_t_crps(z, 0.0, 1.0, df)
+    with pytest.raises(ValueError, match="boolean"):
+        student_t_pit(z, 0.0, 1.0, True)
     with pytest.raises(ValueError, match="positive"):
         student_t_crps(z, 0.0, 0.0, 3.0)
+
+
+def test_student_t_scores_take_one_df_per_row() -> None:
+    z = np.array([-1.2, 0.1, 2.5])
+    df = np.array([3.0, math.inf, 8.0])
+    rows = [student_t_crps(z[i : i + 1], 0.2, 0.9, df[i]) for i in range(3)]
+    assert student_t_crps(z, 0.2, 0.9, df) == pytest.approx(np.mean(rows))
+    expected = [student_t_pit(z[i : i + 1], 0.2, 0.9, df[i])[0] for i in range(3)]
+    np.testing.assert_allclose(student_t_pit(z, 0.2, 0.9, df), expected)
+    np.testing.assert_allclose(
+        standard_quantiles([0.05, 0.5], 4.0), stats.t.ppf([0.05, 0.5], 4.0)
+    )
+    np.testing.assert_allclose(
+        standard_quantiles([0.05, 0.5], math.inf), stats.norm.ppf([0.05, 0.5])
+    )
 
 
 def test_fit_student_t_recovers_scale_and_tails() -> None:

@@ -28,6 +28,10 @@ all methods can be cross-validated on identical folds by
   (:mod:`vgsales.models.gaussian`). Its interval is the central Gaussian
   interval, and the full distribution is scored by
   :func:`vgsales.evaluation.interval_cv.cross_validate_intervals`.
+- ``student_t``: a location-scale Student-t distribution with the point and
+  scale models of ``gaussian``, whose scale factor and degrees of freedom
+  are estimated by maximum likelihood on the calibration years
+  (:mod:`vgsales.models.student_t`).
 - ``quantile_grid``: LightGBM quantile regression at the ``intervals.n_levels``
   levels :math:`k / (K + 1)`, whose quantiles describe the predictive
   distribution and include the median and the bounds of the interval.
@@ -55,6 +59,7 @@ from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import make_quantile_grid, make_quantile_interval
 from vgsales.models.registry import make_model, missing_dependency
+from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.weighted_conformal import (
     WeightedConformalRegressor,
     make_domain_classifier,
@@ -67,11 +72,12 @@ INTERVAL_METHODS: Final = (
     "weighted",
     "normalized",
     "gaussian",
+    "student_t",
     "quantile_grid",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
-SCALE_MODEL_METHODS: Final = ("normalized", "gaussian")
+SCALE_MODEL_METHODS: Final = ("normalized", "gaussian", "student_t")
 POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted", "normalized")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
@@ -90,6 +96,10 @@ METHOD_SUMMARIES: Final = {
     "point model, with a standard deviation proportional to the exponential of "
     "a fitted model of the log absolute residual and its factor estimated on "
     "the latest training years",
+    "student_t": "Student-t predictive distribution of log(1 + sales) around "
+    "the point model, with the scale of the gaussian method and the scale "
+    "factor and degrees of freedom estimated by maximum likelihood on the "
+    "latest training years",
     "quantile_grid": "LightGBM quantile regression on an equally spaced grid "
     "of levels, rearranged, with the median and the interval read from the "
     "grid, fitted on all training years",
@@ -225,8 +235,9 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
         return conformal_interval(
             method, make_model(settings.point_model, config), config
         )
-    if method == "gaussian":
-        return GaussianRegressor(
+    if method in ("gaussian", "student_t"):
+        distribution = GaussianRegressor if method == "gaussian" else StudentTRegressor
+        return distribution(
             make_model(settings.point_model, config),
             make_model(settings.scale_model, config),
             alpha=settings.alpha,

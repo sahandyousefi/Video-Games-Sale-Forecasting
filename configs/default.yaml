@@ -261,10 +261,13 @@ intervals:
   # fitted residual scale; gaussian: a Gaussian predictive distribution of
   # log(1 + sales) around point_model, with the scale model fitted on log
   # absolute residuals, also scored by its closed-form CRPS and continuous
-  # PIT; quantile_grid: LightGBM quantile regression on the grid of n_levels
+  # PIT; student_t: a Student-t distribution with the same location and scale
+  # model, whose scale factor and degrees of freedom are fitted by maximum
+  # likelihood on the calibration years, scored like gaussian;
+  # quantile_grid: LightGBM quantile regression on the grid of n_levels
   # levels, scored as a predictive distribution; cqr: conformalized quantile
-  # regression. The conformal and gaussian
-  # methods calibrate on the last calibration_years of each training window.
+  # regression. The conformal, gaussian and student_t methods calibrate on
+  # the last calibration_years of each training window.
   # The reliability figure shows at most three methods.
   methods: [quantile, conformal, cqr]
   # Keyword arguments of the LightGBM quantile models (gbm extras), one model
@@ -305,9 +308,10 @@ intervals:
   weighted_C: 1.0
   weighted_clip: 0.01
   weighted_min_batch: 10
-  # Scale model of the normalized and gaussian methods: a registered model
-  # with its models.params, fitted on the absolute residuals of point_model
-  # (normalized) or on their logarithm (gaussian). The residuals are
+  # Scale model of the normalized, gaussian and student_t methods: a
+  # registered model with its models.params, fitted on the absolute residuals
+  # of point_model (normalized) or on their logarithm (gaussian and
+  # student_t). The residuals are
   # cross-fitted over scale_folds title folds (null: in-sample residuals),
   # and the scale is floored at scale_floor times their mean.
   scale_model: ridge

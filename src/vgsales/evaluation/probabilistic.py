@@ -272,14 +272,39 @@ def gaussian_pit(z_true: ArrayLike, mean: ArrayLike, std: ArrayLike) -> np.ndarr
     return stats.norm.cdf(omega)
 
 
-def _check_df(df: float) -> float:
-    if isinstance(df, bool) or not float(df) > 1.0:
+def _check_df(df: ArrayLike, shape: tuple[int, ...]) -> np.ndarray:
+    if isinstance(df, bool):
+        raise ValueError("df must be a number, got a boolean")
+    values = np.broadcast_to(np.asarray(df, dtype=np.float64), shape)
+    if np.isnan(values).any() or (values <= 1.0).any():
         raise ValueError(f"df must exceed 1 for a finite CRPS, got {df}")
-    return float(df)
+    return values
+
+
+def _standard_t_crps(omega: np.ndarray, df: np.ndarray) -> np.ndarray:
+    """CRPS of the standard t at ``omega``, Gaussian where ``df`` is infinite."""
+    score = (
+        omega * (2.0 * stats.norm.cdf(omega) - 1.0)
+        + 2.0 * stats.norm.pdf(omega)
+        - 1.0 / math.sqrt(math.pi)
+    )
+    finite = np.isfinite(df)
+    if not finite.any():
+        return score
+    # A placeholder of 2 keeps the t terms finite where the Gaussian applies.
+    nu = np.where(finite, df, 2.0)
+    # Log-beta terms keep the constant accurate for large df.
+    log_ratio = special.betaln(0.5, nu - 0.5) - 2.0 * special.betaln(0.5, nu / 2.0)
+    t_score = (
+        omega * (2.0 * stats.t.cdf(omega, nu) - 1.0)
+        + 2.0 * stats.t.pdf(omega, nu) * (nu + omega**2) / (nu - 1.0)
+        - 2.0 * np.sqrt(nu) * np.exp(log_ratio) / (nu - 1.0)
+    )
+    return np.where(finite, t_score, score)
 
 
 def student_t_crps(
-    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: float
+    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: ArrayLike
 ) -> float:
     """Mean closed-form CRPS of location-scale Student-t forecasts.
 
@@ -290,43 +315,44 @@ def student_t_crps(
     loc, scale : array-like or float
         Location and positive scale of each forecast, broadcast to the shape
         of ``z_true``.
-    df : float
-        Degrees of freedom, greater than one; ``inf`` gives the Gaussian
-        score of :func:`gaussian_crps`.
+    df : array-like or float
+        Degrees of freedom of each forecast, greater than one and broadcast
+        to the shape of ``z_true``; ``inf`` gives the Gaussian score of
+        :func:`gaussian_crps`.
 
     Returns
     -------
     float
         Mean CRPS on the modelling scale.
     """
-    df = _check_df(df)
-    if math.isinf(df):
-        return gaussian_crps(z_true, loc, scale)
     omega, sigma = _gaussian(z_true, loc, scale)
-    # Log-beta terms keep the constant accurate for large df.
-    log_ratio = special.betaln(0.5, df - 0.5) - 2.0 * special.betaln(0.5, df / 2.0)
-    constant = 2.0 * math.sqrt(df) * math.exp(log_ratio) / (df - 1.0)
-    score = sigma * (
-        omega * (2.0 * stats.t.cdf(omega, df) - 1.0)
-        + 2.0 * stats.t.pdf(omega, df) * (df + omega**2) / (df - 1.0)
-        - constant
-    )
-    return float(score.mean())
+    nu = _check_df(df, omega.shape)
+    return float((sigma * _standard_t_crps(omega, nu)).mean())
 
 
 def student_t_pit(
-    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: float
+    z_true: ArrayLike, loc: ArrayLike, scale: ArrayLike, df: ArrayLike
 ) -> np.ndarray:
     """PIT values :math:`F_\\nu((z - \\mu) / \\sigma)` of Student-t forecasts.
 
-    ``df`` must exceed one; ``inf`` gives the Gaussian PIT of
-    :func:`gaussian_pit`.
+    ``df`` is broadcast as for :func:`student_t_crps`; where it is infinite
+    the PIT is the Gaussian one of :func:`gaussian_pit`.
     """
-    df = _check_df(df)
-    if math.isinf(df):
-        return gaussian_pit(z_true, loc, scale)
     omega, _ = _gaussian(z_true, loc, scale)
-    return stats.t.cdf(omega, df)
+    nu = _check_df(df, omega.shape)
+    finite = np.isfinite(nu)
+    gaussian = stats.norm.cdf(omega)
+    if not finite.any():
+        return gaussian
+    return np.where(finite, stats.t.cdf(omega, np.where(finite, nu, 2.0)), gaussian)
+
+
+def standard_quantiles(levels: ArrayLike, df: float) -> np.ndarray:
+    """Quantiles of the standard t at ``levels``, Gaussian when ``df`` is infinite."""
+    tau = np.asarray(levels, dtype=np.float64)
+    if math.isinf(df):
+        return stats.norm.ppf(tau)
+    return stats.t.ppf(tau, df)
 
 
 def quantile_pit_bins(

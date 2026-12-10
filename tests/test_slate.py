@@ -19,6 +19,7 @@ from vgsales.models.slate import (
     year_effect,
     yearly_residuals,
 )
+from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.target import with_target_transform
 
 YEAR_STD = 0.3
@@ -220,5 +221,9 @@ def test_forecast_slate_from_a_gaussian_model() -> None:
     assert width[1] > 2 * width[0]
     with pytest.raises(TypeError, match="no predictive distribution"):
         forecast_slate(with_target_transform(OnX(), "log1p").fit(X, y), slate_rows)
+    student = StudentTRegressor(OnX(), OnX(), alpha=0.1, scale_folds=None)
+    student = with_target_transform(student, "log1p").fit(X[train], y[train])
+    with pytest.raises(TypeError, match="need a Gaussian one"):
+        forecast_slate(student, slate_rows)
     with pytest.raises(ValueError, match="release_year"):
         forecast_slate(model, slate_rows.drop(columns="release_year"))

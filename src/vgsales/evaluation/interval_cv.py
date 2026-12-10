@@ -44,13 +44,18 @@ The two middle bins separate a biased median from a miscalibrated width.
 
 Models that also give a full predictive distribution of
 :math:`z = \log(1 + y)`, through ``predict_distribution(X)`` returning the
-mean and standard deviation of a Gaussian
-(:class:`vgsales.models.gaussian.GaussianRegressor`), are scored by the
+location :math:`\hat\mu_i` and scale :math:`\hat\sigma_i` of a Gaussian
+(:class:`vgsales.models.gaussian.GaussianRegressor`) or of a Student-t with
+the degrees of freedom :math:`\hat\nu` in ``df_``
+(:class:`vgsales.models.student_t.StudentTRegressor`), are scored by the
 closed-form CRPS of that distribution on the ``log1p`` scale
 (``crps_log``). Unlike :math:`\mathrm{CRPS}_3`, it is the score of the
 whole distribution, so it is comparable between such methods but not with
-the three-quantile values of the others. The pooled rows give its
-continuous PIT :math:`u_i = \Phi((z_i - \hat\mu_i) / \hat\sigma_i)`,
+the three-quantile values of the others. The degrees of freedom are
+estimated in every fold, so pooled scores use the value of each row's fold.
+The pooled rows give its continuous PIT
+:math:`u_i = F_{\hat\nu}((z_i - \hat\mu_i) / \hat\sigma_i)`, with
+:math:`F_\infty = \Phi` for the Gaussian,
 summarized by a histogram on equal bins and tested for uniformity with the
 one-sample Kolmogorov-Smirnov test
 (:meth:`IntervalCVResult.distribution_pit_histogram`). The distribution is
@@ -60,13 +65,14 @@ Quantile grid models (:class:`vgsales.models.quantile.QuantileGridRegressor`)
 give the quantiles :math:`q_{ik}` at the levels :math:`\tau_k = k / (K + 1)`
 and are scored by :math:`\mathrm{CRPS}_K` on that grid, on the ``log1p``
 scale and in millions of units (``crps_grid_log``, ``crps_grid``). Gaussian
-distributions are scored on the same grid through their quantiles
-:math:`\hat\mu_i + \hat\sigma_i \Phi^{-1}(\tau_k)`, so that the two kinds
-of distribution are compared on equal terms. Quantiles below zero sales
-are raised to zero, as the interval bounds are. The grid quantiles also give
-the binned PIT of :mod:`vgsales.evaluation.probabilistic`, with
-:math:`K + 1` bins of expected share :math:`1 / (K + 1)` and the chi-square
-test (:meth:`IntervalCVResult.grid_pit_histogram`). The pooled
+and Student-t distributions are scored on the same grid through their
+quantiles :math:`\hat\mu_i + \hat\sigma_i F_{\hat\nu}^{-1}(\tau_k)`, so
+that parametric and quantile distributions are compared on equal terms.
+Quantiles below zero sales are raised to zero, as the interval bounds are.
+The grid quantiles also give the binned PIT of
+:mod:`vgsales.evaluation.probabilistic`, with :math:`K + 1` bins of expected
+share :math:`1 / (K + 1)` and the chi-square test
+(:meth:`IntervalCVResult.grid_pit_histogram`). The pooled
 :math:`\mathrm{CRPS}_K` is the mean of the fold values weighted by the
 number of validation rows, which equals the mean over all rows.
 
@@ -89,7 +95,6 @@ from typing import Final
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from scipy import stats
 from sklearn.base import BaseEstimator
 from sklearn.compose import TransformedTargetRegressor
 
@@ -106,8 +111,6 @@ from vgsales.evaluation.intervals import INTERVAL_METRICS, interval_metrics
 from vgsales.evaluation.metrics import regression_metrics
 from vgsales.evaluation.probabilistic import (
     chi_square_uniformity,
-    gaussian_crps,
-    gaussian_pit,
     ks_uniformity,
     pit_bin_histogram,
     pit_histogram,
@@ -115,13 +118,16 @@ from vgsales.evaluation.probabilistic import (
     quantile_grid,
     quantile_pit_bins,
     quantile_pit_histogram,
+    standard_quantiles,
+    student_t_crps,
+    student_t_pit,
 )
 from vgsales.models.quantile import interval_levels, predict_sales_interval
 
 POINT_METRICS: Final = ("rmsle", "mae_log")
 CRPS_METRICS: Final = ("crps3_log", "crps3")
 DISTRIBUTION_METRICS: Final = ("crps_log",)
-DISTRIBUTION_COLUMNS: Final = ("mean_log", "std_log")
+DISTRIBUTION_COLUMNS: Final = ("mean_log", "scale_log", "df")
 GRID_METRICS: Final = ("crps_grid_log", "crps_grid")
 GRID_BIN_COLUMN: Final = "pit_bin"
 PIT_BINS: Final = 10
@@ -144,8 +150,9 @@ class IntervalCVResult:
     predictions : pandas.DataFrame
         Out-of-fold predictions indexed by the index labels of ``X``, with
         the columns of :data:`PREDICTION_COLUMNS` on the original scale and,
-        for a model with a predictive distribution, its mean and standard
-        deviation on the ``log1p`` scale (:data:`DISTRIBUTION_COLUMNS`).
+        for a model with a predictive distribution, its location and scale on
+        the ``log1p`` scale and its degrees of freedom, infinite for a
+        Gaussian (:data:`DISTRIBUTION_COLUMNS`).
     alpha : float
         Nominal miscoverage of the intervals.
     metrics : tuple of str
@@ -201,7 +208,7 @@ class IntervalCVResult:
 
     @property
     def has_distribution(self) -> bool:
-        """Whether the predictions hold a Gaussian predictive distribution."""
+        """Whether the predictions hold a parametric predictive distribution."""
         return set(DISTRIBUTION_COLUMNS) <= set(self.predictions.columns)
 
     def distribution_pit(self) -> np.ndarray:
@@ -215,10 +222,11 @@ class IntervalCVResult:
         if not self.has_distribution:
             raise ValueError("the results hold no predictive distribution")
         frame = self.predictions
-        return gaussian_pit(
+        return student_t_pit(
             np.log1p(frame["y_true"].to_numpy(dtype=np.float64)),
             frame["mean_log"],
-            frame["std_log"],
+            frame["scale_log"],
+            frame["df"],
         )
 
     def distribution_pit_histogram(self, n_bins: int = PIT_BINS) -> pd.DataFrame:
@@ -247,8 +255,8 @@ class IntervalCVResult:
             )
         if set(DISTRIBUTION_METRICS) <= set(self.metrics):
             z_true = np.log1p(frame["y_true"].to_numpy(dtype=np.float64))
-            scores["crps_log"] = gaussian_crps(
-                z_true, frame["mean_log"], frame["std_log"]
+            scores["crps_log"] = student_t_crps(
+                z_true, frame["mean_log"], frame["scale_log"], frame["df"]
             )
         if set(GRID_METRICS) <= set(self.metrics):
             # Fold values are row means, so the row-weighted mean pools them.
@@ -409,9 +417,10 @@ def predict_log_distribution(
     Returns
     -------
     tuple of numpy.ndarray or None
-        Mean and standard deviation of the Gaussian predictive distribution
-        on the modelling scale, or None when the inner model has no
-        ``predict_distribution`` method.
+        Location and scale of the predictive distribution on the modelling
+        scale, the mean and standard deviation for a Gaussian, or None when
+        the inner model has no ``predict_distribution`` method. The degrees
+        of freedom are given by :func:`distribution_df`.
     """
     inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
     method = getattr(inner, "predict_distribution", None)
@@ -419,6 +428,19 @@ def predict_log_distribution(
         return None
     mean, std = method(X)
     return np.asarray(mean, dtype=np.float64), np.asarray(std, dtype=np.float64)
+
+
+def distribution_df(model: BaseEstimator) -> float:
+    """Degrees of freedom of a fitted model's predictive distribution.
+
+    Returns
+    -------
+    float
+        ``df_`` of a Student-t distribution, and ``inf`` for a Gaussian or a
+        model without a parametric distribution.
+    """
+    inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
+    return float(getattr(inner, "df_", math.inf))
 
 
 def predict_log_grid(
@@ -435,8 +457,9 @@ def predict_log_grid(
         Forecast rows.
     levels : array-like of float, optional
         Grid levels. A quantile grid model must predict at these levels;
-        a Gaussian distribution is evaluated at them. When None, the grid
-        of a quantile grid model is used and a Gaussian is not evaluated.
+        a Gaussian or Student-t distribution is evaluated at them. When
+        None, the grid of a quantile grid model is used and a parametric
+        distribution is not evaluated.
 
     Returns
     -------
@@ -468,8 +491,9 @@ def predict_log_grid(
     if distribution is None:
         return None
     tau = np.asarray(levels, dtype=np.float64)
-    mean, std = distribution
-    return tau, mean[:, None] + std[:, None] * stats.norm.ppf(tau)[None, :]
+    loc, scale = distribution
+    standard = standard_quantiles(tau, distribution_df(model))
+    return tau, loc[:, None] + scale[:, None] * standard[None, :]
 
 
 def _distribution_scores(
@@ -482,9 +506,11 @@ def _distribution_scores(
     scores, columns = {}, {}
     distribution = predict_log_distribution(model, X)
     if distribution is not None:
-        mean, std = distribution
-        scores["crps_log"] = gaussian_crps(np.log1p(y_true), mean, std)
-        columns.update(zip(DISTRIBUTION_COLUMNS, distribution, strict=True))
+        loc, scale = distribution
+        df = distribution_df(model)
+        scores["crps_log"] = student_t_crps(np.log1p(y_true), loc, scale, df)
+        values = (loc, scale, np.full(loc.shape, df))
+        columns.update(zip(DISTRIBUTION_COLUMNS, values, strict=True))
     grid = predict_log_grid(model, X, levels)
     if grid is None:
         return scores, columns, ()

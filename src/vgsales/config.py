@@ -717,7 +717,8 @@ class IntervalConfig:
     ``scale_floor`` times their mean. The Gaussian predictive distribution
     uses the same point model, scale model and settings, with the scale
     model fitted on the log of the floored absolute residuals and its factor
-    estimated on the calibration years. Predictive distributions, of the
+    estimated on the calibration years; the Student-t distribution also
+    estimates its degrees of freedom there. Predictive distributions, of the
     Gaussian method and of LightGBM quantile regression on a grid, are
     scored on the grid of ``n_levels`` levels :math:`k / (n + 1)`; the
     quantile grid must contain the median and the bounds of the interval,

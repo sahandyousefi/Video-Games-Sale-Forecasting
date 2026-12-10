@@ -34,6 +34,7 @@ from vgsales.models.quantile import (
     predict_sales_interval,
 )
 from vgsales.models.registry import is_available
+from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.target import with_target_transform
 from vgsales.models.weighted_conformal import WeightedConformalRegressor
 
@@ -259,6 +260,7 @@ def test_interval_methods_registry() -> None:
         "weighted",
         "normalized",
         "gaussian",
+        "student_t",
         "quantile_grid",
         "cqr",
     )
@@ -318,6 +320,12 @@ def test_interval_methods_registry() -> None:
     for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
         assert getattr(gaussian, key) == getattr(normalized, key)
     assert type(gaussian.estimator.steps[-1][1]).__name__ == "Ridge"
+    student = make_interval_model("student_t", normalized_config)
+    assert isinstance(student, StudentTRegressor)
+    params = student.get_params(deep=False)
+    assert params.keys() == gaussian.get_params(deep=False).keys()
+    for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
+        assert getattr(student, key) == getattr(normalized, key)
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
@@ -398,6 +406,7 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     assert interval_dependency("conformal", config) is None
     assert interval_dependency("normalized", config) == "lightgbm is not installed"
     assert interval_dependency("gaussian", config) == "lightgbm is not installed"
+    assert interval_dependency("student_t", config) == "lightgbm is not installed"
     with pytest.raises(ImportError, match="normalized"):
         make_interval_model("normalized", config)
 
