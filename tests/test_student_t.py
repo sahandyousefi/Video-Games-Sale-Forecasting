@@ -124,8 +124,11 @@ def test_fit_student_t_recovers_scale_and_tails() -> None:
 
     gaussian = rng.normal(scale=0.5, size=8000)
     scale, df = fit_student_t(gaussian)
-    assert df > 50
-    assert scale == pytest.approx(0.5, rel=0.05)
+    # The likelihood is nearly flat in df once the tails are close to the
+    # Gaussian, so the optimizer stops at different large values across SciPy
+    # releases; only the separation from heavy tails is stable.
+    assert df > 20
+    assert scale == pytest.approx(0.5 * np.sqrt((df - 2.0) / df), rel=0.03)
 
     with pytest.raises(ValueError, match="three finite"):
         fit_student_t([0.1, np.nan, 0.2])
