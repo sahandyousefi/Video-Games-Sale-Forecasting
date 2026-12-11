@@ -25,6 +25,9 @@ RETRANSFORMS = ("naive", "smearing")
 # forecast batch at calibration time, and quantile regression and CQR have
 # their own point forecast, so neither fits a bundle around one point model.
 BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
+# Interval methods with a full predictive distribution, from which the
+# decision-based evaluation reads quantiles at the critical fractiles.
+DECISION_METHODS = ("gaussian", "student_t", "quantile_grid")
 # Registered models whose name starts with this prefix combine the forecasts
 # of the models in the combination section.
 COMBINATION_PREFIX = "combination_"
@@ -909,6 +912,55 @@ class SlateConfig:
 
 
 @dataclass(frozen=True)
+class DecisionConfig:
+    """Decision-based evaluation of ``vgsales decisions``.
+
+    Each predictive distribution of ``methods`` (from
+    :data:`DECISION_METHODS`, built with the ``intervals`` settings) sets the
+    quantity of a release at the critical fractile
+    :math:`c_u / (c_u + c_o)` of each underage cost :math:`c_u` in
+    ``underage_costs``, with overage cost :math:`c_o` = ``overage_cost``.
+    The quantities are compared on the expanding-window folds with the point
+    forecast of ``intervals.point_model`` and with that forecast raised by a
+    markup from the residuals of the latest ``intervals.calibration_years``
+    (:mod:`vgsales.evaluation.decisions`). Costs are per million units.
+    """
+
+    methods: tuple[str, ...] = ("gaussian", "student_t")
+    underage_costs: tuple[float, ...] = (1.0, 3.0, 9.0)
+    overage_cost: float = 1.0
+
+    def __post_init__(self) -> None:
+        for name in ("methods", "underage_costs"):
+            value = getattr(self, name)
+            if isinstance(value, str) or not isinstance(value, Sequence):
+                raise TypeError(f"decisions.{name} must be a list")
+            object.__setattr__(self, name, tuple(value))
+        if not self.methods:
+            raise ValueError("decisions.methods must name at least one method")
+        unknown = sorted(set(self.methods) - set(DECISION_METHODS))
+        if unknown:
+            raise ValueError(
+                f"decisions.methods {unknown} give no predictive distribution; "
+                f"choose from {DECISION_METHODS}"
+            )
+        if len(set(self.methods)) != len(self.methods):
+            raise ValueError(f"decisions.methods has duplicates: {self.methods}")
+        if not self.underage_costs:
+            raise ValueError("decisions.underage_costs must hold at least one cost")
+        for value in (*self.underage_costs, self.overage_cost):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"decisions costs must be numbers, got {value!r}")
+            if not 0.0 < float(value) < float("inf"):
+                raise ValueError(f"decisions costs must be positive, got {value}")
+        costs = tuple(float(c) for c in self.underage_costs)
+        if len(set(costs)) != len(costs):
+            raise ValueError(f"decisions.underage_costs has duplicates: {costs}")
+        object.__setattr__(self, "underage_costs", costs)
+        object.__setattr__(self, "overage_cost", float(self.overage_cost))
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Coverage simulation of ``vgsales simulate``.
 
@@ -1099,6 +1151,7 @@ class Config:
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     slate: SlateConfig = SlateConfig()
+    decisions: DecisionConfig = DecisionConfig()
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
@@ -1143,6 +1196,7 @@ _SECTIONS: dict[str, type] = {
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "slate": SlateConfig,
+    "decisions": DecisionConfig,
     "simulation": SimulationConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
@@ -1172,8 +1226,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
         ``challenger``, ``combination``, ``stability``, ``monotone``,
-        ``ablation``, ``intervals``, ``slate``, ``simulation``, ``explain``,
-        ``drift``, ``tracking`` and ``output``.
+        ``ablation``, ``intervals``, ``slate``, ``decisions``, ``simulation``,
+        ``explain``, ``drift``, ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

@@ -362,6 +362,19 @@ slate:
   min_train_years: 5
   n_draws: 10000
 
+decisions:
+  # Decision-based evaluation of `vgsales decisions`: each predictive
+  # distribution of methods (gaussian, student_t, quantile_grid, built with
+  # the intervals settings) sets the quantity of a release at the critical
+  # fractile underage_cost / (underage_cost + overage_cost). The quantities
+  # are scored on the expanding-window folds by the realized newsvendor cost,
+  # per million units, against the point forecast of intervals.point_model
+  # and against that forecast raised by a markup estimated on the residuals
+  # of the latest intervals.calibration_years.
+  methods: [gaussian, student_t]
+  underage_costs: [1.0, 3.0, 9.0]
+  overage_cost: 1.0
+
 simulation:
   # Coverage simulation of `vgsales simulate`, a check of the conformal
   # methods on data with a known generating process; it reads no extract.

@@ -67,6 +67,14 @@ and with a year effect shared by the releases of one year, whose variance is
 estimated on the training years of each fold. It scores the coverage,
 interval score, CRPS and PIT of the totals and never reads the holdout.
 
+``vgsales decisions`` sets a production quantity for every validation
+release of the expanding-window folds at the critical fractile
+:math:`c_u / (c_u + c_o)` of each predictive distribution of
+``decisions.methods``, and scores the quantities by their realized
+newsvendor cost against the point forecast of ``intervals.point_model``,
+with and without a markup estimated on the latest training years. It never
+reads the holdout.
+
 ``vgsales simulate`` reads no extract. It runs the Monte Carlo coverage
 simulation of :mod:`vgsales.evaluation.simulation` with the ``simulation``
 settings and the conformal settings of ``intervals``, and compares the
@@ -159,6 +167,7 @@ from sklearn.base import BaseEstimator
 from vgsales import __version__
 from vgsales.config import (
     BUNDLE_INTERVAL_METHODS,
+    DECISION_METHODS,
     DEFAULT_CONFIG_PATH,
     Config,
     ExplainConfig,
@@ -203,6 +212,7 @@ from vgsales.evaluation.coverage import (
     plot_coverage_reliability,
 )
 from vgsales.evaluation.cv import compare_models, comparison_table
+from vgsales.evaluation.decisions import evaluate_decisions
 from vgsales.evaluation.interval_cv import (
     compare_intervals,
     distribution_pit_table,
@@ -227,6 +237,7 @@ from vgsales.evaluation.reports import (
     write_bundle_report,
     write_challenge_report,
     write_cv_report,
+    write_decision_report,
     write_drift_report,
     write_holdout_report,
     write_interval_report,
@@ -1298,6 +1309,69 @@ def _slate(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _decision_models(
+    args: argparse.Namespace, config: Config
+) -> tuple[dict[str, BaseEstimator], list[str]]:
+    if args.methods:
+        unknown = sorted(set(args.methods) - set(DECISION_METHODS))
+        if unknown:
+            raise ValueError(
+                f"methods {unknown} give no predictive distribution; choose from "
+                f"{DECISION_METHODS}"
+            )
+        names, skipped = list(dict.fromkeys(args.methods)), []
+    else:
+        methods = config.decisions.methods
+        names = [m for m in methods if interval_dependency(m, config) is None]
+        skipped = [m for m in methods if m not in names]
+        for name in skipped:
+            print(f"skipped {name}: {interval_dependency(name, config)}")
+        if not names:
+            raise ValueError("none of the configured decision methods is available")
+    return {name: make_interval_model(name, config) for name in names}, skipped
+
+
+def _decisions(args: argparse.Namespace, config: Config) -> int:
+    if config.target.transform != "log1p":
+        raise ValueError("decision costs need target.transform: log1p")
+    settings, intervals = config.decisions, config.intervals
+    hint = missing_dependency(intervals.point_model, config)
+    if hint is not None:
+        raise ImportError(
+            f"point model {intervals.point_model!r} is unavailable: {hint}"
+        )
+    distributions, skipped = _decision_models(args, config)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+    result = evaluate_decisions(
+        distributions,
+        make_model(intervals.point_model, config),
+        X,
+        y,
+        cv,
+        underage_costs=settings.underage_costs,
+        overage_cost=settings.overage_cost,
+        calibration_years=intervals.calibration_years,
+    )
+    print(
+        f"\nnewsvendor cost per release, overage cost {settings.overage_cost:g} "
+        "per million units:"
+    )
+    print(result.summary().to_string(float_format="{:.4f}".format))
+    print("\nrule minus point, signed-rank tests of the fold mean costs:")
+    print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        if skipped:
+            metadata["skipped_models"] = skipped
+        paths = write_decision_report(result, directory, metadata)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _simulate(args: argparse.Namespace, config: Config) -> int:
     settings, intervals = config.simulation, config.intervals
     n_replications = args.n_replications or settings.n_replications
@@ -2143,6 +2217,19 @@ def _parser() -> argparse.ArgumentParser:
         help="Monte Carlo draws of each total (default: slate.n_draws)",
     )
     slate.set_defaults(handler=_slate)
+
+    decisions = commands.add_parser(
+        "decisions",
+        parents=[common],
+        help="score production quantities at the critical fractile by their "
+        "newsvendor cost on the cross-validation folds",
+    )
+    decisions.add_argument(
+        "--methods",
+        nargs="+",
+        help="predictive distributions (default: decisions.methods)",
+    )
+    decisions.set_defaults(handler=_decisions)
 
     simulate = commands.add_parser(
         "simulate",

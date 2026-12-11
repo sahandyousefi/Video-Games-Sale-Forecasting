@@ -22,7 +22,7 @@ TUNED ?=
 SOURCE_ARGS = $(if $(SYNTHETIC),--synthetic $(SYNTHETIC)) --report-dir $(REPORT_DIR)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate decisions simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -64,6 +64,9 @@ intervals:
 slate:
 	$(PYTHON) -m vgsales slate
 
+decisions:
+	$(PYTHON) -m vgsales decisions
+
 # Coverage simulation of the conformal methods; reads no extract and writes
 # to the simulation subdirectory of output.report_dir.
 simulate:
@@ -101,6 +104,7 @@ reproduce:
 	$(PYTHON) -m vgsales seeds $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales intervals $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales slate $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales decisions $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales bundle --model $(MODEL) $(TUNED) \
 		--output $(MODEL_PREFIX)_bundle.joblib $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales explain --holdout $(TUNED) $(SOURCE_ARGS)

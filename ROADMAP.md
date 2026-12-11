@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, simulation, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -22,7 +22,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, slate, simulate, explain, drift, recency, tune, index)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, slate, decisions, simulate, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -190,7 +190,6 @@ gives a point forecast only. The conformal methods are tested on fixed
 examples, but their finite-sample coverage is not checked by simulation
 against the guarantee. This phase addresses these gaps.
 
-- [ ] 17.3b Add a `decisions` configuration section and a `vgsales decisions` command that runs the decision-based evaluation and writes a report.
 - [ ] 17.4 Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss summed over the quantile grid with non-crossing quantiles by construction, and register it as the interval method `mlp_quantile_grid`.
 - [ ] 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
 - [ ] 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
@@ -321,3 +320,4 @@ against the guarantee. This phase addresses these gaps.
 - [x] 2026-12-11: 17.2a Add a Monte Carlo simulation of the finite-sample coverage of split, Mondrian and normalized conformal intervals and of adaptive conformal inference, on exchangeable data and under a shift of the residual scale, with the expected coverage $k / (n + 1)$ and its spread across replications as reference values.
 - [x] 2026-12-11: 17.2b Add a `simulation` configuration section and a `vgsales simulate` command that runs the coverage simulation and writes a report.
 - [x] 2026-12-11: 17.3a Add a decision-based evaluation: production quantities at the critical fractile $c_u / (c_u + c_o)$ of each predictive distribution, compared by their realized newsvendor cost on the folds with the point forecast and with the point forecast raised by a one-sided conformal markup from the latest training years, with paired signed-rank tests.
+- [x] 2026-12-11: 17.3b Add a `decisions` configuration section and a `vgsales decisions` command that runs the decision-based evaluation and writes a report, as a step of `make reproduce` after the slate forecasts.

@@ -433,6 +433,44 @@ def test_invalid_slate_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_decisions_section() -> None:
+    cfg = load_config()
+    assert cfg.decisions.methods == ("gaussian", "student_t")
+    assert cfg.decisions.underage_costs == (1.0, 3.0, 9.0)
+    assert cfg.decisions.overage_cost == 1.0
+    custom = config_from_dict(
+        {
+            "decisions": {
+                "methods": ["quantile_grid"],
+                "underage_costs": [4],
+                "overage_cost": 2,
+            }
+        }
+    )
+    assert custom.decisions.methods == ("quantile_grid",)
+    assert custom.decisions.underage_costs == (4.0,)
+    assert custom.decisions.overage_cost == 2.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"decisions": {"methods": []}}, ValueError),
+        ({"decisions": {"methods": ["conformal"]}}, ValueError),
+        ({"decisions": {"methods": ["gaussian", "gaussian"]}}, ValueError),
+        ({"decisions": {"methods": "gaussian"}}, TypeError),
+        ({"decisions": {"underage_costs": []}}, ValueError),
+        ({"decisions": {"underage_costs": [1, 1.0]}}, ValueError),
+        ({"decisions": {"underage_costs": [-1.0]}}, ValueError),
+        ({"decisions": {"overage_cost": "one"}}, TypeError),
+        ({"decisions": {"alpha": 0.1}}, ValueError),
+    ],
+)
+def test_invalid_decisions_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict(raw)
+
+
 def test_simulation_section() -> None:
     cfg = load_config()
     assert cfg.simulation.n_replications == 500

@@ -1312,6 +1312,56 @@ def test_configured_half_life_is_applied_by_train(tmp_path: Path) -> None:
     assert main(["evaluate", "--config", str(path), "--synthetic", N_TITLES]) == 0
 
 
+def test_decisions_score_quantities_by_their_cost(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "decisions.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "decisions:\n  underage_costs: [1.0, 4.0]\n  overage_cost: 1.0\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["decisions", "--config", str(path), "--synthetic", "2000"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "newsvendor cost per release, overage cost 1 per million units:" in out
+    assert "rule minus point, signed-rank tests of the fold mean costs:" in out
+
+    record = json.loads((reports / "decision_costs.json").read_text("utf-8"))
+    assert record["rules"] == ["point", "point_markup", "gaussian", "student_t"]
+    assert record["fractiles"] == pytest.approx([0.5, 0.8])
+    assert len(record["folds"]) == 3
+    assert len(record["summary"]) == 2 * 4
+    assert len(record["paired_tests"]) == 2 * 3
+    assert len(record["markups"]) == 2 * 3
+    markdown = (reports / "decision_costs.md").read_text("utf-8")
+    for heading in (
+        "# Decision costs",
+        "## Design",
+        "## Folds",
+        "## Costs",
+        "## Paired comparison",
+        "## Markups",
+        "## References",
+    ):
+        assert heading in markdown
+    assert "point model: ridge, scale model: ridge" in markdown
+    assert "| 4 | 1 | 0.800 |" in markdown
+    assert "The data are synthetic" in markdown
+
+    assert main([*argv, "--methods", "gaussian"]) == 0
+    out = capsys.readouterr().out
+    assert "student_t" not in out
+    assert main([*argv, "--methods", "conformal"]) == 1
+    assert "give no predictive distribution" in capsys.readouterr().err
+    identity = tmp_path / "identity.yaml"
+    identity.write_text("target:\n  transform: identity\n", encoding="utf-8")
+    assert main(["decisions", "--config", str(identity), "--synthetic", "2000"]) == 1
+    assert "target.transform: log1p" in capsys.readouterr().err
+
+
 def test_simulate_writes_the_coverage_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
