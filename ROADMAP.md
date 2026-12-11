@@ -29,7 +29,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions, slate totals with a shared year effect, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle with adaptive level updates and FastAPI application
@@ -190,7 +190,7 @@ gives a point forecast only. The conformal methods are tested on fixed
 examples, but their finite-sample coverage is not checked by simulation
 against the guarantee. This phase addresses these gaps.
 
-- [ ] 17.2 Add a simulation of the finite-sample coverage of split, Mondrian and normalized conformal intervals and of adaptive conformal inference on exchangeable data and under a shift of the residual scale, with a `vgsales simulate` command and report.
+- [ ] 17.2b Add a `simulation` configuration section and a `vgsales simulate` command that runs the coverage simulation and writes a report.
 - [ ] 17.3 Add a decision-based evaluation: production quantities at the critical fractile $c_u / (c_u + c_o)$ of each predictive distribution, compared with quantities derived from the point forecast by their realized newsvendor cost on the folds, with a `decisions` configuration section and a `vgsales decisions` command.
 - [ ] 17.4 Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss summed over the quantile grid with non-crossing quantiles by construction, and register it as the interval method `mlp_quantile_grid`.
 - [ ] 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
@@ -319,3 +319,4 @@ against the guarantee. This phase addresses these gaps.
 - [x] 2026-12-10: 16.8 Document the new methods in `docs/methodology.md` and `docs/model_card.md`.
 - [x] 2026-12-10: 17.1a Add a Student-t predictive distribution of log sales (`models.student_t`), with location from the point model, scale from the scale model and the scale factor and degrees of freedom estimated by maximum likelihood on the calibration years, and its closed-form CRPS and PIT.
 - [x] 2026-12-10: 17.1b Register the Student-t distribution as the interval method `student_t`, and score it by its closed-form CRPS and continuous PIT in `vgsales intervals`, with the degrees of freedom of each fold.
+- [x] 2026-12-11: 17.2a Add a Monte Carlo simulation of the finite-sample coverage of split, Mondrian and normalized conformal intervals and of adaptive conformal inference, on exchangeable data and under a shift of the residual scale, with the expected coverage $k / (n + 1)$ and its spread across replications as reference values.
