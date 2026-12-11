@@ -82,6 +82,9 @@ class EntityEmbeddingMLP(nn.Module):
         Cap on the embedding width; see :func:`embedding_dim`.
     embedding_dims : sequence of int, optional
         Explicit embedding widths, overriding the heuristic.
+    n_outputs : int, default 1
+        Width of the output layer. With one output the forward pass returns
+        a vector, otherwise a matrix with one column per output.
     """
 
     def __init__(
@@ -93,6 +96,7 @@ class EntityEmbeddingMLP(nn.Module):
         embedding_dropout: float = 0.0,
         max_embedding_dim: int = 16,
         embedding_dims: Sequence[int] | None = None,
+        n_outputs: int = 1,
     ) -> None:
         super().__init__()
         cardinalities = [int(k) for k in cardinalities]
@@ -108,6 +112,8 @@ class EntityEmbeddingMLP(nn.Module):
             raise ValueError("dropout rates must lie in [0, 1)")
         if any(width < 1 for width in hidden):
             raise ValueError("hidden layer widths must be >= 1")
+        if n_outputs < 1:
+            raise ValueError("n_outputs must be >= 1")
         n_inputs = sum(dims) + n_numeric
         if n_inputs == 0:
             raise ValueError("the network has no inputs")
@@ -124,7 +130,7 @@ class EntityEmbeddingMLP(nn.Module):
             layers += [nn.Linear(width, out), nn.ReLU(), nn.Dropout(dropout)]
             width = out
         self.body = nn.Sequential(*layers)
-        self.head = nn.Linear(width, 1)
+        self.head = nn.Linear(width, n_outputs)
 
     @property
     def embedding_dims(self) -> tuple[int, ...]:
@@ -143,7 +149,7 @@ class EntityEmbeddingMLP(nn.Module):
 
         Returns
         -------
-        torch.Tensor of float32, shape (n,)
+        torch.Tensor of float32, shape (n,) or (n, n_outputs)
         """
         parts = [
             embedding(categorical[:, j]) for j, embedding in enumerate(self.embeddings)
@@ -153,7 +159,8 @@ class EntityEmbeddingMLP(nn.Module):
             inputs = torch.cat([embedded, numeric], dim=1)
         else:
             inputs = numeric
-        return self.head(self.body(inputs)).squeeze(-1)
+        output = self.head(self.body(inputs))
+        return output.squeeze(-1) if output.shape[-1] == 1 else output
 
     @torch.no_grad()
     def init_output_bias(self, value: float) -> None:

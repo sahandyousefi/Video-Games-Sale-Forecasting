@@ -41,6 +41,7 @@ from vgsales.features.tabular import TabularEncoder
 from vgsales.models.neural.data import TabularDataset
 from vgsales.models.neural.mlp import EntityEmbeddingMLP
 from vgsales.models.neural.training import (
+    Loss,
     TrainingConfig,
     TrainingHistory,
     predict,
@@ -173,6 +174,29 @@ class EmbeddingMLPRegressor(RegressorMixin, BaseEstimator):
             )
             return None
 
+    def _make_network(
+        self, encoder: TabularEncoder, z: np.ndarray
+    ) -> EntityEmbeddingMLP:
+        """Build the network, with its output bias at the mean target."""
+        network = EntityEmbeddingMLP(
+            encoder.cardinalities_,
+            encoder.n_numeric_,
+            hidden=tuple(self.hidden),
+            dropout=self.dropout,
+            embedding_dropout=self.embedding_dropout,
+            max_embedding_dim=self.max_embedding_dim,
+        )
+        network.init_output_bias(float(z.mean()))
+        return network
+
+    def _loss(self) -> Loss | None:
+        """Training loss; None for the mean squared error."""
+        return None
+
+    def _record_validation(self, loss: float) -> None:
+        """Store the validation score of the best epoch, NaN without one."""
+        self.validation_rmse_ = math.sqrt(loss)
+
     def _fit_network(
         self,
         X: pd.DataFrame,
@@ -188,16 +212,8 @@ class EmbeddingMLPRegressor(RegressorMixin, BaseEstimator):
             X_val, z_val = validation
             val = TabularDataset(encoder.transform(X_val), z_val)
         seed_everything(self.random_state)
-        network = EntityEmbeddingMLP(
-            encoder.cardinalities_,
-            encoder.n_numeric_,
-            hidden=tuple(self.hidden),
-            dropout=self.dropout,
-            embedding_dropout=self.embedding_dropout,
-            max_embedding_dim=self.max_embedding_dim,
-        )
-        network.init_output_bias(float(z.mean()))
-        history = train_model(network, train, val, config, lr_schedule)
+        network = self._make_network(encoder, z)
+        history = train_model(network, train, val, config, lr_schedule, self._loss())
         return encoder, network, history
 
     def fit(self, X: pd.DataFrame, y: ArrayLike) -> EmbeddingMLPRegressor:
@@ -227,7 +243,7 @@ class EmbeddingMLPRegressor(RegressorMixin, BaseEstimator):
         if inner is None:
             self.selection_history_ = None
             self.early_stopping_years_ = None
-            self.validation_rmse_ = float("nan")
+            self._record_validation(math.nan)
             self.encoder_, self.network_, self.history_ = self._fit_network(
                 X, z, config
             )
@@ -241,7 +257,7 @@ class EmbeddingMLPRegressor(RegressorMixin, BaseEstimator):
             years = X[RELEASE_YEAR].to_numpy()[val_idx]
             self.selection_history_ = history
             self.early_stopping_years_ = (int(years.min()), int(years.max()))
-            self.validation_rmse_ = math.sqrt(history.best_val_loss)
+            self._record_validation(history.best_val_loss)
             if self.refit:
                 schedule = history.learning_rate[: history.best_epoch]
                 fitted = self._fit_network(X, z, config, lr_schedule=schedule)

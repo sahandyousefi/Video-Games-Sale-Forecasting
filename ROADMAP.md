@@ -27,7 +27,7 @@ release years that the model has not seen.
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions, slate totals with a shared year effect, registries, series baselines
-|   |   `-- neural/            PyTorch data loading, networks and training
+|   |   `-- neural/            PyTorch data loading, networks, multi-quantile network and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
@@ -190,7 +190,7 @@ gives a point forecast only. The conformal methods are tested on fixed
 examples, but their finite-sample coverage is not checked by simulation
 against the guarantee. This phase addresses these gaps.
 
-- [ ] 17.4 Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss summed over the quantile grid with non-crossing quantiles by construction, and register it as the interval method `mlp_quantile_grid`.
+- [ ] 17.4b Register the multi-quantile network as the interval method `mlp_quantile_grid`, scored as a predictive distribution in `vgsales intervals` and available to `vgsales decisions`.
 - [ ] 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
 - [ ] 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 
@@ -321,3 +321,4 @@ against the guarantee. This phase addresses these gaps.
 - [x] 2026-12-11: 17.2b Add a `simulation` configuration section and a `vgsales simulate` command that runs the coverage simulation and writes a report.
 - [x] 2026-12-11: 17.3a Add a decision-based evaluation: production quantities at the critical fractile $c_u / (c_u + c_o)$ of each predictive distribution, compared by their realized newsvendor cost on the folds with the point forecast and with the point forecast raised by a one-sided conformal markup from the latest training years, with paired signed-rank tests.
 - [x] 2026-12-11: 17.3b Add a `decisions` configuration section and a `vgsales decisions` command that runs the decision-based evaluation and writes a report, as a step of `make reproduce` after the slate forecasts.
+- [x] 2026-12-11: 17.4a Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss averaged over the quantile grid with non-crossing quantiles by construction (cumulative softplus increments) and temporal early stopping, with a loss argument in the training loop.

@@ -10,9 +10,12 @@ r"""Mini-batch training with early stopping and learning-rate scheduling.
 on the modelling scale of the target with AdamW (Loshchilov and Hutter,
 2019), the decoupled form of weight decay of Adam (Kingma and Ba, 2015).
 Under the default ``log1p`` transform, :math:`\sqrt{\mathcal{L}}` on a
-validation set is its RMSLE. The datasets yield tuples whose last tensor is
-the target and whose other tensors are the inputs of the model, so the same
-loop trains the tabular network and the sequence models.
+validation set is its RMSLE. Another loss of the predictions and the target,
+such as the pinball loss of a multi-quantile network
+(:mod:`vgsales.models.neural.quantile`), replaces it for training, early
+stopping and learning-rate scheduling alike. The datasets yield tuples whose
+last tensor is the target and whose other tensors are the inputs of the
+model, so the same loop trains the tabular network and the sequence models.
 
 With a validation set, after every epoch :math:`e`:
 
@@ -45,7 +48,7 @@ from __future__ import annotations
 import copy
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -55,6 +58,8 @@ from torch.utils.data import Dataset
 
 from vgsales.models.neural.data import make_loader
 from vgsales.models.neural.mlp import parameter_groups
+
+Loss = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 
 def seed_everything(seed: int) -> None:
@@ -167,12 +172,13 @@ def _train_epoch(
     loader: torch.utils.data.DataLoader,
     optimizer: torch.optim.Optimizer,
     grad_clip: float | None,
+    loss_fn: Loss,
 ) -> float:
     model.train()
     total, count = 0.0, 0
     for *inputs, target in loader:
         optimizer.zero_grad(set_to_none=True)
-        loss = nn.functional.mse_loss(model(*inputs), target)
+        loss = loss_fn(model(*inputs), target)
         if not torch.isfinite(loss):
             raise FloatingPointError("the training loss is not finite")
         loss.backward()
@@ -185,18 +191,29 @@ def _train_epoch(
 
 
 @torch.no_grad()
-def evaluate_loss(model: nn.Module, dataset: Dataset, batch_size: int = 1024) -> float:
-    """Return the mean squared error of ``model`` on ``dataset`` in eval mode.
+def evaluate_loss(
+    model: nn.Module,
+    dataset: Dataset,
+    batch_size: int = 1024,
+    loss_fn: Loss | None = None,
+) -> float:
+    """Return the loss of ``model`` on ``dataset`` in eval mode.
 
-    The mean runs over all target values, so for a multi-horizon target it
-    averages over rows and horizons, like the training loss.
+    The default is the mean squared error over all target values, so for a
+    multi-horizon target it averages over rows and horizons, like the
+    training loss. A ``loss_fn`` that returns a batch mean is weighted by the
+    number of rows of each batch.
     """
     model.eval()
     total, count = 0.0, 0
     for *inputs, target in make_loader(dataset, batch_size):
-        error = model(*inputs) - target
-        total += float((error**2).sum())
-        count += target.numel()
+        if loss_fn is None:
+            error = model(*inputs) - target
+            total += float((error**2).sum())
+            count += target.numel()
+        else:
+            total += float(loss_fn(model(*inputs), target)) * len(target)
+            count += len(target)
     return total / count
 
 
@@ -229,6 +246,7 @@ def train_model(
     validation: Dataset | None = None,
     config: TrainingConfig | None = None,
     lr_schedule: Sequence[float] | None = None,
+    loss_fn: Loss | None = None,
 ) -> TrainingHistory:
     """Train ``model`` in place and return the training history.
 
@@ -246,6 +264,10 @@ def train_model(
         Learning rate of each epoch when there is no validation set, for
         example the ``learning_rate`` history of a run with validation. Its
         length sets the number of epochs.
+    loss_fn : callable, optional
+        Batch mean loss of the predictions and the target, minimized in
+        training and monitored on the validation set; the mean squared error
+        when None.
 
     Returns
     -------
@@ -275,6 +297,7 @@ def train_model(
         threshold_mode="abs",
         min_lr=config.min_lr,
     )
+    train_loss = loss_fn if loss_fn is not None else nn.functional.mse_loss
     n_epochs = len(lr_schedule) if lr_schedule is not None else config.max_epochs
     history = TrainingHistory()
     best_state = None
@@ -285,12 +308,12 @@ def train_model(
             _set_learning_rate(optimizer, lr_schedule[epoch - 1])
         history.learning_rate.append(float(optimizer.param_groups[0]["lr"]))
         history.train_loss.append(
-            _train_epoch(model, loader, optimizer, config.grad_clip)
+            _train_epoch(model, loader, optimizer, config.grad_clip, train_loss)
         )
         if validation is None:
             continue
 
-        loss = evaluate_loss(model, validation)
+        loss = evaluate_loss(model, validation, loss_fn=loss_fn)
         history.val_loss.append(loss)
         if loss < history.best_val_loss - config.min_delta or best_state is None:
             history.best_val_loss, history.best_epoch = loss, epoch
