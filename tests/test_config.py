@@ -433,6 +433,46 @@ def test_invalid_slate_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_simulation_section() -> None:
+    cfg = load_config()
+    assert cfg.simulation.n_replications == 500
+    assert cfg.simulation.group_scales == (0.5, 1.0, 2.0)
+    assert cfg.simulation.noise_df == 5.0
+    design = cfg.simulation.design()
+    assert design.n_calibration == cfg.simulation.n_calibration
+    assert design.groups == ("group 1", "group 2", "group 3")
+    custom = config_from_dict(
+        {
+            "simulation": {
+                "noise_df": None,
+                "group_scales": [1, 3],
+                "group_shares": [0.5, 0.5],
+            }
+        }
+    )
+    assert custom.simulation.design().noise_df is None
+    assert custom.simulation.group_shares == (0.5, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"simulation": {"n_replications": 1}}, ValueError),
+        ({"simulation": {"n_test": 10.0}}, TypeError),
+        ({"simulation": {"group_shares": [0.6, 0.3, 0.3]}}, ValueError),
+        ({"simulation": {"group_scales": [1.0, 2.0]}}, ValueError),
+        ({"simulation": {"group_scales": 1.0}}, TypeError),
+        ({"simulation": {"noise_df": 2}}, ValueError),
+        ({"simulation": {"drift": 0}}, ValueError),
+        ({"simulation": {"shift": "large"}}, TypeError),
+        ({"simulation": {"seed": 1}}, ValueError),
+    ],
+)
+def test_invalid_simulation_section(raw: dict, error: type) -> None:
+    with pytest.raises(error, match="simulation"):
+        config_from_dict(raw)
+
+
 def test_challenger_section_defaults() -> None:
     challenger = load_config().challenger
     assert challenger.champion is None

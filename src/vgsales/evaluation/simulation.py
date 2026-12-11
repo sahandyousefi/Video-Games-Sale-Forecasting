@@ -624,8 +624,9 @@ class CoverageSimulation:
             spread across replications, the expected coverage
             :math:`k / (n + 1)` averaged over the replications where it
             applies, its theoretical spread (split and normalized rows of
-            all groups only), the share of replications below the nominal
-            level, the share with a pooled quantile and the mean width.
+            all groups only), the mean number of calibration rows behind the
+            quantile, the share of replications below the nominal level, the
+            share with a pooled quantile and the mean width.
         """
         nominal = 1.0 - self.alpha
         records = []
@@ -647,11 +648,16 @@ class CoverageSimulation:
                     int(frame["n_test"].iloc[0]),
                 )
             record["expected_sd"] = theory
+            record["n_calibration"] = float(frame["n_calibration"].mean())
             record["below_nominal"] = float((frame["coverage"] < nominal).mean())
             record["pooled_share"] = float(frame["pooled"].mean())
             record["width"] = float(frame["width"].mean())
             records.append(record)
-        return pd.DataFrame.from_records(records).set_index(keys)
+        labels = (*SCENARIOS, *STATIC_METHODS, ALL_ROWS, *self.design.groups)
+        rank = {label: position for position, label in enumerate(labels)}
+        table = pd.DataFrame.from_records(records)
+        table = table.sort_values(keys, key=lambda column: column.map(rank))
+        return table.set_index(keys)
 
     def sequential_summary(self) -> pd.DataFrame:
         """Long-run coverage of split and adaptive intervals over replications.

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from vgsales.data.temporal import RELEASE_YEAR
+from vgsales.evaluation.reports import simulation_markdown, simulation_record
 from vgsales.evaluation.simulation import (
     ALL_ROWS,
     EXCHANGEABLE,
@@ -163,3 +164,19 @@ def test_simulation_is_reproducible_and_checks_calibration_size():
     assert first.sequential.equals(second.sequential)
     with pytest.raises(ValueError, match="below"):
         simulate_coverage(SMALL, alpha=0.001, n_replications=1)
+
+
+def test_report_marks_whether_the_expectation_lies_in_the_interval(result):
+    markdown = simulation_markdown(result, {"source": "simulation"})
+    rows = [
+        line for line in markdown.splitlines() if line.startswith("| Exchangeable |")
+    ]
+    # 3 overall rows, 9 group rows and 2 sequential rows.
+    assert len(rows) == 3 + 3 * 3 + 2
+    split = next(row for row in rows if row.startswith("| Exchangeable | split | 0."))
+    assert "| yes |" in split or "| no |" in split
+    assert "| Scale shift | split |" in markdown
+    record = simulation_record(result)
+    assert record["n_replications"] == 40
+    assert len(record["static"]) == 2 * 3 * 4
+    assert len(record["paths"]) == 2 * 2 * SMALL.n_steps

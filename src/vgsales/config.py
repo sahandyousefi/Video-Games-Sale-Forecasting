@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from vgsales.data.schema import assert_no_leakage
 from vgsales.evaluation.metrics import METRIC_NAMES, PRIMARY_METRIC
 from vgsales.models.forecasting import FORECASTER_NAMES
+
+if TYPE_CHECKING:
+    from vgsales.evaluation.simulation import SimulationDesign
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
 
@@ -906,6 +909,55 @@ class SlateConfig:
 
 
 @dataclass(frozen=True)
+class SimulationConfig:
+    """Coverage simulation of ``vgsales simulate``.
+
+    ``n_replications`` replications of the data-generating process of
+    :class:`vgsales.evaluation.simulation.SimulationDesign`, whose other
+    parameters are the remaining keys. The conformal methods are run with
+    the ``intervals`` settings: ``alpha``, ``calibration_years``,
+    ``min_group_size``, ``scale_folds``, ``scale_floor`` and
+    ``adaptive_gammas``. ``noise_df`` is None for Gaussian noise.
+    """
+
+    n_replications: int = 500
+    n_train: int = 500
+    n_calibration: int = 400
+    n_test: int = 1000
+    group_scales: tuple[float, ...] = (0.5, 1.0, 2.0)
+    group_shares: tuple[float, ...] = (0.5, 0.3, 0.2)
+    heteroscedasticity: float = 0.3
+    noise_df: float | None = 5.0
+    shift: float = 1.5
+    n_steps: int = 20
+    n_per_year: int = 100
+    drift: float = 1.05
+
+    def __post_init__(self) -> None:
+        _require_int("simulation.n_replications", self.n_replications, 2)
+        for name in ("n_train", "n_calibration", "n_test", "n_steps", "n_per_year"):
+            _require_int(f"simulation.{name}", getattr(self, name), 1)
+        for name in ("group_scales", "group_shares"):
+            value = getattr(self, name)
+            if isinstance(value, str) or not isinstance(value, Sequence):
+                raise TypeError(f"simulation.{name} must be a list of numbers")
+            object.__setattr__(self, name, tuple(value))
+        try:
+            self.design()
+        except (TypeError, ValueError) as error:
+            raise type(error)(f"simulation: {error}") from error
+
+    def design(self) -> SimulationDesign:
+        """Return the :class:`vgsales.evaluation.simulation.SimulationDesign`."""
+        # Imported here: the evaluation package imports this module.
+        from vgsales.evaluation.simulation import SimulationDesign
+
+        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        values.pop("n_replications")
+        return SimulationDesign(**values)
+
+
+@dataclass(frozen=True)
 class ExplainConfig:
     """TreeSHAP explanations of the boosting models.
 
@@ -1047,6 +1099,7 @@ class Config:
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     slate: SlateConfig = SlateConfig()
+    simulation: SimulationConfig = field(default_factory=SimulationConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
     tracking: TrackingConfig = TrackingConfig()
@@ -1090,6 +1143,7 @@ _SECTIONS: dict[str, type] = {
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "slate": SlateConfig,
+    "simulation": SimulationConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
     "tracking": TrackingConfig,
@@ -1118,8 +1172,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
         ``challenger``, ``combination``, ``stability``, ``monotone``,
-        ``ablation``, ``intervals``, ``slate``, ``explain``, ``drift``,
-        ``tracking`` and ``output``.
+        ``ablation``, ``intervals``, ``slate``, ``simulation``, ``explain``,
+        ``drift``, ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns

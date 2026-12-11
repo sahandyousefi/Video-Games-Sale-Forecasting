@@ -67,6 +67,15 @@ and with a year effect shared by the releases of one year, whose variance is
 estimated on the training years of each fold. It scores the coverage,
 interval score, CRPS and PIT of the totals and never reads the holdout.
 
+``vgsales simulate`` reads no extract. It runs the Monte Carlo coverage
+simulation of :mod:`vgsales.evaluation.simulation` with the ``simulation``
+settings and the conformal settings of ``intervals``, and compares the
+coverage of split, Mondrian, normalized and adaptive conformal intervals
+with their finite-sample theory, on exchangeable data and under a shift of
+the residual scale. Its report goes to ``--report-dir``, by default the
+``simulation`` subdirectory of ``output.report_dir``, which keeps it out of
+the index of the pipeline reports.
+
 ``vgsales explain`` fits the configured boosting models on all development
 years and writes their TreeSHAP importance by input column. For the first
 model it adds local explanations of single titles and, when matplotlib is
@@ -207,6 +216,7 @@ from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
+    SIMULATION_SOURCE,
     SYNTHETIC,
     adaptive_pivot,
     coverage_pivot,
@@ -225,6 +235,7 @@ from vgsales.evaluation.reports import (
     write_recency_report,
     write_series_report,
     write_shap_report,
+    write_simulation_report,
     write_slate_report,
     write_stability_report,
     write_tuning_report,
@@ -239,6 +250,7 @@ from vgsales.evaluation.rolling import (
     rolling_origin_evaluation,
     rolling_origins,
 )
+from vgsales.evaluation.simulation import ALL_ROWS, simulate_coverage
 from vgsales.evaluation.slate import evaluate_slates
 from vgsales.evaluation.stability import seed_sequence, stability_run, stability_table
 from vgsales.explain.local import (
@@ -317,6 +329,7 @@ INTERVAL_SUMMARY = (
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
 FIGURE_DIR = Path("figures")
+SIMULATION_DIR = "simulation"
 DRIFT_FAILURE = 3
 LOCAL_TERMS = 8
 
@@ -1285,6 +1298,57 @@ def _slate(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _simulate(args: argparse.Namespace, config: Config) -> int:
+    settings, intervals = config.simulation, config.intervals
+    n_replications = args.n_replications or settings.n_replications
+    print(f"vgsales {__version__}; coverage simulation, no extract is read")
+    print(
+        f"{n_replications} replications, alpha={intervals.alpha}, "
+        f"calibration years: {intervals.calibration_years}, seed {config.seed}"
+    )
+    result = simulate_coverage(
+        settings.design(),
+        alpha=intervals.alpha,
+        calibration_years=intervals.calibration_years,
+        n_replications=n_replications,
+        gammas=intervals.adaptive_gammas,
+        min_group_size=intervals.min_group_size,
+        scale_folds=intervals.scale_folds,
+        scale_floor=intervals.scale_floor,
+        seed=config.seed,
+    )
+    columns = ["coverage", "low", "high", "sd", "expected", "expected_sd", "width"]
+    static = result.static_summary()
+    overall = static.xs(ALL_ROWS, level="group").loc[:, columns]
+    print("\ncoverage of all test rows (log scale widths):")
+    print(overall.to_string(float_format="{:.4f}".format))
+    print("\ncoverage by group:")
+    groups = static.drop(index=ALL_ROWS, level="group")
+    print(
+        groups.loc[:, ["coverage", "expected", "pooled_share", "width"]].to_string(
+            float_format="{:.4f}".format
+        )
+    )
+    columns = ["gamma", "coverage", "expected", "deviation", "bound"]
+    columns += ["within_bound", "rms_deviation"]
+    print("\nsplit and adaptive conformal intervals over the forecast years:")
+    print(
+        result.sequential_summary()
+        .loc[:, columns]
+        .to_string(float_format="{:.4f}".format)
+    )
+    directory = args.report_dir or Path(config.output.report_dir) / SIMULATION_DIR
+    metadata = {
+        "source": SIMULATION_SOURCE,
+        "version": __version__,
+        "config": config.to_dict(),
+        **provenance(None, config),
+    }
+    paths = write_simulation_report(result, directory, metadata)
+    print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
 def _explain_models(
     args: argparse.Namespace, config: Config
 ) -> tuple[list[str], list[str]]:
@@ -2079,6 +2143,31 @@ def _parser() -> argparse.ArgumentParser:
         help="Monte Carlo draws of each total (default: slate.n_draws)",
     )
     slate.set_defaults(handler=_slate)
+
+    simulate = commands.add_parser(
+        "simulate",
+        help="simulate the coverage of the conformal methods on data with a "
+        "known generating process",
+    )
+    simulate.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="YAML configuration (default: configs/default.yaml)",
+    )
+    simulate.add_argument(
+        "--n-replications",
+        type=int,
+        help="replications (default: simulation.n_replications)",
+    )
+    simulate.add_argument(
+        "--report-dir",
+        type=Path,
+        help="directory of the report (default: the simulation subdirectory of "
+        "output.report_dir)",
+    )
+    simulate.add_argument("-v", "--verbose", action="store_true", help="log progress")
+    simulate.set_defaults(handler=_simulate)
 
     explain = commands.add_parser(
         "explain",

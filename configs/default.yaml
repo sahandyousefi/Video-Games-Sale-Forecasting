@@ -362,6 +362,32 @@ slate:
   min_train_years: 5
   n_draws: 10000
 
+simulation:
+  # Coverage simulation of `vgsales simulate`, a check of the conformal
+  # methods on data with a known generating process; it reads no extract.
+  # Static design: z = 1 + 0.8 x1 - 0.4 x2 + scale * noise, with the scale of
+  # group g equal to group_scales[g] * exp(heteroscedasticity * x2), groups
+  # drawn with group_shares, and Student-t noise with noise_df degrees of
+  # freedom (null for Gaussian noise). Split, Mondrian and normalized
+  # intervals use the intervals settings and are scored on n_test rows as
+  # drawn and with the residual scale multiplied by shift. Sequential design:
+  # n_steps forecast years of n_per_year rows, calibrated on the residuals of
+  # the intervals.calibration_years years before each, with a constant scale
+  # and with a scale that grows by the factor drift per year; split and
+  # adaptive conformal intervals use intervals.adaptive_gammas.
+  n_replications: 500
+  n_train: 500
+  n_calibration: 400
+  n_test: 1000
+  group_scales: [0.5, 1.0, 2.0]
+  group_shares: [0.5, 0.3, 0.2]
+  heteroscedasticity: 0.3
+  noise_df: 5.0
+  shift: 1.5
+  n_steps: 20
+  n_per_year: 100
+  drift: 1.05
+
 explain:
   # Boosting models (gbm extras) fitted on all development years by
   # `vgsales explain` and explained by TreeSHAP (explain extras) on at most

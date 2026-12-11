@@ -1310,3 +1310,55 @@ def test_configured_half_life_is_applied_by_train(tmp_path: Path) -> None:
     assert weighted.half_life == 4.0
     assert weighted.effective_size_ < artifact["dataset"]["development"]["n_rows"]
     assert main(["evaluate", "--config", str(path), "--synthetic", N_TITLES]) == 0
+
+
+def test_simulate_writes_the_coverage_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "simulation.yaml"
+    path.write_text(
+        f"seed: 5\noutput:\n  report_dir: {tmp_path / 'reports'}\n"
+        "intervals:\n  min_group_size: 20\n  adaptive_gammas: [0.25]\n"
+        "simulation:\n  n_replications: 3\n  n_train: 120\n  n_calibration: 120\n"
+        "  n_test: 200\n  n_steps: 5\n  n_per_year: 40\n",
+        encoding="utf-8",
+    )
+    assert main(["simulate", "--config", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "coverage simulation, no extract is read" in out
+    assert "3 replications, alpha=0.1, calibration years: 2, seed 5" in out
+    assert "coverage of all test rows (log scale widths):" in out
+    assert "split and adaptive conformal intervals over the forecast years:" in out
+
+    directory = tmp_path / "reports" / "simulation"
+    record = json.loads((directory / "coverage_simulation.json").read_text("utf-8"))
+    assert record["n_replications"] == 3
+    assert record["gammas"] == [0.25]
+    assert record["design"]["n_test"] == 200
+    assert record["metadata"]["source"] == "simulation"
+    assert record["metadata"]["fingerprints"]["data"] is None
+    assert {row["method"] for row in record["sequential"]} == {"split", "aci_0.25"}
+    markdown = (directory / "coverage_simulation.md").read_text("utf-8")
+    for heading in (
+        "# Coverage simulation",
+        "## Design",
+        "## Coverage of all test rows",
+        "## Coverage by group",
+        "## Adaptive conformal inference",
+        "## Coverage by forecast year",
+        "## References",
+    ):
+        assert heading in markdown
+    assert "- Source: simulation" in markdown
+    assert "Each of the 3 replications draws 120 proper training rows" in markdown
+    assert not (tmp_path / "reports" / "index.md").exists()
+
+    other = tmp_path / "other"
+    argv = ["simulate", "--config", str(path), "--n-replications", "2"]
+    assert main([*argv, "--report-dir", str(other)]) == 0
+    assert "2 replications" in capsys.readouterr().out
+    assert (other / "coverage_simulation.md").is_file()
+    small = tmp_path / "small_calibration.yaml"
+    small.write_text("simulation:\n  n_calibration: 5\n", encoding="utf-8")
+    assert main(["simulate", "--config", str(small)]) == 1
+    assert "n_calibration = 5 is below 9 rows" in capsys.readouterr().err

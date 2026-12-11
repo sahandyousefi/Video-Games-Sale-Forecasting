@@ -22,7 +22,7 @@ TUNED ?=
 SOURCE_ARGS = $(if $(SYNTHETIC),--synthetic $(SYNTHETIC)) --report-dir $(REPORT_DIR)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -63,6 +63,11 @@ intervals:
 
 slate:
 	$(PYTHON) -m vgsales slate
+
+# Coverage simulation of the conformal methods; reads no extract and writes
+# to the simulation subdirectory of output.report_dir.
+simulate:
+	$(PYTHON) -m vgsales simulate
 
 explain:
 	$(PYTHON) -m vgsales explain
