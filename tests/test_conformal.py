@@ -262,6 +262,7 @@ def test_interval_methods_registry() -> None:
         "gaussian",
         "student_t",
         "quantile_grid",
+        "mlp_quantile_grid",
         "cqr",
     )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
@@ -409,6 +410,31 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     assert interval_dependency("student_t", config) == "lightgbm is not installed"
     with pytest.raises(ImportError, match="normalized"):
         make_interval_model("normalized", config)
+
+
+def test_quantile_network_method(monkeypatch) -> None:
+    config = config_from_dict(
+        {
+            "intervals": {"alpha": 0.2, "n_levels": 9},
+            "models": {"params": {"mlp": {"hidden": [16], "max_epochs": 5}}},
+        }
+    )
+    monkeypatch.setattr(
+        "vgsales.models.intervals.missing_dependency",
+        lambda name, config=None: "torch is not installed" if name == "mlp" else None,
+    )
+    assert interval_dependency("mlp_quantile_grid", config) == "torch is not installed"
+    with pytest.raises(ImportError, match="mlp_quantile_grid"):
+        make_interval_model("mlp_quantile_grid", config)
+    monkeypatch.undo()
+    pytest.importorskip("torch")
+    model = make_interval_model("mlp_quantile_grid", config)
+    assert (model.n_levels, model.alpha) == (9, 0.2)
+    assert (tuple(model.hidden), model.max_epochs) == ((16,), 5)
+    assert model.random_state == config.seed
+    uneven = config_from_dict({"intervals": {"alpha": 0.2, "n_levels": 8}})
+    with pytest.raises(ValueError, match="does not contain"):
+        make_interval_model("mlp_quantile_grid", uneven)
 
 
 def test_normalized_intervals_on_the_folds(dataset) -> None:

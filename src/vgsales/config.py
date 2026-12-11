@@ -27,7 +27,7 @@ RETRANSFORMS = ("naive", "smearing")
 BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
 # Interval methods with a full predictive distribution, from which the
 # decision-based evaluation reads quantiles at the critical fractiles.
-DECISION_METHODS = ("gaussian", "student_t", "quantile_grid")
+DECISION_METHODS = ("gaussian", "student_t", "quantile_grid", "mlp_quantile_grid")
 # Registered models whose name starts with this prefix combine the forecasts
 # of the models in the combination section.
 COMBINATION_PREFIX = "combination_"
@@ -725,10 +725,12 @@ class IntervalConfig:
     model fitted on the log of the floored absolute residuals and its factor
     estimated on the calibration years; the Student-t distribution also
     estimates its degrees of freedom there. Predictive distributions, of the
-    Gaussian method and of LightGBM quantile regression on a grid, are
-    scored on the grid of ``n_levels`` levels :math:`k / (n + 1)`; the
-    quantile grid must contain the median and the bounds of the interval,
-    which is checked when the method is built. ``bundle_method``, one of
+    Gaussian method and of LightGBM quantile regression and the
+    multi-quantile network on a grid, are scored on the grid of
+    ``n_levels`` levels :math:`k / (n + 1)`; the quantile grid must contain
+    the median and the bounds of the interval, which is checked when the
+    method is built. The multi-quantile network uses the ``models.params``
+    of ``mlp``. ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
     above, and ``bundle_gamma`` the positive step size with which

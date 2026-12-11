@@ -35,6 +35,10 @@ all methods can be cross-validated on identical folds by
 - ``quantile_grid``: LightGBM quantile regression at the ``intervals.n_levels``
   levels :math:`k / (K + 1)`, whose quantiles describe the predictive
   distribution and include the median and the bounds of the interval.
+- ``mlp_quantile_grid``: an entity-embedding network with one output per
+  level of the same grid, non-crossing by construction and trained on the
+  pinball loss averaged over the grid, with the ``models.params`` of ``mlp``
+  (:mod:`vgsales.models.neural.quantile`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -57,8 +61,12 @@ from vgsales.models.conformal import (
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
-from vgsales.models.quantile import make_quantile_grid, make_quantile_interval
-from vgsales.models.registry import make_model, missing_dependency
+from vgsales.models.quantile import (
+    grid_interval_index,
+    make_quantile_grid,
+    make_quantile_interval,
+)
+from vgsales.models.registry import make_model, missing_dependency, model_params
 from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.weighted_conformal import (
     WeightedConformalRegressor,
@@ -74,6 +82,7 @@ INTERVAL_METHODS: Final = (
     "gaussian",
     "student_t",
     "quantile_grid",
+    "mlp_quantile_grid",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
@@ -103,6 +112,10 @@ METHOD_SUMMARIES: Final = {
     "quantile_grid": "LightGBM quantile regression on an equally spaced grid "
     "of levels, rearranged, with the median and the interval read from the "
     "grid, fitted on all training years",
+    "mlp_quantile_grid": "entity-embedding network with one output per level of "
+    "an equally spaced grid, increasing by construction and trained on the "
+    "pinball loss averaged over the grid, with the median and the interval "
+    "read from the grid, fitted on all training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -130,6 +143,8 @@ def interval_dependency(method: str, config: Config) -> str | None:
         )
     if method in POINT_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model, config)
+    if method == "mlp_quantile_grid":
+        return missing_dependency("mlp")
     return missing_dependency("lightgbm")
 
 
@@ -244,6 +259,16 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             calibration_years=settings.calibration_years,
             scale_folds=settings.scale_folds,
             scale_floor=settings.scale_floor,
+        )
+    if method == "mlp_quantile_grid":
+        from vgsales.models.neural.quantile import QuantileMLPRegressor
+
+        grid_interval_index(settings.n_levels, settings.alpha)
+        return QuantileMLPRegressor(
+            n_levels=settings.n_levels,
+            alpha=settings.alpha,
+            config=config.features,
+            **model_params("mlp", config),
         )
     params = {"random_state": config.seed, **settings.quantile_params}
     if method == "quantile_grid":

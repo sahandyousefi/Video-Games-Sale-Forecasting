@@ -895,6 +895,37 @@ def test_intervals_score_the_quantile_grid(
     assert "(9 levels k / 10)" in markdown
 
 
+@pytest.mark.skipif(not is_available("mlp"), reason="torch is not installed")
+def test_quantile_network_in_intervals_and_decisions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "network.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 2\n  min_train_years: 5\n"
+        "models:\n  params:\n    mlp: {hidden: [16], max_epochs: 10, patience: 3}\n"
+        "intervals:\n  alpha: 0.2\n  n_levels: 9\n  point_model: ridge\n"
+        "decisions:\n  underage_costs: [4.0]\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--methods", "mlp_quantile_grid", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    assert "PIT shares on the quantile grid (10 bins" in capsys.readouterr().out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    grid = record["methods"]["mlp_quantile_grid"]
+    assert grid["summary"]["pooled"]["crps_grid"] > 0
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "- mlp_quantile_grid: entity-embedding network" in markdown
+    assert "(9 levels k / 10)" in markdown
+
+    argv = ["decisions", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--methods", "mlp_quantile_grid"]) == 0
+    out = capsys.readouterr().out
+    assert "mlp_quantile_grid" in out
+    assert "0.80" in out
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_skip_the_figure_beyond_three_methods(
     interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

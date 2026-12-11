@@ -265,7 +265,10 @@ intervals:
   # model, whose scale factor and degrees of freedom are fitted by maximum
   # likelihood on the calibration years, scored like gaussian;
   # quantile_grid: LightGBM quantile regression on the grid of n_levels
-  # levels, scored as a predictive distribution; cqr: conformalized quantile
+  # levels, scored as a predictive distribution; mlp_quantile_grid: an
+  # entity-embedding network (dl extras, models.params.mlp) with one output
+  # per level of the same grid, increasing by construction and trained on the
+  # pinball loss, scored like quantile_grid; cqr: conformalized quantile
   # regression. The conformal, gaussian and student_t methods calibrate on
   # the last calibration_years of each training window.
   # The reliability figure shows at most three methods.
@@ -364,13 +367,14 @@ slate:
 
 decisions:
   # Decision-based evaluation of `vgsales decisions`: each predictive
-  # distribution of methods (gaussian, student_t, quantile_grid, built with
-  # the intervals settings) sets the quantity of a release at the critical
-  # fractile underage_cost / (underage_cost + overage_cost). The quantities
-  # are scored on the expanding-window folds by the realized newsvendor cost,
-  # per million units, against the point forecast of intervals.point_model
-  # and against that forecast raised by a markup estimated on the residuals
-  # of the latest intervals.calibration_years.
+  # distribution of methods (gaussian, student_t, quantile_grid,
+  # mlp_quantile_grid, built with the intervals settings) sets the quantity
+  # of a release at the critical fractile
+  # underage_cost / (underage_cost + overage_cost). The quantities are scored
+  # on the expanding-window folds by the realized newsvendor cost, per
+  # million units, against the point forecast of intervals.point_model and
+  # against that forecast raised by a markup estimated on the residuals of
+  # the latest intervals.calibration_years.
   methods: [gaussian, student_t]
   underage_costs: [1.0, 3.0, 9.0]
   overage_cost: 1.0

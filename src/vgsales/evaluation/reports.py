@@ -1956,7 +1956,9 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f"floored at {settings.get('scale_floor')} times the mean "
                 "absolute residual)"
             )
-        if method == "quantile_grid" and settings.get("n_levels"):
+        if method in ("quantile_grid", "mlp_quantile_grid") and settings.get(
+            "n_levels"
+        ):
             n_levels = settings["n_levels"]
             summary += f" ({n_levels} levels k / {n_levels + 1})"
         if method == "weighted" and settings.get("point_model"):
