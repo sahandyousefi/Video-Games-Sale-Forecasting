@@ -190,7 +190,6 @@ gives a point forecast only. The conformal methods are tested on fixed
 examples, but their finite-sample coverage is not checked by simulation
 against the guarantee. This phase addresses these gaps.
 
-- [ ] 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
 - [ ] 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 
 ## Completed
@@ -322,3 +321,4 @@ against the guarantee. This phase addresses these gaps.
 - [x] 2026-12-11: 17.3b Add a `decisions` configuration section and a `vgsales decisions` command that runs the decision-based evaluation and writes a report, as a step of `make reproduce` after the slate forecasts.
 - [x] 2026-12-11: 17.4a Add a multi-quantile entity-embedding network in PyTorch, trained on the pinball loss averaged over the quantile grid with non-crossing quantiles by construction (cumulative softplus increments) and temporal early stopping, with a loss argument in the training loop.
 - [x] 2026-12-11: 17.4b Register the multi-quantile network as the interval method `mlp_quantile_grid`, scored as a predictive distribution in `vgsales intervals` and available to `vgsales decisions`.
+- [x] 2026-12-12: 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.

@@ -9,6 +9,7 @@ ROOT = DEFAULT_CONFIG_PATH.parents[1]
 EDA = ROOT / "notebooks" / "01_eda.ipynb"
 MODELING = ROOT / "notebooks" / "02_modeling.ipynb"
 INTERVALS = ROOT / "notebooks" / "03_intervals.ipynb"
+DECISIONS = ROOT / "notebooks" / "04_decisions.ipynb"
 
 
 def _cells(path: Path) -> list[dict]:
@@ -31,7 +32,9 @@ def _run(path: Path) -> dict[str, object]:
     return namespace
 
 
-@pytest.mark.parametrize("path", [EDA, MODELING, INTERVALS], ids=lambda path: path.stem)
+@pytest.mark.parametrize(
+    "path", [EDA, MODELING, INTERVALS, DECISIONS], ids=lambda path: path.stem
+)
 def test_notebook_is_committed_without_outputs(path: Path) -> None:
     for cell in _cells(path):
         if cell["cell_type"] == "code":
@@ -70,3 +73,17 @@ def test_intervals_notebook_runs_on_synthetic_data() -> None:
     assert years == sorted(years)
     assert years[0] > bundle.features.release_years[1]
     assert bundle.level == pytest.approx(bundle.level_history[-1].next_level)
+
+
+def test_decisions_notebook_runs_on_synthetic_data() -> None:
+    namespace = _run(DECISIONS)
+    assert namespace["SOURCE"] == "synthetic"
+    assert set(namespace["comparison"].index) == {"gaussian", "student_t"}
+    student_t = namespace["fits"]["student_t"]
+    assert 1.5 <= student_t.df_ <= 200.0
+    simulation = namespace["simulation"]
+    assert simulation.n_replications == namespace["N_REPLICATIONS"]
+    assert (simulation.sequential_summary()["within_bound"] == 1.0).all()
+    summary = namespace["decisions"].summary()
+    rules = set(summary.index.get_level_values("rule"))
+    assert rules == {"point", "point_markup", *namespace["DISTRIBUTIONS"]}

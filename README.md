@@ -271,7 +271,11 @@ pipeline end to end, from the folds to a forecast for a planned release.
 interval methods on the folds, checks their coverage by group and across the
 range of the forecast, scores the predictive distributions, runs adaptive
 conformal inference year by year and updates the level of a serving bundle.
-All three fall back to the synthetic generator when the extract is absent.
+[`notebooks/04_decisions.ipynb`](notebooks/04_decisions.ipynb) compares the
+tails of the Gaussian and Student-t predictive distributions, runs the
+coverage simulation of the conformal methods and scores the predictive
+distributions by the newsvendor cost of the production quantities they set.
+All four fall back to the synthetic generator when the extract is absent.
 
 ```bash
 make check   # ruff check, ruff format --check and pytest
@@ -290,7 +294,7 @@ bundle inside it and queries the service.
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
-|-- notebooks/                 original notebook, EDA, modelling and interval walkthroughs
+|-- notebooks/                 original notebook, EDA, modelling, interval and decision walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
 |   |-- cli.py                 command-line entry point
