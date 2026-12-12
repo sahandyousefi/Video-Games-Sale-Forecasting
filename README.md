@@ -5,10 +5,11 @@
 This repository forecasts the lifetime global unit sales of a video game
 release from information available before launch, using the VGChartz 2024
 extract published on Kaggle. Models are selected and scored on release years
-they have not seen, forecasts carry conformal prediction intervals, and the
-selected model is served over HTTP with input and prediction drift
-monitoring. The code is a tested Python package, `vgsales`, with a
-command-line interface. The methods are specified in
+they have not seen, forecasts carry conformal prediction intervals and full
+predictive distributions that are scored by the cost of the production
+decisions they support, and the selected model is served over HTTP with
+input and prediction drift monitoring. The code is a tested Python package,
+`vgsales`, with a command-line interface. The methods are specified in
 [`docs/methodology.md`](docs/methodology.md) and the served model is
 described in [`docs/model_card.md`](docs/model_card.md).
 
@@ -68,7 +69,9 @@ excluded by construction and covered by tests.
 | Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment; champion and challenger compared on the holdout by a paired bootstrap over titles; seed stability, feature group ablation and monotonicity checks | Wilcoxon (1945); Holm (1979); Efron and Tibshirani (1993) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
 | Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals, and across the range of the forecast with a chi-square test; interval score | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007) |
-| Predictive distributions | Gaussian distribution of log sales with a fitted scale calibrated on recent years; LightGBM quantile regression on a grid of levels; CRPS and PIT histograms with uniformity tests | Harvey (1976); Gneiting and Raftery (2007) |
+| Predictive distributions | Gaussian and Student-t distributions of log sales with a fitted scale, the Student-t degrees of freedom estimated by maximum likelihood on recent years; quantile grids from LightGBM and from a multi-quantile entity-embedding network with non-crossing outputs; CRPS in closed form and on the grid, PIT histograms with uniformity tests | Harvey (1976); Lange et al. (1989); Koenker and Bassett (1978); Gneiting and Raftery (2007); Jordan et al. (2019) |
+| Decision costs | Production quantities at the critical fractile of each predictive distribution, scored by the realized newsvendor cost on the folds against the point forecast with and without a one-sided conformal markup | Arrow et al. (1951); Gneiting (2011) |
+| Coverage simulation | Monte Carlo coverage of split, Mondrian, normalized and adaptive conformal intervals on data with a known generating process, against the finite-sample expectation $k / (n + 1)$, with and without a shift of the residual scale | Vovk (2012); Gibbs and Candès (2021) |
 | Slate forecasts | Monte Carlo distribution of the total units of the releases of one year, with a year effect shared by those releases whose variance is a moment estimate from out-of-sample residuals | Searle et al. (1992) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
@@ -113,6 +116,8 @@ Source: `vgsales bundle --model <name>`, written to
 | Spread of fold scores and holdout forecasts across random seeds | `vgsales seeds` | `reports/seed_stability.md` |
 | Interval methods and predictive distributions on the folds, coverage across the range of the forecast, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
 | Totals of the releases of each validation year, with and without a shared year effect | `vgsales slate` | `reports/slate_forecasts.md` |
+| Newsvendor costs of quantities set at critical fractiles by the predictive distributions | `vgsales decisions` | `reports/decision_costs.md` |
+| Finite-sample coverage of the conformal methods on simulated data | `vgsales simulate` | `reports/simulation/coverage_simulation.md` |
 | Working level of a saved bundle updated from the sales of later release years | `vgsales bundle --update-level` | `reports/bundle_levels_<name>.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
@@ -178,34 +183,41 @@ vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against mod
 vgsales seeds --tuned                            # spread of scores across seeds
 vgsales intervals                                # interval methods, distributions, adaptive conformal
 vgsales slate                                    # slate totals with a shared year effect
+vgsales decisions                                # newsvendor costs at critical fractiles
 vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
 vgsales explain --holdout                        # SHAP and permutation importance
 vgsales series                                   # monthly segment forecasters
 vgsales drift                                    # drift of the holdout years
+vgsales simulate                                 # coverage simulation, reads no extract
 ```
 
 The forecast combinations evaluated with the other models are set in the
-`combination` section, and the interval methods, the number of levels of
-the quantile grid and the step sizes of adaptive conformal inference in the
-`intervals` section. Cross-validation scores of tuned models are
-optimistic, because the folds that select the parameters are the folds that
-score them; the holdout score is not. Every command also runs on the synthetic generator with
-`--synthetic N_TITLES`. Such runs print their scores, labelled as synthetic,
-and write reports only to an explicit `--report-dir`:
+`combination` section, and the interval methods, the number of levels of the
+quantile grid and the step sizes of adaptive conformal inference in the
+`intervals` section. The `decisions` section sets the distributions and the
+costs of the decision evaluation, and the `simulation` section the
+generating process and the number of replications of the coverage
+simulation. Cross-validation scores of tuned models are optimistic, because
+the folds that select the parameters are the folds that score them; the
+holdout score is not. Every command also runs on the synthetic generator
+with `--synthetic N_TITLES`. Such runs print their scores, labelled as
+synthetic, and write reports only to an explicit `--report-dir`:
 
 ```bash
 vgsales evaluate --synthetic 3000 --models global_median group_median ridge
 ```
 
-`make reproduce` runs the steps above except the search, in this order, and
-ends with `vgsales index`, which writes `reports/index.md`: every report in
-pipeline order with its data source, package version, creation time and the
-SHA-256 fingerprints of the extract, of the configuration and of the
-environment it was computed from. The index flags a directory whose reports
-come from more than one extract, configuration or environment. It needs all extras (`make install-all`). `MODEL` and `CHAMPION` choose the
-selected model and the model it is compared with, `TUNED=--tuned` applies
-saved parameters, and `SYNTHETIC=N_TITLES` runs the pipeline on the
-generator, with models saved under a `synthetic_` prefix:
+`make reproduce` runs the steps above except the search and the simulation,
+in this order, and ends with `vgsales index`, which writes
+`reports/index.md`: every report in pipeline order with its data source,
+package version, creation time and the SHA-256 fingerprints of the extract,
+of the configuration and of the environment it was computed from. The index
+flags a directory whose reports come from more than one extract,
+configuration or environment. It needs all extras (`make install-all`).
+`MODEL` and `CHAMPION` choose the selected model and the model it is
+compared with, `TUNED=--tuned` applies saved parameters, and
+`SYNTHETIC=N_TITLES` runs the pipeline on the generator, with models saved
+under a `synthetic_` prefix:
 
 ```bash
 make reproduce MODEL=lightgbm TUNED=--tuned
@@ -330,12 +342,20 @@ adaptive conformal inference controls the miscoverage averaged over years,
 not the coverage of a given year, and an updated bundle reacts to a shift
 only after a year of observed sales. Slate totals assume Gaussian errors on
 the log scale and a year effect as the only dependence between releases.
-Section 13 of the methodology discusses each point.
+The Student-t distribution allows heavy tails but, like the Gaussian, is
+symmetric on the log scale. The decision evaluation uses linear costs that
+are the same for every release, and recorded sales stand in for demand,
+which a stock-out would cap. The coverage simulation checks the
+implementations on one generating process, not the market. Section 13 of
+the methodology discusses each point.
 
 ## References
 
 Akiba, T., Sano, S., Yanase, T., Ohta, T., and Koyama, M. (2019). Optuna: A
 next-generation hyperparameter optimization framework. KDD 2019.
+
+Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
+policy. Econometrica, 19(3), 250-272.
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -360,6 +380,9 @@ Chapman and Hall.
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. NeurIPS 2021.
 
+Gneiting, T. (2011). Quantiles as optimal point forecasts. International
+Journal of Forecasting, 27(2), 197-207.
+
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
@@ -376,12 +399,19 @@ Scandinavian Journal of Statistics, 6(2), 65-70.
 Hyndman, R. J. and Koehler, A. B. (2006). Another look at measures of forecast
 accuracy. International Journal of Forecasting, 22(4), 679-688.
 
+Jordan, A., Krüger, F., and Lerch, S. (2019). Evaluating probabilistic
+forecasts with scoringRules. Journal of Statistical Software, 90(12), 1-37.
+
 Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., and Liu,
 T.-Y. (2017). LightGBM: A highly efficient gradient boosting decision tree.
 NeurIPS 2017.
 
 Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 46(1), 33-50.
+
+Lange, K. L., Little, R. J. A., and Taylor, J. M. G. (1989). Robust
+statistical modeling using the t distribution. Journal of the American
+Statistical Association, 84(408), 881-896.
 
 Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
@@ -401,6 +431,9 @@ Components. Wiley.
 
 Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
 Conformal prediction under covariate shift. NeurIPS 2019.
+
+Vovk, V. (2012). Conditional validity of inductive conformal predictors.
+Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.

@@ -1,9 +1,9 @@
 # Methodology
 
 This document describes the forecasting task, the validation design, the
-models, the uncertainty, explanation and monitoring methods, and the controls
-on the stability and provenance of results implemented in the `vgsales`
-package. Module paths refer to `src/vgsales/`. Default values
+models, the uncertainty, decision, explanation and monitoring methods, and
+the controls on the stability and provenance of results implemented in the
+`vgsales` package. Module paths refer to `src/vgsales/`. Default values
 are those of `configs/default.yaml`.
 
 ## 1. Problem statement
@@ -305,7 +305,8 @@ the embeddings, and a learning rate reduced on plateaus of the validation
 loss. The number of epochs is selected by early stopping on the inner
 temporal fold, and the refit replays the learning-rate schedule of the
 selected epochs. Shuffling and dropout draw from seeded generators, so runs
-on the same data and hardware are reproducible.
+on the same data and hardware are reproducible. Section 9.15 extends the
+network to a grid of conditional quantiles.
 
 ### 6.5 Retransformation to units
 
@@ -895,7 +896,8 @@ section 9.8 on the log scale (`crps_log`) and by its continuous PIT
 $u_i = \Phi((z_i - \hat\mu_i)/\hat\sigma_i)$ on ten equal bins, with the
 one-sample Kolmogorov-Smirnov test of uniformity. A U-shaped histogram
 indicates distributions that are too narrow, a hump distributions that are
-too wide, and a slope a biased centre.
+too wide, and a slope a biased centre. Section 9.14 replaces the normal by a
+Student-t distribution with estimated degrees of freedom.
 
 ### 9.10 Quantile regression on a grid
 
@@ -904,11 +906,12 @@ each level $\tau_k = k/(K + 1)$, $k = 1, \dots, K$, with $K$ =
 `intervals.n_levels` (19), and rearranges the $K$ quantiles of each row as
 in section 9.1. The grid contains the median and the bounds of the central
 interval when $(K + 1)\alpha/2$ is an integer and $K$ is odd, which is
-checked when the method is built. The quantile grid and the Gaussian
-distribution are both scored by $\mathrm{CRPS}_K$ on this grid (section
-9.8), the Gaussian through its quantiles $\hat\mu_i + \hat\sigma_i
-\Phi^{-1}(\tau_k)$, so that a nonparametric and a parametric distribution
-are compared at the same levels, on the log scale and in units, with
+checked when the method is built. The quantile grid and the parametric
+distributions of sections 9.9 and 9.14 are all scored by
+$\mathrm{CRPS}_K$ on this grid (section 9.8), the Gaussian through its
+quantiles $\hat\mu_i + \hat\sigma_i \Phi^{-1}(\tau_k)$ and the Student-t
+through $\hat\mu_i + \hat\sigma_i F_{\hat\nu}^{-1}(\tau_k)$, so that
+nonparametric and parametric distributions are compared at the same levels, on the log scale and in units, with
 quantiles below zero sales raised to zero. The PIT is binned between
 consecutive grid quantiles into $K + 1$ bins of expected share $1/(K + 1)$
 and tested with Pearson's chi-square statistic with $K$ degrees of freedom.
@@ -1063,6 +1066,215 @@ total to the median forecast. The per-slate interval scores of the two
 forecasts are compared with the paired Wilcoxon signed-rank test. There is
 one slate per validation year, so coverage over five slates is a coarse
 check, and the test has the resolution discussed in section 7.3.
+
+### 9.14 Student-t predictive distribution
+
+The tail ratio of section 9.9 and the outer bins of the PIT detect
+standardized residuals with heavier tails than the normal. Unit sales keep a
+heavy right tail after the log transform, and the root mean square estimate
+of $\hat c$ is then inflated by the few largest residuals: the Gaussian
+distribution is too wide near its centre and still too narrow in its tails.
+`models.student_t` keeps the point model, the scale model and the
+standardized calibration residuals $e_i$ of section 9.9 and replaces the
+normal by a location-scale Student-t distribution,
+
+$$
+z \mid x = \hat\mu(x) + \hat c\, \hat s(x)\, T_\nu, \qquad T_\nu \sim t_\nu,
+$$
+
+with the factor and the degrees of freedom estimated jointly by maximum
+likelihood on the calibration years, the location held at zero (Lange et
+al., 1989),
+
+$$
+(\hat c, \hat\nu) = \arg\max_{c > 0,\; \nu \in [\nu_{\min}, \nu_{\max}]}
+\sum_{i \in \mathcal{D}_2} \left[\log f_\nu(e_i / c) - \log c\right],
+$$
+
+where $f_\nu$ and $F_\nu$ are the density and the distribution function of
+the standard t. The lower bound $\nu_{\min} = 1.5$ keeps the mean and the
+CRPS finite, and the upper bound $\nu_{\max} = 200$ stands for the Gaussian
+limit, which the estimate reaches when the residuals show no excess
+kurtosis. The likelihood is maximized by L-BFGS-B from $\nu = 10$ and the
+root mean square of the $e_i$. The factor is not the standard deviation of
+the distribution, which is $\hat c\, \hat s(x) \sqrt{\nu / (\nu - 2)}$ for
+$\nu > 2$. The central interval is
+$\hat\mu(x) \pm t_{\hat\nu, 1-\alpha/2}\, \hat c\, \hat s(x)$ and, like the
+Gaussian interval, has no finite-sample guarantee. With
+$\hat\sigma(x) = \hat c\, \hat s(x)$, the CRPS has the closed form (Jordan
+et al., 2019)
+
+$$
+\mathrm{CRPS} = \sigma \left\{ \omega\left[2F_\nu(\omega) - 1\right]
++ 2 f_\nu(\omega)\, \frac{\nu + \omega^2}{\nu - 1}
+- \frac{2\sqrt{\nu}\, B\left(\frac{1}{2}, \nu - \frac{1}{2}\right)}
+{(\nu - 1)\, B\left(\frac{1}{2}, \frac{\nu}{2}\right)^2} \right\},
+\qquad \omega = \frac{z - \mu}{\sigma},
+$$
+
+with $B$ the beta function, and the continuous PIT is
+$u_i = F_{\hat\nu}((z_i - \hat\mu_i) / \hat\sigma_i)$. `vgsales intervals`
+scores the method like the Gaussian distribution, by the closed-form CRPS,
+the continuous PIT and $\mathrm{CRPS}_K$ on the grid of section 9.10, and
+reports for every fold the degrees of freedom and the tail ratio, here the
+conformal quantile of the $|e_i|$ divided by $t_{\hat\nu, 1-\alpha/2}\,
+\hat c$. The estimate of $\nu$ rests on the largest of the few hundred
+residuals of a calibration set and is imprecise. Both parametric
+distributions are symmetric on the log scale.
+
+### 9.15 Quantile grid from the entity-embedding network
+
+The quantile grid of section 9.10 fits $K$ boosters that share nothing.
+`models.neural.quantile` feeds the embeddings and hidden layers of the
+network of section 6.4 into an output layer $a(x) \in \mathbb{R}^K$ with
+one unit per level of the same grid, and trains the network on the pinball
+loss averaged over the grid,
+
+$$
+\mathcal{L}(\theta) = \frac{1}{nK} \sum_{i=1}^{n} \sum_{k=1}^{K}
+\rho_{\tau_k}\left(z_i - \hat q_k(x_i)\right),
+$$
+
+the quantile regression loss of Koenker and Bassett (1978) for all levels
+at once and, up to the factor 2, the $\mathrm{CRPS}_K$ of section 9.8 on
+the log scale. The quantiles increase by construction,
+
+$$
+\hat q_1(x) = a_1(x), \qquad
+\hat q_k(x) = \hat q_{k-1}(x) + \operatorname{softplus}\left(a_k(x)\right),
+\quad k = 2, \dots, K,
+$$
+
+so that no rearrangement is needed. The biases of the output layer start at
+the empirical quantiles of the training target, with
+$\operatorname{softplus}^{-1}(d) = \log(e^d - 1)$ applied to their
+increments, so that training starts from the unconditional distribution.
+The number of epochs is selected by early stopping on the pinball loss of
+the inner temporal fold, and the network is refitted on all training rows
+as in section 6.4. The method is registered as `mlp_quantile_grid` (dl
+extras), reads the median and the central interval from the grid, is scored
+like the LightGBM grid and can set the quantities of section 9.17.
+
+### 9.16 Finite-sample coverage by simulation
+
+Coverage measured on release years mixes departures of an implementation
+from its method with departures of the data from exchangeability.
+`evaluation.simulation` separates the two by Monte Carlo on data whose
+generating process is known. Each replication of the static design draws a
+proper training set, a calibration set that holds the latest
+`intervals.calibration_years` release years, and a test set from
+
+$$
+z = 1 + 0.8 x_1 - 0.4 x_2 + \sigma_g e^{h x_2} \varepsilon,
+$$
+
+with $x_1, x_2 \sim N(0, 1)$, a group $g$ drawn with probability $\pi_g$
+and residual scale $\sigma_g$, heteroscedasticity $h$ and Student-t noise
+$\varepsilon$ with $\nu$ degrees of freedom scaled to unit variance. The
+`simulation` section sets three groups with $\sigma_g$ = 0.5, 1 and 2 and
+$\pi_g$ = 0.5, 0.3 and 0.2, $h = 0.3$, $\nu = 5$, and 500 training, 400
+calibration and 1,000 test rows. Split, Mondrian (by group) and normalized
+conformal intervals are fitted around a least-squares point model on $x_1$,
+$x_2$ and the group indicators, with the estimators of `models` and the
+settings of the `intervals` section; the linear scale model of the
+normalized method cannot represent the exponential scale exactly. The test
+rows are scored as drawn (`exchangeable`) and with their residual scale
+multiplied by $\lambda$ = `simulation.shift` (1.5) (`scale_shift`), which
+breaks exchangeability between the calibration and the test rows and leaves
+the point model unchanged.
+
+For $n$ exchangeable calibration rows with continuous scores, the coverage
+$C$ of the split conformal interval conditional on the calibration set
+follows $\mathrm{Beta}(k, n + 1 - k)$ with
+$k = \lceil (n + 1)(1 - \alpha) \rceil$ (Vovk, 2012), so that
+$E[C] = k / (n + 1)$, which lies in
+$[1 - \alpha, 1 - \alpha + 1 / (n + 1))$. The coverage $\hat C$ measured on
+$m$ test rows is binomial given the calibration set, and across
+replications
+
+$$
+\operatorname{Var}(\hat C) = \operatorname{Var}(C)
++ \frac{E[C (1 - C)]}{m}, \qquad
+\operatorname{Var}(C) = \frac{a b}{(a + b)^2 (a + b + 1)}, \qquad
+E[C (1 - C)] = \frac{a b}{(a + b)(a + b + 1)},
+$$
+
+with $a = k$ and $b = n + 1 - k$. The same holds for the normalized method,
+whose scale model is fitted without the calibration rows, and within each
+Mondrian group that receives its own quantile, with $n_g$ in place of $n$.
+The simulation reports the mean coverage over replications with its Monte
+Carlo interval next to $k / (n + 1)$, and the spread across replications
+next to its theoretical value.
+
+The sequential design checks adaptive conformal inference (section 9.11)
+over `simulation.n_steps` (20) release years of `simulation.n_per_year`
+(100) rows, whose absolute residuals are $\sigma_t |\varepsilon|$. The
+calibration set of year $t$ holds the residuals of the
+`intervals.calibration_years` years before it. Under `exchangeable` the
+scale is constant; under `scale_shift` it grows by the factor
+$d$ = `simulation.drift` (1.05) per year, so the calibration residuals lag
+behind the forecast year. Split conformal intervals and adaptive intervals
+with the step sizes of `intervals.adaptive_gammas` run on the same
+residuals. The bound of section 9.11 holds for every sequence, so the share
+of replications within it must be one; it is reported as a check of the
+implementation, next to the mean coverage and the root mean square
+deviation of the yearly coverage. `vgsales simulate` runs both designs with
+`simulation.n_replications` (500) replications and reads no extract.
+
+### 9.17 Decision costs of predictive distributions
+
+Proper scores rank predictive distributions over all levels at once. A
+production run, an initial shipment or a marketing budget is set at one
+quantity $q$, and what matters is its cost once the sales $y$ are known.
+With a cost $c_u$ per unit of unmet demand and $c_o$ per unit produced and
+not sold, the realized newsvendor cost is
+
+$$
+C(q, y) = c_u (y - q)^+ + c_o (q - y)^+
+= (c_u + c_o)\, \rho_\tau(y - q), \qquad
+\tau = \frac{c_u}{c_u + c_o},
+$$
+
+and its expectation under a predictive distribution $F$ of $y$ is
+minimized by the quantile of $F$ at the critical fractile $\tau$ (Arrow et
+al., 1951). The mean cost of a quantity rule is therefore a scaled quantile
+score at level $\tau$, a consistent scoring function for the
+$\tau$-quantile (Gneiting, 2011). Since $z$ increases with $y$, the
+$\tau$-quantile of $y$ is $e^{Q_z(\tau \mid x)} - 1$, with $Q_z$ the
+quantile function of the predictive distribution of $z$.
+
+`evaluation.decisions` sets one quantity per validation release, fractile
+and rule on every expanding-window fold:
+
+- each distribution in `decisions.methods` (`gaussian`, `student_t`,
+  `quantile_grid` or `mlp_quantile_grid`) orders
+  $e^{Q_z(\tau \mid x)} - 1$. Between the levels of a grid the quantile is
+  interpolated linearly on the log scale, and outside them it is held at
+  the outermost level;
+- `point` orders the point forecast $e^{\hat\mu(x)} - 1$ of
+  `intervals.point_model`, fitted on all training years, whatever the
+  costs;
+- `point_markup` orders $e^{\hat\mu(x) + m_\tau} - 1$, with $m_\tau$ the
+  $\lceil (n + 1)\tau \rceil$-th smallest signed residual
+  $z_i - \hat\mu_1(x_i)$ of the $n$ calibration rows of the latest
+  `intervals.calibration_years`, and $\hat\mu_1$ the point model fitted on
+  the earlier training years. It is a one-sided split conformal quantile: a
+  margin of constant log width that depends on the costs but not on the
+  release.
+
+Quantities below zero are raised to zero. The costs are
+`decisions.underage_costs` (1, 3 and 9, the fractiles 0.5, 0.75 and 0.9)
+and `decisions.overage_cost` (1), per million units. `vgsales decisions`
+reports for every fractile and rule the mean cost per release, pooled over
+the validation releases and averaged over the folds, the cost relative to
+`point`, the in-stock rate, which is the share of releases with $q \ge y$
+and equals $\tau$ in expectation for a calibrated distribution, and the
+ratio of the total quantity to the total demand. The fold mean costs of
+every rule are compared with those of `point` by the signed-rank test of
+section 7.3. The comparison with `point` measures the value of using the
+costs at all, and the comparison with `point_markup` the value of a
+release-specific spread. The costs inherit the heavy tail of unit sales, so
+a few large releases account for much of the pooled cost of every rule.
 
 ## 10. Explanations
 
@@ -1266,8 +1478,11 @@ that lists them.
    (section 9.7) adapt the width to the release, but their guarantee
    remains marginal. The Gaussian distribution (section 9.9) assumes a
    symmetric, light-tailed error on the log scale, which the tail ratio and
-   the continuous PIT check, and the quantile grid (section 9.10) describes
-   the distribution at $K$ levels only, at a cost linear in $K$.
+   the continuous PIT check. The Student-t distribution (section 9.14)
+   relaxes the tails but keeps the symmetry, and its degrees of freedom are
+   imprecise with the residuals of two calibration years. The quantile
+   grids (sections 9.10 and 9.15) describe the distribution at $K$ levels
+   only, at a cost linear in $K$ for the boosting grid.
 9. Randomness of the fit. The seed check of section 7.7 varies only the
    randomness inside the fit; differences between models are also subject to
    the choice of folds and to sampling variation of the releases, which it
@@ -1292,6 +1507,17 @@ that lists them.
     over the updated years and is loose over the few years between two
     rebuilds of a bundle. Coverage across the range of the forecast
     (section 9.12) is checked on the folds, not after an update.
+14. Decision costs. The newsvendor cost of section 9.17 is linear in the
+    shortfall and the excess, with the same costs for every release, and
+    ignores reorders after launch, salvage values and the difference between
+    physical and digital sales. Recorded sales stand in for demand, although
+    a stock-out limits sales to the quantity shipped, and quantities are
+    scored at the configured fractiles only.
+15. Simulation. The coverage simulation of section 9.16 checks the
+    implementations on one generating process with independent rows.
+    Agreement with the finite-sample theory there says nothing about how far
+    real release years depart from exchangeability, which only the
+    evaluation on release years measures.
 
 ## 14. Results
 
@@ -1307,8 +1533,9 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and quantile-grid distributions, adaptive conformal coverage by year and coverage across the range of the forecast | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and Student-t distributions, LightGBM and network quantile grids, adaptive conformal coverage by year and coverage across the range of the forecast | `vgsales intervals` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
+| Newsvendor costs of quantities set at critical fractiles | `vgsales decisions` | `reports/decision_costs.md` |
 | Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
@@ -1319,7 +1546,10 @@ Results to be filled from a full run on the VGChartz extract:
 version, creation time and fingerprints (section 12.3). Level updates of a
 bundle (`vgsales bundle --update-level`, `reports/bundle_levels_<name>.md`)
 are not part of it, since they need sales of release years after those of
-the extract the bundle was fitted on. The test suite and
+the extract the bundle was fitted on. Neither is the coverage simulation of
+section 9.16 (`vgsales simulate`), which reads no extract and writes
+`coverage_simulation.md` to the `simulation` subdirectory of the report
+directory. The test suite and
 the examples in `reports/examples/` use the synthetic generator, whose
 numbers carry no information about the market.
 
@@ -1329,6 +1559,9 @@ Akiba, T., Sano, S., Yanase, T., Ohta, T., and Koyama, M. (2019). Optuna: A
 next-generation hyperparameter optimization framework. Proceedings of the
 25th ACM SIGKDD International Conference on Knowledge Discovery and Data
 Mining.
+
+Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
+policy. Econometrica, 19(3), 250-272.
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -1387,6 +1620,9 @@ prediction models simultaneously. Journal of Machine Learning Research,
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. Advances in Neural Information Processing Systems 34.
 
+Gneiting, T. (2011). Quantiles as optimal point forecasts. International
+Journal of Forecasting, 27(2), 197-207.
+
 Gneiting, T., Balabdaoui, F., and Raftery, A. E. (2007). Probabilistic
 forecasts, calibration and sharpness. Journal of the Royal Statistical
 Society: Series B, 69(2), 243-268.
@@ -1432,6 +1668,9 @@ accuracy. International Journal of Forecasting, 22(4), 679-688.
 Hyndman, R. J., Koehler, A. B., Ord, J. K., and Snyder, R. D. (2008).
 Forecasting with Exponential Smoothing: The State Space Approach. Springer.
 
+Jordan, A., Krüger, F., and Lerch, S. (2019). Evaluating probabilistic
+forecasts with scoringRules. Journal of Statistical Software, 90(12), 1-37.
+
 Kish, L. (1965). Survey Sampling. Wiley.
 
 Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., and Liu,
@@ -1447,6 +1686,10 @@ Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 Laio, F. and Tamea, S. (2007). Verification tools for probabilistic forecasts
 of continuous hydrological variables. Hydrology and Earth System Sciences,
 11(4), 1267-1277.
+
+Lange, K. L., Little, R. J. A., and Taylor, J. M. G. (1989). Robust
+statistical modeling using the t distribution. Journal of the American
+Statistical Association, 84(408), 881-896.
 
 Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
@@ -1499,6 +1742,9 @@ analysis and review. International Journal of Forecasting, 16(4), 437-450.
 Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
 Conformal prediction under covariate shift. Advances in Neural Information
 Processing Systems 32.
+
+Vovk, V. (2012). Conditional validity of inductive conformal predictors.
+Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.

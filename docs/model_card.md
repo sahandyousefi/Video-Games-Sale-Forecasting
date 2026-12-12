@@ -6,7 +6,9 @@ describes the model served by `vgsales serve`, that is the bundle written by
 specified in `docs/methodology.md`; section numbers below refer to that
 document. Quantitative results are left as placeholders until the pipeline
 is run on the VGChartz extract, because numbers from the synthetic generator
-carry no information about the market.
+carry no information about the market. The coverage simulation of section
+7.12 is the exception: it checks the interval methods on simulated data with
+a known generating process, reads no extract, and its results are reported.
 
 ## 1. Model details
 
@@ -18,7 +20,7 @@ carry no information about the market.
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
 | Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods and the Gaussian and quantile-grid distributions are evaluated on the development years but not served |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian and Student-t distributions and the LightGBM and network quantile grids are evaluated on the development years but not served |
 | Interval level | The nominal $\alpha$ until the bundle is updated; `vgsales bundle --update-level` then moves the working level by the adaptive conformal rule of Gibbs and Candès (2021) from the uncensored releases of each later release year, with step size `intervals.bundle_gamma` (0.25), and recomputes the quantiles at that level (section 12.1) |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, the release dates of the title on other consoles, and the earlier entries of its franchise as inferred from the title; features as in section 5 |
 | Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the working level with the history of its updates, the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, SHA-256 fingerprints of the extract and the configuration, and the Python and library versions of the fit with their fingerprint (section 12.3) |
@@ -51,6 +53,10 @@ difference lies below zero.
   interval that accounts for the market conditions they share
   (`vgsales slate`, section 9.13), rather than summing the intervals of
   individual releases.
+- Setting a production quantity or an initial shipment at the critical
+  fractile of a predictive distribution, given the relative cost of unmet
+  demand and of unsold units, with the rule chosen by its realized cost on
+  the folds (`vgsales decisions`, section 9.17).
 
 ### 2.2 Primary users
 
@@ -100,11 +106,13 @@ recorded for every row and used to split the evaluation.
 | Mean width, interval score $S_\alpha$ | both | Sharpness and a proper score of the interval (Gneiting and Raftery, 2007) |
 | $\mathrm{CRPS}_3$ | both | Proper score of the lower bound, median and upper bound together, equal to the weighted interval score of Bracher et al. (2021) with one interval (section 9.8) |
 | PIT histogram, chi-square test | quantile bins | Calibration of the median and of both bounds; separates a biased median from an interval of the wrong width (section 9.8) |
-| CRPS in closed form, continuous PIT with the Kolmogorov-Smirnov test | $\log(1 + y)$ | Score and calibration of the Gaussian predictive distribution (section 9.9) |
-| $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the quantile-grid and Gaussian distributions at the same $K$ levels (section 9.10) |
+| CRPS in closed form, continuous PIT with the Kolmogorov-Smirnov test | $\log(1 + y)$ | Score and calibration of the Gaussian and Student-t predictive distributions (sections 9.9 and 9.14), with the tail ratio and the degrees of freedom of each fold |
+| $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the LightGBM and network quantile grids with the parametric distributions at the same $K$ levels (sections 9.10 and 9.15) |
 | Mean yearly coverage, deviation from $\alpha$ and its bound | interval | Long-run calibration of adaptive (Gibbs and Candès, 2021) and split conformal intervals over consecutive years (section 9.11), and of the updated levels of the served bundle (section 12.1) |
 | Coverage by bin of the point forecast, chi-square test of equal coverage | interval | Calibration across the range of predicted sales, where a residual scale that depends on the size of the release shows (section 9.12) |
 | Coverage, interval score, CRPS and PIT of slate totals | $\log(1 + S)$ | Calibration of the total of the releases of one year, with and without the shared year effect (section 9.13) |
+| Newsvendor cost, in-stock rate, quantity ratio | millions of units | Cost of production quantities set at critical fractiles by each predictive distribution, against the point forecast with and without a conformal markup (section 9.17) |
+| Simulated coverage against $k / (n + 1)$ and its spread | interval | Check of the conformal implementations on data with a known generating process, with and without a shift of the residual scale (section 9.16) |
 
 Variation is reported as the fold mean and standard deviation, the pooled
 value over all out-of-fold rows, Holm-adjusted paired Wilcoxon tests of
@@ -118,9 +126,12 @@ from a paired bootstrap over title groups (section 7.4). The seed check
 the boosting models; a difference between two models below it is within the
 seed noise.
 
-The task has no decision threshold. Users who act on a threshold, for
-example a minimum expected volume, should evaluate the forecast at that
-threshold on the holdout before relying on it.
+The forecast has no decision threshold of its own. Production quantities
+are scored by `vgsales decisions` at the cost ratios of
+`decisions.underage_costs` and `decisions.overage_cost`; users whose costs
+differ should rerun it with their own before relying on a rule. Users who
+act on another threshold, for example a minimum expected volume, should
+evaluate the forecast at that threshold on the holdout first.
 
 ## 5. Evaluation data
 
@@ -180,9 +191,10 @@ also lists the holdout coverage by release year.
 Coverage of each interval method by release year, genre and console
 generation on the cross-validation folds, with Wilson intervals and a
 reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram of
-each method, the CRPS and PIT of the Gaussian and quantile-grid
-distributions and, for normalized intervals, the spread of the predicted
-scale. The same report compares adaptive and split conformal intervals year
+each method, the CRPS and PIT of the Gaussian and Student-t distributions
+and of the quantile grids, the tail ratio of the parametric distributions
+and the degrees of freedom of the Student-t fit, and, for normalized
+intervals, the spread of the predicted scale. The same report compares adaptive and split conformal intervals year
 by year over the last `intervals.adaptive_years` (10) development years, and
 reports the coverage and interval score of every method by bin of its point
 forecast with a chi-square test of equal coverage across the bins.
@@ -264,6 +276,49 @@ scores. Source: `vgsales slate`, `reports/slate_forecasts.md`.
 Source: `vgsales bundle --update-level`, `reports/bundle_levels_<name>.md`,
 and `/health` of the service.
 
+### 7.11 Decision costs
+
+| Fractile | Rule | Cost per release | Relative to point | In-stock rate | Quantity ratio |
+|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | |
+
+Quantities at the fractiles 0.5, 0.75 and 0.9 from the configured
+predictive distributions, the point forecast and the point forecast with a
+conformal markup, with signed-rank tests of the fold mean costs against the
+point forecast. Source: `vgsales decisions`, `reports/decision_costs.md`.
+
+### 7.12 Coverage simulation
+
+Coverage of 90% conformal intervals on simulated data (section 9.16): 500
+replications of 400 calibration rows over two release years and 1,000 test
+rows, Student-t noise with 5 degrees of freedom and three groups of
+residual scale 0.5, 1 and 2, at the default configuration and seed. The
+numbers describe the implementations on a known generating process, not the
+market. Coverage is the mean over replications with its 95% Monte Carlo
+interval; the expected coverage $k / (n + 1)$ and its spread across
+replications apply on exchangeable rows only.
+
+| Test rows | Method | Coverage (95% interval) | Expected | SD | Expected SD |
+|---|---|---|---|---|---|
+| Exchangeable | Split | 0.899 (0.897, 0.900) | 0.900 | 0.017 | 0.018 |
+| Exchangeable | Mondrian | 0.904 (0.902, 0.905) | 0.903 | 0.017 | n/a |
+| Exchangeable | Normalized | 0.901 (0.899, 0.902) | 0.900 | 0.017 | 0.018 |
+| Scale shift 1.5 | Split | 0.815 (0.813, 0.817) | n/a | 0.024 | n/a |
+| Scale shift 1.5 | Mondrian | 0.788 (0.786, 0.790) | n/a | 0.026 | n/a |
+| Scale shift 1.5 | Normalized | 0.796 (0.793, 0.799) | n/a | 0.031 | n/a |
+
+On exchangeable rows the coverage of every method agrees with its expected
+value within Monte Carlo error. Within the groups, split intervals of
+constant width covered 0.987, 0.902 and 0.675 of the rows of the groups of
+scale 0.5, 1 and 2, and Mondrian intervals 0.903, 0.902 and 0.907. A 50%
+increase of the residual scale of the test rows lowered coverage by 8 to 12
+points for every method. In the sequential design, with the residual scale
+growing by 5% per year, split conformal intervals covered 0.881 of the rows
+on average over 20 years and adaptive intervals 0.893, 0.897 and 0.898 with
+step sizes 0.1, 0.25 and 0.5, every replication within the long-run bound.
+Source: `vgsales simulate`, `coverage_simulation.md` in the `simulation`
+subdirectory of the report directory.
+
 ## 8. Ethical considerations
 
 - Data. The rows describe products and companies, not people. The sales
@@ -342,8 +397,24 @@ and `/health` of the service.
     the coverage of the served method falls in the highest or the lowest
     forecast bins, prefer a method whose width depends on the release, such
     as normalized intervals, if its interval score is similar.
+13. Set a production quantity at the critical fractile of the actual costs,
+    not at the point forecast, which ignores them. Prefer the rule with the
+    lowest cost on the folds at that fractile and an in-stock rate close to
+    it. When the Student-t degrees of freedom are small, the Gaussian and
+    Student-t quantiles differ most at fractiles far from 0.5, so the choice
+    between them should follow the comparison at the fractile in use. The
+    costs of a few large releases dominate every rule, and folds are few, so
+    small differences in cost are not evidence.
+14. Read the coverage simulation (section 7.12) as a check of the
+    implementations. It shows the coverage the methods attain when the
+    calibration and forecast years are exchangeable and how much it falls
+    after a change of the residual scale, not the coverage to expect on
+    future release years.
 
 ## References
+
+Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
+policy. Econometrica, 19(3), 250-272.
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -358,9 +429,16 @@ Journal of the American Statistical Association, 78(383), 605-610.
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. Advances in Neural Information Processing Systems 34.
 
+Gneiting, T. (2011). Quantiles as optimal point forecasts. International
+Journal of Forecasting, 27(2), 197-207.
+
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
+
+Lange, K. L., Little, R. J. A., and Taylor, J. M. G. (1989). Robust
+statistical modeling using the t distribution. Journal of the American
+Statistical Association, 84(408), 881-896.
 
 Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
@@ -370,6 +448,9 @@ Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B.,
 Spitzer, E., Raji, I. D., and Gebru, T. (2019). Model cards for model
 reporting. Proceedings of the Conference on Fairness, Accountability, and
 Transparency (FAT* '19), 220-229.
+
+Vovk, V. (2012). Conditional validity of inductive conformal predictors.
+Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.
