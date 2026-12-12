@@ -32,6 +32,10 @@ all methods can be cross-validated on identical folds by
   scale models of ``gaussian``, whose scale factor and degrees of freedom
   are estimated by maximum likelihood on the calibration years
   (:mod:`vgsales.models.student_t`).
+- ``recalibrated``: the distribution named by ``intervals.recalibration_base``
+  with its quantiles read on the grid of ``intervals.n_levels`` levels at the
+  levels given by the empirical quantile function of its PIT values on the
+  calibration years (:mod:`vgsales.models.recalibration`).
 - ``quantile_grid``: LightGBM quantile regression at the ``intervals.n_levels``
   levels :math:`k / (K + 1)`, whose quantiles describe the predictive
   distribution and include the median and the bounds of the interval.
@@ -66,6 +70,7 @@ from vgsales.models.quantile import (
     make_quantile_grid,
     make_quantile_interval,
 )
+from vgsales.models.recalibration import RecalibratedRegressor
 from vgsales.models.registry import make_model, missing_dependency, model_params
 from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.weighted_conformal import (
@@ -81,12 +86,13 @@ INTERVAL_METHODS: Final = (
     "normalized",
     "gaussian",
     "student_t",
+    "recalibrated",
     "quantile_grid",
     "mlp_quantile_grid",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
-SCALE_MODEL_METHODS: Final = ("normalized", "gaussian", "student_t")
+SCALE_MODEL_METHODS: Final = ("normalized", "gaussian", "student_t", "recalibrated")
 POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted", "normalized")
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
@@ -109,6 +115,9 @@ METHOD_SUMMARIES: Final = {
     "the point model, with the scale of the gaussian method and the scale "
     "factor and degrees of freedom estimated by maximum likelihood on the "
     "latest training years",
+    "recalibrated": "parametric predictive distribution of log(1 + sales) with "
+    "its quantiles read at the levels given by the empirical distribution of its "
+    "PIT values on the latest training years, on an equally spaced grid",
     "quantile_grid": "LightGBM quantile regression on an equally spaced grid "
     "of levels, rearranged, with the median and the interval read from the "
     "grid, fitted on all training years",
@@ -249,6 +258,11 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
     if method in POINT_MODEL_METHODS:
         return conformal_interval(
             method, make_model(settings.point_model, config), config
+        )
+    if method == "recalibrated":
+        base = make_interval_model(settings.recalibration_base, config)
+        return RecalibratedRegressor(
+            base, n_levels=settings.n_levels, alpha=settings.alpha
         )
     if method in ("gaussian", "student_t"):
         distribution = GaussianRegressor if method == "gaussian" else StudentTRegressor

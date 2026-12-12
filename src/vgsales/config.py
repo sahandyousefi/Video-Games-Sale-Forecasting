@@ -27,7 +27,15 @@ RETRANSFORMS = ("naive", "smearing")
 BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
 # Interval methods with a full predictive distribution, from which the
 # decision-based evaluation reads quantiles at the critical fractiles.
-DECISION_METHODS = ("gaussian", "student_t", "quantile_grid", "mlp_quantile_grid")
+DECISION_METHODS = (
+    "gaussian",
+    "student_t",
+    "recalibrated",
+    "quantile_grid",
+    "mlp_quantile_grid",
+)
+# Base distributions of the recalibrated interval method.
+RECALIBRATION_BASES = ("gaussian", "student_t")
 # Registered models whose name starts with this prefix combine the forecasts
 # of the models in the combination section.
 COMBINATION_PREFIX = "combination_"
@@ -724,13 +732,17 @@ class IntervalConfig:
     uses the same point model, scale model and settings, with the scale
     model fitted on the log of the floored absolute residuals and its factor
     estimated on the calibration years; the Student-t distribution also
-    estimates its degrees of freedom there. Predictive distributions, of the
-    Gaussian method and of LightGBM quantile regression and the
-    multi-quantile network on a grid, are scored on the grid of
-    ``n_levels`` levels :math:`k / (n + 1)`; the quantile grid must contain
-    the median and the bounds of the interval, which is checked when the
-    method is built. The multi-quantile network uses the ``models.params``
-    of ``mlp``. ``bundle_method``, one of
+    estimates its degrees of freedom there. The recalibrated distribution
+    reads the quantiles of the ``recalibration_base`` distribution, one of
+    :data:`RECALIBRATION_BASES`, at the levels given by the empirical
+    quantile function of its PIT values on the calibration years.
+    Predictive distributions, of the parametric methods and of LightGBM
+    quantile regression, the multi-quantile network and the recalibrated
+    distribution on a grid, are scored on the grid of ``n_levels`` levels
+    :math:`k / (n + 1)`; a grid method must contain the median and the
+    bounds of the interval, which is checked when the method is built. The
+    multi-quantile network uses the ``models.params`` of ``mlp``.
+    ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
     above, and ``bundle_gamma`` the positive step size with which
@@ -768,6 +780,7 @@ class IntervalConfig:
     scale_folds: int | None = 3
     scale_floor: float = 0.05
     n_levels: int = 19
+    recalibration_base: str = "student_t"
     bundle_method: str = "conformal"
     bundle_gamma: float = 0.25
     adaptive_years: int | None = 10
@@ -852,6 +865,11 @@ class IntervalConfig:
         if not 0.0 < floor <= 1.0:
             raise ValueError(f"intervals.scale_floor must lie in (0, 1], got {floor}")
         object.__setattr__(self, "scale_floor", float(floor))
+        if self.recalibration_base not in RECALIBRATION_BASES:
+            raise ValueError(
+                "intervals.recalibration_base must be one of "
+                f"{RECALIBRATION_BASES}, got {self.recalibration_base!r}"
+            )
 
     def _check_weighted(self) -> None:
         categorical = tuple(self.weighted_categorical)

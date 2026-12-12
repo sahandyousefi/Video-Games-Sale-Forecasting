@@ -22,6 +22,7 @@ from vgsales.evaluation.decisions import (
 )
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.gaussian import GaussianRegressor
+from vgsales.models.recalibration import RecalibratedRegressor
 
 
 class OnX(RegressorMixin, BaseEstimator):
@@ -167,3 +168,26 @@ def test_invalid_arguments():
         evaluate_decisions({}, OnX(), X, y, cv)
     with pytest.raises(TypeError, match="no predictive distribution"):
         evaluate_decisions({"ols": OnX()}, OnX(), X, y, cv)
+
+
+def test_recalibrated_distribution_sets_quantities_from_its_grid():
+    X, y = make_frame()
+    cv = ExpandingWindowSplit(n_splits=2, val_years=1, min_train_years=8)
+    base = GaussianRegressor(OnX(), OnX(), alpha=0.1, scale_folds=None)
+    result = evaluate_decisions(
+        {"recalibrated": RecalibratedRegressor(base, n_levels=19)},
+        OnX(),
+        X,
+        y,
+        cv,
+        underage_costs=(1.0, 9.0),
+        overage_cost=1.0,
+    )
+    assert result.rules == (POINT, MARKUP, "recalibrated")
+    rows = result.quantities.loc[result.quantities["rule"] == "recalibrated"]
+    by_fractile = rows.pivot_table(
+        index=rows.index, columns="fractile", values="quantity"
+    )
+    assert (by_fractile[0.9] > by_fractile[0.5]).all()
+    in_stock = result.summary().xs("recalibrated", level="rule")["in_stock"]
+    assert in_stock.loc[0.9] > in_stock.loc[0.5]

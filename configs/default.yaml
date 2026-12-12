@@ -268,9 +268,12 @@ intervals:
   # levels, scored as a predictive distribution; mlp_quantile_grid: an
   # entity-embedding network (dl extras, models.params.mlp) with one output
   # per level of the same grid, increasing by construction and trained on the
-  # pinball loss, scored like quantile_grid; cqr: conformalized quantile
-  # regression. The conformal, gaussian and student_t methods calibrate on
-  # the last calibration_years of each training window.
+  # pinball loss, scored like quantile_grid; recalibrated: the
+  # recalibration_base distribution with its quantiles read at the levels
+  # given by the empirical quantile function of its PIT values on the
+  # calibration years, scored like quantile_grid; cqr: conformalized quantile
+  # regression. The conformal, gaussian, student_t and recalibrated methods
+  # calibrate on the last calibration_years of each training window.
   # The reliability figure shows at most three methods.
   methods: [quantile, conformal, cqr]
   # Keyword arguments of the LightGBM quantile models (gbm extras), one model
@@ -320,12 +323,15 @@ intervals:
   scale_model: ridge
   scale_folds: 3
   scale_floor: 0.05
-  # Predictive distributions (gaussian and quantile_grid) are scored by the
-  # CRPS and the binned PIT on the n_levels quantile levels k / (n_levels + 1).
+  # Predictive distributions (gaussian, student_t, recalibrated and the
+  # quantile grids) are scored by the CRPS and the binned PIT on the n_levels
+  # quantile levels k / (n_levels + 1).
   # quantile_grid fits one LightGBM model with quantile_params per level, and
   # its grid must hold alpha/2, 1/2 and 1 - alpha/2: (n_levels + 1) * alpha / 2
   # must be an integer and n_levels odd (19 for alpha 0.1).
   n_levels: 19
+  # Base distribution of the recalibrated method: gaussian or student_t.
+  recalibration_base: student_t
   # Adaptive conformal inference (Gibbs and Candès, 2021), evaluated by
   # `vgsales intervals` over the last adaptive_years development years, one
   # year per step. For each year, point_model is fitted on the earlier years
@@ -367,9 +373,9 @@ slate:
 
 decisions:
   # Decision-based evaluation of `vgsales decisions`: each predictive
-  # distribution of methods (gaussian, student_t, quantile_grid,
-  # mlp_quantile_grid, built with the intervals settings) sets the quantity
-  # of a release at the critical fractile
+  # distribution of methods (gaussian, student_t, recalibrated,
+  # quantile_grid, mlp_quantile_grid, built with the intervals settings) sets
+  # the quantity of a release at the critical fractile
   # underage_cost / (underage_cost + overage_cost). The quantities are scored
   # on the expanding-window folds by the realized newsvendor cost, per
   # million units, against the point forecast of intervals.point_model and

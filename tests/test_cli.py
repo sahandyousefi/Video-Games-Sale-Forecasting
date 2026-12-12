@@ -870,6 +870,36 @@ def test_intervals_score_the_student_t_distribution(
     assert "| gaussian |" in section and "| student_t |" in section
 
 
+def test_intervals_score_the_recalibrated_distribution(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "recalibrated.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "  recalibration_base: gaussian\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "gaussian", "recalibrated"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "recalibration map by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    method = record["methods"]["recalibrated"]
+    assert method["summary"]["pooled"]["crps_grid_log"] > 0
+    assert len(method["grid_pit"]["levels"]) == 19
+    for fold in method["per_fold"]:
+        assert 0.0 < fold["lower_level"] < fold["upper_level"] < 1.0
+        assert 0.0 <= fold["pit_ks"] <= 1.0
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Recalibration map" in markdown
+    assert "Level of lower bound" in markdown
+    assert "- recalibrated: parametric predictive distribution" in markdown
+    assert "(base distribution: gaussian) (19 levels k / 20)" in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_score_the_quantile_grid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

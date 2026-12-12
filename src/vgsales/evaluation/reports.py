@@ -1653,6 +1653,9 @@ _DIAGNOSTIC_COLUMNS = {
     "scale_factor": ("Scale factor", "{:.3f}"),
     "tail_ratio": ("Tail ratio", "{:.3f}"),
     "degrees_of_freedom": ("Degrees of freedom", "{:.1f}"),
+    "pit_ks": ("PIT KS distance", "{:.3f}"),
+    "lower_level": ("Level of lower bound", "{:.3f}"),
+    "upper_level": ("Level of upper bound", "{:.3f}"),
 }
 
 DIAGNOSTIC_SECTIONS: Final = {
@@ -1704,6 +1707,19 @@ DIAGNOSTIC_SECTIONS: Final = {
         "conformal quantile of the absolute standardized calibration residuals "
         "by the t half-width; near 1 the fitted tails match the residuals at "
         "the nominal level.",
+    ),
+    "recalibrated": (
+        "Recalibration map",
+        "Diagnostics of the recalibrated distributions, with the validation "
+        "rows of each fold as the forecast batch. The scale and tail columns "
+        "describe the base distribution as above. The PIT KS distance is the "
+        "Kolmogorov-Smirnov distance of the PIT values of the calibration "
+        "years under the base distribution from the uniform, which the map "
+        "removes on those years. The levels of the lower and upper bounds are "
+        "the levels of the base distribution at which the bounds of the "
+        "central interval are read; without recalibration they are alpha/2 "
+        "and 1 - alpha/2, and an asymmetric shift indicates a skewed residual "
+        "distribution.",
     ),
 }
 
@@ -1956,9 +1972,13 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f"floored at {settings.get('scale_floor')} times the mean "
                 "absolute residual)"
             )
-        if method in ("quantile_grid", "mlp_quantile_grid") and settings.get(
-            "n_levels"
-        ):
+        if method == "recalibrated" and settings.get("recalibration_base"):
+            summary += f" (base distribution: {settings['recalibration_base']})"
+        if method in (
+            "quantile_grid",
+            "mlp_quantile_grid",
+            "recalibrated",
+        ) and settings.get("n_levels"):
             n_levels = settings["n_levels"]
             summary += f" ({n_levels} levels k / {n_levels + 1})"
         if method == "weighted" and settings.get("point_model"):

@@ -205,7 +205,6 @@ evaluation ranks the quantity rules at three cost ratios; whether one rule
 is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
-- [ ] 18.1b Register recalibration as the interval method `recalibrated` with its base distribution in the `intervals` configuration, report the recalibrated levels of the interval bounds by fold, and make it available to `vgsales decisions`.
 - [ ] 18.2a Add backtests of interval forecasts from market risk: the proportion-of-failures likelihood ratio test of Kupiec (1995), and the test of independence of consecutive misses against a first-order Markov alternative and the joint conditional coverage test of Christoffersen (1998), with releases ordered by release date.
 - [ ] 18.2b Report the backtests of every interval method on the pooled out-of-fold rows in `vgsales intervals`, and of the bundle on the holdout in `vgsales bundle`.
 - [ ] 18.3a Add a mixture density network (Bishop, 1994): the entity-embedding network with heads for the weights, means and scales of $M$ Gaussian components of $z$, trained on the negative log-likelihood with temporal early stopping, with quantiles on the grid by bisection of the mixture distribution function.
@@ -347,3 +346,4 @@ examined. This phase addresses these gaps.
 - [x] 2026-12-12: 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
 - [x] 2026-12-12: 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 - [x] 2026-12-12: 18.1a Add recalibration of a parametric predictive distribution (Kuleshov et al., 2018): the empirical quantile function $\hat Q_u$ of the PIT values of the Gaussian or Student-t distribution on its calibration years, on which its point and scale models are out of sample, maps every level $\tau$ to $\hat Q_u(\tau)$, and the distribution returns the quantiles $F^{-1}(\hat Q_u(\tau))$ on the grid.
+- [x] 2026-12-12: 18.1b Register recalibration as the interval method `recalibrated` with its base distribution in the `intervals` configuration, report the recalibrated levels of the interval bounds by fold, and make it available to `vgsales decisions`.

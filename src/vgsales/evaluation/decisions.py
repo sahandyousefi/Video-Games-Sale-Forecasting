@@ -32,8 +32,9 @@ Quantity rules
 On every expanding-window fold, each rule sets one quantity per validation
 release and fractile:
 
-- a predictive distribution (``gaussian``, ``student_t``, ``quantile_grid``)
-  orders :math:`e^{Q_z(\tau \mid x)} - 1`. Between the levels of a quantile
+- a predictive distribution (``gaussian``, ``student_t``, ``recalibrated``,
+  ``quantile_grid``, ``mlp_quantile_grid``) orders
+  :math:`e^{Q_z(\tau \mid x)} - 1`. Between the levels of a quantile
   grid the quantile is interpolated linearly on the modelling scale, and
   outside them it is held at the outermost level;
 - ``point`` orders the point forecast :math:`e^{\hat\mu(x)} - 1` of the

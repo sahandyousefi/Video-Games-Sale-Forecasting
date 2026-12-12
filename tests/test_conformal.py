@@ -33,6 +33,7 @@ from vgsales.models.quantile import (
     QuantileIntervalRegressor,
     predict_sales_interval,
 )
+from vgsales.models.recalibration import RecalibratedRegressor
 from vgsales.models.registry import is_available
 from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.target import with_target_transform
@@ -261,6 +262,7 @@ def test_interval_methods_registry() -> None:
         "normalized",
         "gaussian",
         "student_t",
+        "recalibrated",
         "quantile_grid",
         "mlp_quantile_grid",
         "cqr",
@@ -327,6 +329,19 @@ def test_interval_methods_registry() -> None:
     assert params.keys() == gaussian.get_params(deep=False).keys()
     for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
         assert getattr(student, key) == getattr(normalized, key)
+    assert interval_dependency("recalibrated", normalized_config) is None
+    recalibrated = make_interval_model("recalibrated", normalized_config)
+    assert isinstance(recalibrated, RecalibratedRegressor)
+    assert isinstance(recalibrated.estimator, StudentTRegressor)
+    for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
+        assert getattr(recalibrated.estimator, key) == getattr(student, key)
+    assert recalibrated.n_levels == normalized_config.intervals.n_levels
+    assert recalibrated.alpha == normalized_config.intervals.alpha
+    gaussian_base = config_from_dict(
+        {"intervals": {**settings, "recalibration_base": "gaussian"}}
+    )
+    base = make_interval_model("recalibrated", gaussian_base).estimator
+    assert type(base) is GaussianRegressor
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
@@ -408,6 +423,7 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     assert interval_dependency("normalized", config) == "lightgbm is not installed"
     assert interval_dependency("gaussian", config) == "lightgbm is not installed"
     assert interval_dependency("student_t", config) == "lightgbm is not installed"
+    assert interval_dependency("recalibrated", config) == "lightgbm is not installed"
     with pytest.raises(ImportError, match="normalized"):
         make_interval_model("normalized", config)
 
