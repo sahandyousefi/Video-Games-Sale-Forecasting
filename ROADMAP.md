@@ -26,7 +26,7 @@ release years that the model has not seen.
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
-|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions, slate totals with a shared year effect, registries, series baselines
+|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions and their recalibration, slate totals with a shared year effect, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks, multi-quantile network and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, reports and their index
@@ -205,7 +205,6 @@ evaluation ranks the quantity rules at three cost ratios; whether one rule
 is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
-- [ ] 18.1a Add recalibration of a parametric predictive distribution (Kuleshov et al., 2018): the Gaussian or Student-t distribution is fitted on the training years before the latest `intervals.calibration_years`, the empirical quantile function $\hat Q_u$ of its PIT values on those years maps every level $\tau$ to $\hat Q_u(\tau)$, and the distribution refitted on all training years returns the quantiles $F^{-1}(\hat Q_u(\tau))$ on the grid.
 - [ ] 18.1b Register recalibration as the interval method `recalibrated` with its base distribution in the `intervals` configuration, report the recalibrated levels of the interval bounds by fold, and make it available to `vgsales decisions`.
 - [ ] 18.2a Add backtests of interval forecasts from market risk: the proportion-of-failures likelihood ratio test of Kupiec (1995), and the test of independence of consecutive misses against a first-order Markov alternative and the joint conditional coverage test of Christoffersen (1998), with releases ordered by release date.
 - [ ] 18.2b Report the backtests of every interval method on the pooled out-of-fold rows in `vgsales intervals`, and of the bundle on the holdout in `vgsales bundle`.
@@ -347,3 +346,4 @@ examined. This phase addresses these gaps.
 - [x] 2026-12-11: 17.4b Register the multi-quantile network as the interval method `mlp_quantile_grid`, scored as a predictive distribution in `vgsales intervals` and available to `vgsales decisions`.
 - [x] 2026-12-12: 17.5 Add `notebooks/04_decisions.ipynb`, a walkthrough of the heavy-tailed distribution, the coverage simulation and the decision-based evaluation on synthetic data.
 - [x] 2026-12-12: 17.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
+- [x] 2026-12-12: 18.1a Add recalibration of a parametric predictive distribution (Kuleshov et al., 2018): the empirical quantile function $\hat Q_u$ of the PIT values of the Gaussian or Student-t distribution on its calibration years, on which its point and scale models are out of sample, maps every level $\tau$ to $\hat Q_u(\tau)$, and the distribution returns the quantiles $F^{-1}(\hat Q_u(\tau))$ on the grid.
