@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -7,10 +8,13 @@ from scipy import stats
 
 from vgsales.evaluation.backtest import (
     BACKTEST_COLUMNS,
+    RELEASE_ORDER,
     backtest_intervals,
     backtest_misses,
+    backtest_table,
     kupiec_test,
     miss_indicators,
+    release_order,
     transition_counts,
 )
 
@@ -120,6 +124,74 @@ def test_backtest_intervals_orders_the_releases() -> None:
     assert (ordered.n_11, as_given.n_11) == (0, 1)
     with pytest.raises(ValueError, match="one value per observation"):
         backtest_intervals(y, lower, upper, 0.2, order=[1, 2])
+
+
+def test_ties_are_broken_at_random_with_a_seed() -> None:
+    # Two months; the misses are the first rows of each month, as in an
+    # extract sorted by sales.
+    y = np.tile(np.r_[5.0, 5.0, np.zeros(8)], 2)
+    lower, upper = np.zeros(20), np.ones(20)
+    months = np.repeat([0, 1], 10)
+    stable = backtest_intervals(y, lower, upper, 0.2, order=months)
+    assert stable.n_11 == 2
+    shuffled = [
+        backtest_intervals(y, lower, upper, 0.2, order=months, seed=seed)
+        for seed in range(20)
+    ]
+    assert all(result.misses == 4 for result in shuffled)
+    assert min(result.n_11 for result in shuffled) < 2
+    again = backtest_intervals(y, lower, upper, 0.2, order=months, seed=3)
+    assert again == shuffled[3]
+
+
+def test_release_order() -> None:
+    X = pd.DataFrame(
+        {"release_year": [2001, 2000, 2001], "release_month": [1, 12, 3]},
+        index=[10, 11, 12],
+    )
+    key = release_order(X)
+    assert key.name == RELEASE_ORDER
+    assert list(key.index) == [10, 11, 12]
+    assert list(key) == [2001 * 12, 2000 * 12 + 11, 2001 * 12 + 2]
+    assert list(release_order(X.drop(columns="release_month"))) == [
+        2001 * 12,
+        2000 * 12,
+        2001 * 12,
+    ]
+    with pytest.raises(ValueError, match="release_year"):
+        release_order(X.drop(columns="release_year"))
+
+
+def test_backtest_table_aligns_the_order_with_each_method() -> None:
+    index = pd.Index([5, 3, 9, 1, 7, 2], name="row")
+    order = pd.Series([3, 1, 5, 0, 4, 2], index=index)
+    frame = pd.DataFrame(
+        {
+            "y_true": [5.0, 0.5, 0.5, 5.0, 0.5, 0.5],
+            "lower": np.zeros(6),
+            "upper": np.ones(6),
+        },
+        index=index,
+    )
+    results = {
+        "first": SimpleNamespace(predictions=frame, alpha=0.2),
+        "reversed": SimpleNamespace(predictions=frame.iloc[::-1], alpha=0.2),
+    }
+    table = backtest_table(results, order)
+    assert list(table.index) == ["first", "reversed"]
+    assert table.index.name == "method"
+    assert set(BACKTEST_COLUMNS) <= set(table.columns)
+    # In release order the misses (rows 1 and 5) are not adjacent.
+    expected = backtest_intervals(
+        frame["y_true"], frame["lower"], frame["upper"], 0.2, order=order
+    )
+    for method in results:
+        assert table.loc[method, "n_11"] == 0
+        assert table.loc[method, "lr_cc"] == pytest.approx(expected.lr_cc)
+    with pytest.raises(ValueError, match="missing for 1"):
+        backtest_table(results, order.drop(9))
+    with pytest.raises(ValueError, match="must not be empty"):
+        backtest_table({}, order)
 
 
 def test_invalid_arguments() -> None:

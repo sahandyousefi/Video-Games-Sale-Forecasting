@@ -49,6 +49,14 @@ The distributions are asymptotic. With a few hundred releases and
 :math:`\alpha = 0.1` the independence test has little power against weak
 clustering, and the order of releases with the same date is arbitrary.
 
+The feature frame records the release year and month of a release, not its
+day, so :func:`release_order` sorts releases by month. Releases of one month
+are put in a random order drawn with a fixed seed rather than in the order of
+the rows: the VGChartz extract is sorted by sales, and that order would place
+the misses of the best-selling releases of a month next to each other.
+:func:`backtest_table` backtests the pooled out-of-fold intervals of several
+methods on this order.
+
 References
 ----------
 Christoffersen, P. F. (1998). Evaluating interval forecasts. International
@@ -61,13 +69,19 @@ measurement models. Journal of Derivatives, 3(2), 73-84.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
+import pandas as pd
 from numpy.typing import ArrayLike
 from scipy import special, stats
 
+if TYPE_CHECKING:
+    from vgsales.evaluation.interval_cv import IntervalCVResult
+
+RELEASE_ORDER: Final = "release_order"
 BACKTEST_COLUMNS: Final = (
     "n",
     "misses",
@@ -275,12 +289,20 @@ def backtest_misses(misses: ArrayLike, alpha: float) -> IntervalBacktest:
     )
 
 
+def _sort_positions(key: np.ndarray, seed: int | None) -> np.ndarray:
+    if seed is None:
+        return np.argsort(key, kind="stable")
+    tiebreak = np.random.default_rng(seed).permutation(key.size)
+    return np.lexsort((tiebreak, key))
+
+
 def backtest_intervals(
     y_true: ArrayLike,
     lower: ArrayLike,
     upper: ArrayLike,
     alpha: float,
     order: ArrayLike | None = None,
+    seed: int | None = None,
 ) -> IntervalBacktest:
     """Backtest central intervals with the releases in time order.
 
@@ -291,8 +313,11 @@ def backtest_intervals(
     alpha : float
         Nominal miscoverage of the intervals.
     order : array-like, optional
-        Sort key of the releases, such as their release dates; ties keep the
-        given order. When None the given order is used.
+        Sort key of the releases, such as their release dates. When None the
+        given order is used.
+    seed : int, optional
+        Seed of a random order of releases with equal keys. When None, ties
+        keep the given order.
 
     Returns
     -------
@@ -304,5 +329,80 @@ def backtest_intervals(
         key = np.asarray(order)
         if key.shape != misses.shape:
             raise ValueError("order must have one value per observation")
-        misses = misses[np.argsort(key, kind="stable")]
+        misses = misses[_sort_positions(key, seed)]
     return backtest_misses(misses, alpha)
+
+
+def release_order(X: pd.DataFrame) -> pd.Series:
+    """Release month of each row as a sort key, in months since year zero.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Feature frame with ``release_year`` and, optionally,
+        ``release_month``; without the month, releases of one year tie.
+
+    Returns
+    -------
+    pandas.Series of int
+        :math:`12 \\cdot \\text{year} + \\text{month} - 1`, indexed like ``X``.
+    """
+    if "release_year" not in X.columns:
+        raise ValueError("X has no release_year column")
+    key = X["release_year"].astype("int64") * 12
+    if "release_month" in X.columns:
+        key = key + X["release_month"].astype("int64") - 1
+    return key.rename(RELEASE_ORDER)
+
+
+def backtest_table(
+    results: Mapping[str, IntervalCVResult],
+    order: pd.Series,
+    seed: int | None = None,
+) -> pd.DataFrame:
+    """Backtest the pooled out-of-fold intervals of several methods.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Cross-validated intervals keyed by method name.
+    order : pandas.Series
+        Sort key of every row, indexed like the feature frame, for example
+        from :func:`release_order`.
+    seed : int, optional
+        Seed of the random order of rows with equal keys, the same for every
+        method.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per method, indexed by ``method``, with the fields of
+        :class:`IntervalBacktest`.
+
+    Raises
+    ------
+    ValueError
+        If ``results`` is empty or a predicted row has no sort key.
+    """
+    if not results:
+        raise ValueError("results must not be empty")
+    rows = {}
+    for method, result in results.items():
+        predictions = result.predictions
+        key = order.reindex(predictions.index)
+        if key.isna().any():
+            raise ValueError(
+                f"order is missing for {int(key.isna().sum())} predicted rows"
+            )
+        test = backtest_intervals(
+            predictions["y_true"],
+            predictions["lower"],
+            predictions["upper"],
+            result.alpha,
+            order=key.to_numpy(),
+            seed=seed,
+        )
+        rows[method] = test.to_dict()
+    table = pd.DataFrame.from_dict(rows, orient="index")
+    table.index.name = "method"
+    return table

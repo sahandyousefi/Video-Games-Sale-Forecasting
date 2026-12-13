@@ -33,11 +33,12 @@ fitted on the earlier development years, with split conformal, Mondrian or
 normalized conformal intervals (``intervals.bundle_method``, or
 ``--interval-method``) calibrated on the latest
 ``intervals.calibration_years``. It scores the bundle once on the holdout,
-with the coverage of its intervals by release year, and saves it for the
-prediction service. ``vgsales bundle --update-level`` fits nothing: it loads
-a saved bundle (``--bundle``), takes the uncensored releases of the release
-years after its fitting years and its latest update, applies the adaptive
-conformal update of its working level one year at a time with step size
+with the coverage of its intervals by release year and the backtests of its
+misses in order of release month, and saves it for the prediction service.
+``vgsales bundle --update-level`` fits nothing: it loads a saved bundle
+(``--bundle``), takes the uncensored releases of the release years after its
+fitting years and its latest update, applies the adaptive conformal update
+of its working level one year at a time with step size
 ``intervals.bundle_gamma`` (or ``--gamma``), saves the bundle and reports
 the levels.
 
@@ -52,13 +53,14 @@ The GRU is skipped with a note when PyTorch is not installed.
 on the same expanding-window folds, reports their coverage, width and
 interval score, and their coverage by release year, by genre, by console
 generation and by equal-size bins of the point forecast, with a test of
-equal coverage across these bins and a reliability figure of up to three
-methods when matplotlib is installed. For weighted conformal intervals it also reports
-the effective calibration size and the share of unbounded rows of each
-fold. Over the last ``intervals.adaptive_years`` development years it
-compares adaptive conformal intervals, whose level is updated after each
-year, with split conformal intervals on the same yearly fits. Like
-``evaluate``, it never reads the holdout.
+equal coverage across these bins, the Kupiec and Christoffersen backtests of
+the out-of-fold misses in order of release month, and a reliability figure of
+up to three methods when matplotlib is installed. For weighted conformal
+intervals it also reports the effective calibration size and the share of
+unbounded rows of each fold. Over the last ``intervals.adaptive_years``
+development years it compares adaptive conformal intervals, whose level is
+updated after each year, with split conformal intervals on the same yearly
+fits. Like ``evaluate``, it never reads the holdout.
 
 ``vgsales slate`` forecasts the total sales of the releases of each
 validation year of the expanding-window folds from the Gaussian predictive
@@ -198,6 +200,12 @@ from vgsales.evaluation.adaptive import (
     adaptive_table,
     compare_adaptive,
     conformal_steps,
+)
+from vgsales.evaluation.backtest import (
+    BACKTEST_COLUMNS,
+    backtest_intervals,
+    backtest_table,
+    release_order,
 )
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
 from vgsales.evaluation.combination import WeightRecorder, weight_matrix
@@ -729,6 +737,40 @@ def _bundle_scores(
     return scores
 
 
+def _bundle_backtests(
+    X: pd.DataFrame,
+    y_true: np.ndarray,
+    predictions: pd.DataFrame,
+    censored: np.ndarray,
+    alpha: float,
+    seed: int,
+) -> pd.DataFrame:
+    subsets = {"all": np.ones(len(y_true), dtype=bool)}
+    if (~censored).sum() >= 2:
+        subsets["uncensored"] = ~censored
+    order = release_order(X).to_numpy()
+    rows = {}
+    for subset, mask in subsets.items():
+        test = backtest_intervals(
+            y_true[mask],
+            predictions["lower"].to_numpy()[mask],
+            predictions["upper"].to_numpy()[mask],
+            alpha,
+            order=order[mask],
+            seed=seed,
+        )
+        rows[subset] = test.to_dict()
+    table = pd.DataFrame.from_dict(rows, orient="index")
+    table.index.name = "rows"
+    return table
+
+
+def _print_backtests(table: pd.DataFrame, heading: str) -> None:
+    print(f"\n{heading}:")
+    columns = table.loc[:, list(BACKTEST_COLUMNS)]
+    print(columns.to_string(float_format="{:.3f}".format))
+
+
 def _print_bundle(bundle: ModelBundle) -> None:
     first_year = bundle.features.release_years[0]
     cal_start, cal_end = bundle.calibration_years
@@ -877,6 +919,10 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
         print("\nholdout coverage by release year (Wilson 95% interval):")
         columns = ["n", "coverage", "coverage_low", "coverage_high"]
         print(by_year.loc[:, columns].to_string(float_format="{:.3f}".format))
+        backtests = _bundle_backtests(
+            X_test, y_test, predictions, censored, bundle.alpha, config.seed
+        )
+        _print_backtests(backtests, "holdout backtests of the interval misses")
 
         saved = bundle.save(args.output or _default_bundle(config, name))
         tracker.log_artifact(saved, "bundle")
@@ -887,7 +933,9 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
             if run_id is not None:
                 metadata["mlflow_run_id"] = run_id
             summary = bundle.summary()
-            paths = write_bundle_report(summary, scores, by_year, directory, metadata)
+            paths = write_bundle_report(
+                summary, scores, by_year, directory, metadata, backtests
+            )
             _log_reports(tracker, paths)
             print("wrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)
@@ -1221,6 +1269,10 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     print("\nchi-square test of equal coverage across forecast bins:")
     tests = coverage_homogeneity(by_forecast, alpha)
     print(tests.to_string(float_format="{:.3f}".format))
+    backtests = backtest_table(results, release_order(X), seed=config.seed)
+    _print_backtests(
+        backtests, "backtests of the out-of-fold misses in order of release month"
+    )
     print("\nPIT shares of the pooled out-of-fold rows:")
     print(pit_summary(pit_table(results)).to_string(float_format="{:.3f}".format))
     distribution = distribution_pit_table(results)
@@ -1255,6 +1307,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
             by_generation,
             adaptive,
             by_forecast,
+            backtests,
         )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))

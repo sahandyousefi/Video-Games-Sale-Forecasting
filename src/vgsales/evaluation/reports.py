@@ -20,17 +20,20 @@ interval report holds the
 cross-validated interval scores of each method, their coverage by release
 year, by genre and by console generation (:mod:`vgsales.evaluation.interval_cv`,
 :mod:`vgsales.evaluation.coverage`), the per-fold diagnostics of the
-weighted and normalized conformal intervals, and the year-by-year coverage of
-adaptive and split conformal intervals (:mod:`vgsales.evaluation.adaptive`).
+weighted and normalized conformal intervals, the Kupiec and Christoffersen
+backtests of the out-of-fold misses (:mod:`vgsales.evaluation.backtest`), and
+the year-by-year coverage of adaptive and split conformal intervals
+(:mod:`vgsales.evaluation.adaptive`).
 The SHAP report holds the global TreeSHAP
 importance of the boosting models fitted on the development years
 (:mod:`vgsales.explain.tree_shap`), with dependence plots and local
 explanations of single rows (:mod:`vgsales.explain.local`) and, when
 requested, permutation importance on the holdout
 (:mod:`vgsales.explain.permutation`). The bundle report holds the calibration
-of a serving bundle and its point and interval scores on the holdout
-(:mod:`vgsales.serving.bundle`). The drift report compares the inputs and
-predictions of a batch with a reference window (:mod:`vgsales.monitoring.report`).
+of a serving bundle and its point and interval scores on the holdout, with
+backtests of its interval misses (:mod:`vgsales.serving.bundle`). The drift
+report compares the inputs and predictions of a batch with a reference window
+(:mod:`vgsales.monitoring.report`).
 The challenge report holds the holdout scores of a champion and a challenger
 with title-group bootstrap intervals of their differences
 (:mod:`vgsales.evaluation.bootstrap`). The ablation report holds the
@@ -2068,6 +2071,7 @@ def interval_markdown(
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
+    backtests: pd.DataFrame | None = None,
 ) -> str:
     """Render the interval comparison as a markdown document.
 
@@ -2089,6 +2093,9 @@ def interval_markdown(
     by_forecast : pandas.DataFrame, optional
         Coverage by bins of the point forecast from
         :func:`vgsales.evaluation.coverage.coverage_by_forecast`.
+    backtests : pandas.DataFrame, optional
+        Backtests of the pooled out-of-fold misses from
+        :func:`vgsales.evaluation.backtest.backtest_table`.
 
     Returns
     -------
@@ -2182,6 +2189,8 @@ def interval_markdown(
         ]
     if by_forecast is not None:
         sections += _forecast_section(by_forecast, first.alpha)
+    if backtests is not None:
+        sections += _backtest_section(backtests, first.alpha)
     if adaptive:
         sections += _adaptive_section(adaptive, metadata)
     figure = metadata.get("figure")
@@ -2256,6 +2265,49 @@ def _forecast_section(by_forecast: pd.DataFrame, alpha: float) -> list[str]:
     ]
 
 
+def _backtest_markdown(table: pd.DataFrame, label: str) -> str:
+    rows = pd.DataFrame(index=table.index.rename(label))
+    rows["Releases"] = table["n"].astype(int)
+    rows["Misses"] = table["misses"].astype(int)
+    rows["Miss rate"] = [f"{v:.3f}" for v in table["miss_rate"]]
+    for test in ("uc", "ind", "cc"):
+        rows[f"LR {test}"] = [f"{v:.2f}" for v in table[f"lr_{test}"]]
+        rows[f"p {test}"] = [f"{v:.3g}" for v in table[f"p_{test}"]]
+    for column in ("pi_01", "pi_11"):
+        rows[column.replace("_", " ")] = [
+            "n/a" if np.isnan(v) else f"{v:.3f}" for v in table[column]
+        ]
+    return markdown_table(rows)
+
+
+_BACKTEST_TESTS: Final = (
+    "LR uc is the proportion-of-failures statistic of Kupiec (1995) for a miss "
+    "rate of alpha = {alpha:g}, with 1 degree of freedom. LR ind is the "
+    "statistic of Christoffersen (1998) for independent misses against a "
+    "first-order Markov chain, with 1 degree of freedom, and LR cc tests both "
+    "properties jointly, with 2. pi 01 and pi 11 are the miss rates after a hit "
+    "and after a miss; pi 11 above pi 01 means that misses cluster in time, as "
+    "they do when the releases of a period share market conditions that the "
+    "features do not describe. The distributions are asymptotic, and the "
+    "independence test has little power against weak clustering at these "
+    "sample sizes."
+)
+
+
+def _backtest_section(backtests: pd.DataFrame, alpha: float) -> list[str]:
+    return [
+        "## Backtests of interval misses",
+        "The pooled out-of-fold rows of each method are put in order of release "
+        "month, with the releases of one month in a random order drawn with the "
+        "configured seed, since the extract is sorted by sales. A row is a miss "
+        "when its observed sales lie outside its interval. "
+        + _BACKTEST_TESTS.format(alpha=alpha)
+        + " The rows of one validation year are forecast by the model of one "
+        "fold, so a fold whose model is biased also produces a run of misses.",
+        _backtest_markdown(backtests, "Method"),
+    ]
+
+
 def _grid_section(results: Mapping[str, IntervalCVResult]) -> list[str]:
     table = grid_pit_table(results)
     if table is None:
@@ -2298,6 +2350,7 @@ def interval_record(
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
+    backtests: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, interval scores and coverage tables in a JSON-ready dict."""
     methods = {
@@ -2344,6 +2397,8 @@ def interval_record(
             "bins": by_forecast.to_dict(orient="records"),
             "tests": tests.to_dict(orient="records"),
         }
+    if backtests is not None:
+        record["backtests"] = backtests.reset_index().to_dict(orient="records")
     if adaptive:
         record["adaptive"] = adaptive_record(adaptive)
     return to_jsonable(record)
@@ -2358,13 +2413,15 @@ def write_interval_report(
     by_generation: pd.DataFrame | None = None,
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
+    backtests: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``interval_metrics.json`` and ``interval_comparison.md``.
 
     ``by_generation`` adds the coverage by console generation to both files,
-    ``adaptive`` the year-by-year adaptive conformal results and
+    ``adaptive`` the year-by-year adaptive conformal results,
     ``by_forecast`` the coverage by bins of the point forecast with the test
-    of equal coverage across bins.
+    of equal coverage across bins and ``backtests`` the Kupiec and
+    Christoffersen tests of the pooled out-of-fold misses.
 
     Returns
     -------
@@ -2373,13 +2430,10 @@ def write_interval_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    record = interval_record(
-        results, by_year, by_genre, metadata, by_generation, adaptive, by_forecast
-    )
+    extras = (by_generation, adaptive, by_forecast, backtests)
+    record = interval_record(results, by_year, by_genre, metadata, *extras)
     json_path = _write(directory / INTERVALS_JSON, _dump(record))
-    markdown = interval_markdown(
-        results, by_year, by_genre, metadata, by_generation, adaptive, by_forecast
-    )
+    markdown = interval_markdown(results, by_year, by_genre, metadata, *extras)
     md_path = _write(directory / INTERVALS_MARKDOWN, markdown)
     return json_path, md_path
 
@@ -3441,11 +3495,26 @@ def _labelled(frame: pd.DataFrame, columns: Sequence[tuple[str, str]]) -> pd.Dat
     return frame.loc[:, [name for name, _ in present]].rename(columns=dict(present))
 
 
+def _bundle_backtest_section(backtests: pd.DataFrame, alpha: float) -> list[str]:
+    return [
+        "## Backtests of interval misses",
+        "The holdout releases are put in order of release month, with the "
+        "releases of one month in a random order drawn with the configured "
+        "seed, and a release is a miss when its observed sales lie outside its "
+        "interval. " + _BACKTEST_TESTS.format(alpha=alpha) + " The sales of "
+        "right-censored releases are accumulated over a short period before the "
+        "snapshot and understate their lifetime sales, so their misses fall "
+        "below the interval more often; the uncensored row leaves them out.",
+        _backtest_markdown(backtests, "Rows"),
+    ]
+
+
 def bundle_markdown(
     summary: Mapping[str, Any],
     scores: Mapping[str, Mapping[str, float]],
     by_year: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
+    backtests: pd.DataFrame | None = None,
 ) -> str:
     """Render the calibration and holdout scores of a bundle as markdown.
 
@@ -3461,6 +3530,9 @@ def bundle_markdown(
     metadata : mapping, optional
         As for :func:`cv_markdown`, with ``bundle_path`` when the bundle was
         saved.
+    backtests : pandas.DataFrame, optional
+        Backtests of the holdout misses indexed by row subset, with the
+        fields of :class:`vgsales.evaluation.backtest.IntervalBacktest`.
 
     Returns
     -------
@@ -3497,6 +3569,8 @@ def bundle_markdown(
         "nominal level measure the drift between them.",
         markdown_table(_labelled(years, _YEAR_COLUMNS)),
     ]
+    if backtests is not None:
+        sections += _bundle_backtest_section(backtests, summary["alpha"])
     return "\n\n".join(sections) + "\n"
 
 
@@ -3506,8 +3580,12 @@ def write_bundle_report(
     by_year: pd.DataFrame,
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
+    backtests: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``bundle_<model>.json`` and ``bundle_<model>.md`` to ``directory``.
+
+    ``backtests`` adds the Kupiec and Christoffersen tests of the holdout
+    misses to both files.
 
     Returns
     -------
@@ -3516,17 +3594,18 @@ def write_bundle_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    record = to_jsonable(
-        {
-            "metadata": metadata,
-            "bundle": summary,
-            "scores": scores,
-            "coverage_by_year": by_year.reset_index().to_dict("records"),
-        }
-    )
+    content = {
+        "metadata": metadata,
+        "bundle": summary,
+        "scores": scores,
+        "coverage_by_year": by_year.reset_index().to_dict("records"),
+    }
+    if backtests is not None:
+        content["backtests"] = backtests.reset_index().to_dict("records")
+    record = to_jsonable(content)
     name = summary["model"]
     json_path = _write(directory / f"bundle_{name}.json", _dump(record))
-    markdown = bundle_markdown(summary, scores, by_year, metadata)
+    markdown = bundle_markdown(summary, scores, by_year, metadata, backtests)
     md_path = _write(directory / f"bundle_{name}.md", markdown)
     return json_path, md_path
 

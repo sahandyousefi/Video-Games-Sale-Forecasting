@@ -551,6 +551,9 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     out = capsys.readouterr().out
     assert "bundle of ridge: point model fitted on" in out
     assert "holdout coverage by release year" in out
+    backtests = out.split("holdout backtests of the interval misses:")[1]
+    assert "lr_uc" in backtests
+    assert "uncensored" in backtests.split("\n\n")[0]
 
     path = tmp_path / "models" / "ridge_bundle.joblib"
     bundle = ModelBundle.load(path)
@@ -583,6 +586,16 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     assert f"data `{dataset.fingerprint[:12]}`" in markdown
     assert f"q = {bundle.quantile:.4f}" in markdown
     assert "## Coverage by release year" in markdown
+
+    tests = {row["rows"]: row for row in record["backtests"]}
+    assert set(tests) == {"all", "uncensored"}
+    assert tests["all"]["n"] == len(X_test)
+    assert tests["all"]["misses"] == int((~covered).sum())
+    assert tests["all"]["alpha"] == bundle.alpha
+    uncensored = ~dataset.censored[dataset.test_idx]
+    assert tests["uncensored"]["n"] == int(uncensored.sum())
+    assert "## Backtests of interval misses" in markdown
+    assert "| Rows | Releases | Misses |" in markdown
 
 
 def test_bundle_command_with_explicit_model_and_output(

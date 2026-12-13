@@ -24,6 +24,7 @@ from vgsales.evaluation.adaptive import (
     compare_adaptive,
     conformal_steps,
 )
+from vgsales.evaluation.backtest import backtest_table, release_order
 from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_by_forecast, coverage_table
 from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
@@ -440,6 +441,30 @@ def test_interval_report(interval_setup, tmp_path: Path) -> None:
     assert "synthetic" not in without
     with pytest.raises(ValueError, match="must not be empty"):
         interval_markdown({}, by_year, by_genre)
+
+
+def test_interval_report_with_backtests(interval_setup, tmp_path: Path) -> None:
+    results, by_year, by_genre, metadata = interval_setup
+    X = prepare_dataset(
+        make_synthetic(SyntheticSpec(n_titles=500), seed=4), load_config()
+    ).development()[0]
+    backtests = backtest_table(results, release_order(X), seed=0)
+    json_path, md_path = write_interval_report(
+        results, by_year, by_genre, tmp_path, metadata, backtests=backtests
+    )
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    rows = record["backtests"]
+    assert [row["method"] for row in rows] == ["conformal", "wide"]
+    n = len(results["conformal"].predictions)
+    assert all(row["n"] == n for row in rows)
+    assert rows[0]["p_cc"] == pytest.approx(backtests.loc["conformal", "p_cc"])
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "## Backtests of interval misses" in markdown
+    assert "Kupiec (1995) for a miss rate of alpha = 0.2" in markdown
+    assert "| Method | Releases | Misses | Miss rate | LR uc | p uc |" in markdown
+    assert f"| conformal | {n} |" in markdown
+    without = interval_markdown(results, by_year, by_genre, metadata)
+    assert "Backtests" not in without
 
 
 def shap_explanation(scale: float) -> ShapExplanation:
