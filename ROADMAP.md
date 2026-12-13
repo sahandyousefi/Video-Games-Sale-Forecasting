@@ -29,7 +29,7 @@ release years that the model has not seen.
 |   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions and their recalibration, Gaussian mixture distributions, slate totals with a shared year effect, registries, series baselines
 |   |   `-- neural/            PyTorch data loading, networks, multi-quantile network, mixture density network and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
-|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, Kupiec and Christoffersen backtests of interval misses, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, reports and their index
+|   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, Kupiec and Christoffersen backtests of interval misses, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, Murphy diagrams and forecast dominance of quantile forecasts, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle with adaptive level updates and FastAPI application
@@ -205,7 +205,6 @@ evaluation ranks the quantity rules at three cost ratios; whether one rule
 is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
-- [ ] 18.4a Add Murphy diagrams of quantile forecasts (Ehm et al., 2016): the mean elementary quantile score of each rule over a grid of thresholds at a fractile, whose integral over the thresholds is the pinball loss, and a check of dominance between two rules over all consistent scoring functions at that level.
 - [ ] 18.4b Report the Murphy diagrams of the quantity rules at each fractile in `vgsales decisions`, with the share of thresholds at which each distribution scores below the point forecast.
 - [ ] 18.5 Add `notebooks/05_recalibration.ipynb`, a walkthrough of recalibration, the backtests, the mixture network and the Murphy diagrams on synthetic data.
 - [ ] 18.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
@@ -347,3 +346,4 @@ examined. This phase addresses these gaps.
 - [x] 2026-12-13: 18.2b Report the backtests of every interval method on the pooled out-of-fold rows in `vgsales intervals`, and of the bundle on the holdout in `vgsales bundle`.
 - [x] 2026-12-13: 18.3a Add a mixture density network (Bishop, 1994): the entity-embedding network with heads for the weights, means and scales of $M$ Gaussian components of $z$, trained on the negative log-likelihood with temporal early stopping, with quantiles on the grid by bisection of the mixture distribution function.
 - [x] 2026-12-13: 18.3b Register the mixture network as the interval method `mlp_mixture` (dl extras), scored on the quantile grid in `vgsales intervals` and available to `vgsales decisions`.
+- [x] 2026-12-13: 18.4a Add Murphy diagrams of quantile forecasts (Ehm et al., 2016): the mean elementary quantile score of each rule over a grid of thresholds at a fractile, whose integral over the thresholds is the pinball loss, and a check of dominance between two rules over all consistent scoring functions at that level.
