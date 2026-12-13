@@ -10,6 +10,7 @@ EDA = ROOT / "notebooks" / "01_eda.ipynb"
 MODELING = ROOT / "notebooks" / "02_modeling.ipynb"
 INTERVALS = ROOT / "notebooks" / "03_intervals.ipynb"
 DECISIONS = ROOT / "notebooks" / "04_decisions.ipynb"
+RECALIBRATION = ROOT / "notebooks" / "05_recalibration.ipynb"
 
 
 def _cells(path: Path) -> list[dict]:
@@ -33,7 +34,9 @@ def _run(path: Path) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    "path", [EDA, MODELING, INTERVALS, DECISIONS], ids=lambda path: path.stem
+    "path",
+    [EDA, MODELING, INTERVALS, DECISIONS, RECALIBRATION],
+    ids=lambda path: path.stem,
 )
 def test_notebook_is_committed_without_outputs(path: Path) -> None:
     for cell in _cells(path):
@@ -87,3 +90,22 @@ def test_decisions_notebook_runs_on_synthetic_data() -> None:
     summary = namespace["decisions"].summary()
     rules = set(summary.index.get_level_values("rule"))
     assert rules == {"point", "point_markup", *namespace["DISTRIBUTIONS"]}
+
+
+def test_recalibration_notebook_runs_on_synthetic_data() -> None:
+    namespace = _run(RECALIBRATION)
+    assert namespace["SOURCE"] == "synthetic"
+    methods = namespace["METHODS"]
+    assert {"gaussian", "student_t", "recalibrated"} <= set(methods)
+    assert ("mlp_mixture" in methods) == namespace["HAS_TORCH"]
+    backtests = namespace["backtests"]
+    assert list(backtests.index) == methods
+    n_rows = len(namespace["results"]["student_t"].predictions)
+    assert (backtests["n"] == n_rows).all()
+    summary = namespace["decisions"].murphy_summary()
+    rules = set(summary.index.get_level_values("rule"))
+    assert rules == {"point_markup", *namespace["DECISION_RULES"]}
+    integrals = namespace["integrals"]
+    assert integrals["area_cost"].to_numpy() == pytest.approx(
+        integrals["cost"].to_numpy()
+    )
