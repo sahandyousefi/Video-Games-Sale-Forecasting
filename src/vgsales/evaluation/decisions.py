@@ -66,10 +66,34 @@ the Wilcoxon signed-rank test of :mod:`vgsales.evaluation.significance`.
 The costs are heavy tailed because unit sales are: a few large releases
 account for much of the pooled cost of every rule.
 
+Murphy diagrams
+---------------
+The mean cost ranks the rules under one scoring function, the pinball loss
+in units. Every consistent scoring function for the :math:`\tau`-quantile
+is a mixture of elementary scores indexed by a threshold :math:`\theta`,
+and the mean elementary score of a rule integrates over :math:`\theta` to
+its mean pinball loss, which is its mean cost divided by :math:`c_u + c_o`
+(Ehm et al., 2016; :mod:`vgsales.evaluation.murphy`). At every fractile,
+:meth:`DecisionEvaluation.murphy_curves` gives these curves on
+``n_thresholds`` thresholds spaced evenly in :math:`\log(1 + \theta)`
+between the smallest and the largest quantity or demand, and
+:meth:`DecisionEvaluation.murphy_summary` compares every rule with
+``point``: the shares of the thresholds at which it scores below and above
+``point``, and whether either dominates the other at every threshold, which
+is checked exactly at the jumps of the curves. A rule that dominates
+``point`` scores no worse than ``point`` under every scoring function that
+is consistent for the :math:`\tau`-quantile, not only under the linear
+cost, on these releases.
+
 References
 ----------
 Arrow, K. J., Harris, T. and Marschak, J. (1951). Optimal inventory policy.
 Econometrica, 19(3), 250-272.
+
+Ehm, W., Gneiting, T., Jordan, A. and Krüger, F. (2016). Of quantiles and
+expectiles: consistent scoring functions, Choquet representations and
+forecast rankings. Journal of the Royal Statistical Society: Series B,
+78(3), 505-562.
 
 Gneiting, T. (2011). Quantiles as optimal point forecasts. International
 Journal of Forecasting, 27(2), 197-207.
@@ -96,6 +120,13 @@ from vgsales.evaluation.cv import (
     resolve_folds,
 )
 from vgsales.evaluation.interval_cv import predict_log_grid
+from vgsales.evaluation.murphy import (
+    DOMINANCE_TOL,
+    FRACTILE,
+    murphy_dominance,
+    murphy_table,
+    murphy_thresholds,
+)
 from vgsales.evaluation.significance import signed_rank_test
 from vgsales.models.adaptive import served_quantile
 from vgsales.models.conformal import calibration_split
@@ -131,6 +162,15 @@ TEST_COLUMNS: Final = (
     "p_value",
     "p_min",
 )
+MURPHY_COLUMNS: Final = (
+    "share_below",
+    "share_above",
+    "dominates_point",
+    "dominated_by_point",
+    "max_excess",
+    "point_max_excess",
+)
+N_THRESHOLDS: Final = 200
 
 
 def _check_cost(name: str, value: object) -> float:
@@ -265,6 +305,8 @@ class DecisionEvaluation:
         Costs :math:`c_u`, one per fractile.
     overage_cost : float
         Cost :math:`c_o`.
+    n_thresholds : int
+        Number of thresholds of the Murphy curves.
     """
 
     per_fold: pd.DataFrame
@@ -274,6 +316,7 @@ class DecisionEvaluation:
     rules: tuple[str, ...]
     underage_costs: tuple[float, ...]
     overage_cost: float
+    n_thresholds: int = N_THRESHOLDS
 
     @property
     def fractiles(self) -> tuple[float, ...]:
@@ -333,6 +376,92 @@ class DecisionEvaluation:
             table["cost"].to_numpy() / reference.loc[fractile_level].to_numpy()
         )
         return table.loc[:, list(SUMMARY_COLUMNS)]
+
+    def fractile_forecasts(self, fractile: float) -> tuple[np.ndarray, dict]:
+        """Demand and the quantity of every rule at one fractile, row-aligned.
+
+        Returns
+        -------
+        y_true : numpy.ndarray
+            Demand of every validation release.
+        quantities : dict of str to numpy.ndarray
+            Quantity of every rule for the same releases, in the order of
+            :attr:`rules`.
+        """
+        rows = self.quantities[self.quantities["fractile"] == fractile]
+        if rows.empty:
+            raise ValueError(f"no quantities at fractile {fractile}")
+        reference = rows[rows["rule"] == POINT]
+        quantities = {
+            rule: rows.loc[rows["rule"] == rule, "quantity"]
+            .reindex(reference.index)
+            .to_numpy()
+            for rule in self.rules
+        }
+        return reference["y_true"].to_numpy(), quantities
+
+    def murphy_curves(self) -> pd.DataFrame:
+        """Murphy curves of every rule at every fractile, in units.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Long table with the columns ``fractile`` and ``threshold`` and one
+            column of mean elementary scores per rule. The thresholds of a
+            fractile are :attr:`n_thresholds` values spaced evenly in
+            :math:`\\log(1 + \\theta)` over the range of its quantities and
+            demand.
+        """
+        frames = []
+        for fractile in self.fractiles:
+            y, quantities = self.fractile_forecasts(fractile)
+            thresholds = murphy_thresholds(
+                np.concatenate([y, *quantities.values()]), self.n_thresholds
+            )
+            table = murphy_table(quantities, y, fractile, thresholds).reset_index()
+            table.insert(0, FRACTILE, fractile)
+            frames.append(table)
+        return pd.concat(frames, ignore_index=True)
+
+    def murphy_summary(self) -> pd.DataFrame:
+        """Comparison of every rule with ``point`` over the elementary scores.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Indexed by ``fractile`` and ``rule`` (all rules but ``point``),
+            with the columns of :data:`MURPHY_COLUMNS`: the shares of the
+            thresholds of :meth:`murphy_curves` at which the rule scores
+            below and above ``point``, whether the rule dominates ``point``
+            and whether ``point`` dominates it at every threshold, and the
+            largest excess of the rule's curve over that of ``point`` and of
+            ``point`` over the rule's.
+        """
+        curves = self.murphy_curves()
+        records = []
+        for fractile in self.fractiles:
+            block = curves[curves[FRACTILE] == fractile]
+            y, quantities = self.fractile_forecasts(fractile)
+            for rule in self.rules:
+                if rule == POINT:
+                    continue
+                diff = (block[rule] - block[POINT]).to_numpy()
+                result = murphy_dominance(
+                    quantities[rule], quantities[POINT], y, fractile
+                )
+                records.append(
+                    {
+                        "fractile": fractile,
+                        "rule": rule,
+                        "share_below": float(np.mean(diff < -DOMINANCE_TOL)),
+                        "share_above": float(np.mean(diff > DOMINANCE_TOL)),
+                        "dominates_point": result.a_dominates,
+                        "dominated_by_point": result.b_dominates,
+                        "max_excess": result.max_excess_a,
+                        "point_max_excess": result.max_excess_b,
+                    }
+                )
+        return pd.DataFrame.from_records(records).set_index(["fractile", "rule"])
 
     def paired_tests(self) -> pd.DataFrame:
         """Signed-rank tests of the fold mean costs of every rule against ``point``.
@@ -441,6 +570,7 @@ def evaluate_decisions(
     underage_costs: Sequence[float] = (1.0, 3.0, 9.0),
     overage_cost: float = 1.0,
     calibration_years: int = 2,
+    n_thresholds: int = N_THRESHOLDS,
 ) -> DecisionEvaluation:
     """Score the quantity rules by their newsvendor cost on the folds.
 
@@ -466,6 +596,8 @@ def evaluate_decisions(
     calibration_years : int, default 2
         Latest training years whose residuals set the markup of
         ``point_markup``.
+    n_thresholds : int, default 200
+        Number of thresholds of the Murphy curves, at least 2.
 
     Returns
     -------
@@ -491,6 +623,10 @@ def evaluate_decisions(
     if len(set(costs)) != len(costs):
         raise ValueError(f"underage_costs has duplicates: {costs}")
     fractiles = [critical_fractile(c, co) for c in costs]
+    if isinstance(n_thresholds, bool) or not isinstance(n_thresholds, int):
+        raise TypeError(f"n_thresholds must be an integer, got {n_thresholds!r}")
+    if n_thresholds < 2:
+        raise ValueError(f"n_thresholds must be >= 2, got {n_thresholds}")
     target = check_target(y, len(X))
     folds = resolve_folds(cv, X)
     frames: list[pd.DataFrame] = []
@@ -539,4 +675,5 @@ def evaluate_decisions(
         rules=rules,
         underage_costs=costs,
         overage_cost=co,
+        n_thresholds=n_thresholds,
     )

@@ -447,6 +447,7 @@ def test_decisions_section() -> None:
     assert cfg.decisions.methods == ("gaussian", "student_t")
     assert cfg.decisions.underage_costs == (1.0, 3.0, 9.0)
     assert cfg.decisions.overage_cost == 1.0
+    assert cfg.decisions.n_thresholds == 200
     custom = config_from_dict(
         {
             "decisions": {
@@ -472,6 +473,8 @@ def test_decisions_section() -> None:
         ({"decisions": {"underage_costs": [1, 1.0]}}, ValueError),
         ({"decisions": {"underage_costs": [-1.0]}}, ValueError),
         ({"decisions": {"overage_cost": "one"}}, TypeError),
+        ({"decisions": {"n_thresholds": 1}}, ValueError),
+        ({"decisions": {"n_thresholds": 50.0}}, TypeError),
         ({"decisions": {"alpha": 0.1}}, ValueError),
     ],
 )

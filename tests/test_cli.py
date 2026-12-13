@@ -1440,9 +1440,15 @@ def test_decisions_score_quantities_by_their_cost(
     out = capsys.readouterr().out
     assert "newsvendor cost per release, overage cost 1 per million units:" in out
     assert "rule minus point, signed-rank tests of the fold mean costs:" in out
+    assert "Murphy diagrams against point, shares of 200 thresholds:" in out
 
     record = json.loads((reports / "decision_costs.json").read_text("utf-8"))
     assert record["rules"] == ["point", "point_markup", "gaussian", "student_t"]
+    murphy = record["murphy"]
+    assert murphy["n_thresholds"] == 200
+    assert len(murphy["summary"]) == 2 * 3
+    assert len(murphy["curves"]) == 2 * 200
+    assert set(murphy["curves"][0]) == {"fractile", "threshold", *record["rules"]}
     assert record["fractiles"] == pytest.approx([0.5, 0.8])
     assert len(record["folds"]) == 3
     assert len(record["summary"]) == 2 * 4
@@ -1456,9 +1462,14 @@ def test_decisions_score_quantities_by_their_cost(
         "## Costs",
         "## Paired comparison",
         "## Markups",
+        "## Murphy diagrams",
         "## References",
     ):
         assert heading in markdown
+    assert "| Fractile | Rule | Below point | Above point |" in markdown
+    has_figure = importlib.util.find_spec("matplotlib") is not None
+    assert (reports / "figures" / "murphy_diagrams.png").is_file() == has_figure
+    assert ("![Murphy diagrams" in markdown) == has_figure
     assert "point model: ridge, scale model: ridge" in markdown
     assert "| 4 | 1 | 0.800 |" in markdown
     assert "The data are synthetic" in markdown

@@ -11,6 +11,7 @@ from vgsales.data.splits import ExpandingWindowSplit
 from vgsales.evaluation.decisions import (
     FOLD_COLUMNS,
     MARKUP,
+    MURPHY_COLUMNS,
     POINT,
     SUMMARY_COLUMNS,
     TEST_COLUMNS,
@@ -20,6 +21,7 @@ from vgsales.evaluation.decisions import (
     markup,
     newsvendor_cost,
 )
+from vgsales.evaluation.murphy import murphy_dominance, murphy_integral
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.recalibration import RecalibratedRegressor
@@ -156,6 +158,45 @@ def test_summary_and_tests(evaluation):
     assert math.isclose(tests.loc[(0.9, "gaussian"), "p_min"], 0.125)
 
 
+def test_murphy_curves_integrate_to_the_costs(evaluation):
+    curves = evaluation.murphy_curves()
+    assert list(curves.columns) == ["fractile", "threshold", *evaluation.rules]
+    assert len(curves) == 2 * evaluation.n_thresholds
+    summary = evaluation.summary()
+    for fractile, cu in zip(evaluation.fractiles, (1.0, 9.0), strict=True):
+        y, quantities = evaluation.fractile_forecasts(fractile)
+        assert y.size == 4 * 120
+        block = curves[curves["fractile"] == fractile]
+        theta = block["threshold"].to_numpy()
+        assert theta[0] == pytest.approx(
+            min(y.min(), *map(np.min, quantities.values()))
+        )
+        assert (np.diff(np.log1p(theta)) > 0).all()
+        for rule, quantity in quantities.items():
+            # Area under the curve times cu + co is the mean newsvendor cost.
+            area = murphy_integral(quantity, y, fractile) * (cu + 1.0)
+            assert area == pytest.approx(summary.loc[(fractile, rule), "cost"])
+
+
+def test_murphy_summary_compares_every_rule_with_point(evaluation):
+    table = evaluation.murphy_summary()
+    assert tuple(table.columns) == MURPHY_COLUMNS
+    assert list(table.index) == [
+        (t, rule) for t in evaluation.fractiles for rule in (MARKUP, "gaussian")
+    ]
+    shares = table[["share_below", "share_above"]]
+    assert ((shares >= 0) & (shares <= 1)).all().all()
+    assert (shares.sum(axis=1) <= 1.0).all()
+    y, quantities = evaluation.fractile_forecasts(0.9)
+    exact = murphy_dominance(quantities["gaussian"], quantities[POINT], y, 0.9)
+    row = table.loc[(0.9, "gaussian")]
+    assert row["dominates_point"] == exact.a_dominates
+    assert row["max_excess"] == pytest.approx(exact.max_excess_a)
+    # At the 0.9 fractile the quantiles of the distribution beat the point
+    # forecast at most thresholds.
+    assert row["share_below"] > row["share_above"]
+
+
 def test_invalid_arguments():
     X, y = make_frame(n_years=12, per_year=30)
     cv = ExpandingWindowSplit(n_splits=2, val_years=1, min_train_years=8)
@@ -168,6 +209,10 @@ def test_invalid_arguments():
         evaluate_decisions({}, OnX(), X, y, cv)
     with pytest.raises(TypeError, match="no predictive distribution"):
         evaluate_decisions({"ols": OnX()}, OnX(), X, y, cv)
+    with pytest.raises(ValueError, match="n_thresholds"):
+        evaluate_decisions({"g": gaussian}, OnX(), X, y, cv, n_thresholds=1)
+    with pytest.raises(TypeError, match="n_thresholds"):
+        evaluate_decisions({"g": gaussian}, OnX(), X, y, cv, n_thresholds=10.0)
 
 
 def test_recalibrated_distribution_sets_quantities_from_its_grid():

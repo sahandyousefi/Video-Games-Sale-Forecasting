@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from vgsales.evaluation.murphy import (
@@ -111,6 +112,35 @@ def test_thresholds_and_table(sample) -> None:
     assert table.index.name == THRESHOLD
     np.testing.assert_allclose(table["perfect"], 0.0)
     np.testing.assert_allclose(table["model"], murphy_curve(x, y, 0.5, theta))
+
+
+def test_murphy_figure(sample, tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from vgsales.evaluation.murphy import MAX_FIGURE_FORECASTS, plot_murphy_diagrams
+
+    x, y = sample
+    frames = []
+    for level in (0.5, 0.9):
+        theta = murphy_thresholds(np.r_[x, y], 50)
+        table = murphy_table({"point": x, "model": 1.1 * x}, y, level, theta)
+        frames.append(table.reset_index().assign(fractile=level))
+    curves = pd.concat(frames, ignore_index=True)
+    path = tmp_path / "murphy.png"
+    fig = plot_murphy_diagrams(curves, reference="point", path=path)
+    assert path.is_file()
+    panels = [ax for ax in fig.axes if ax.get_title(loc="left")]
+    assert [ax.get_title(loc="left") for ax in panels] == [
+        "Fractile 0.50",
+        "Fractile 0.90",
+    ]
+    assert fig.legends[0].get_texts()[-1].get_text() == "point"
+    with pytest.raises(ValueError, match="not a column"):
+        plot_murphy_diagrams(curves, reference="other")
+    wide = curves.assign(
+        **{f"rule {k}": curves["model"] for k in range(MAX_FIGURE_FORECASTS)}
+    )
+    with pytest.raises(ValueError, match="at most"):
+        plot_murphy_diagrams(wide, reference="point")
 
 
 def test_invalid_arguments(sample) -> None:

@@ -50,7 +50,9 @@ simulation report holds the Monte Carlo coverage of the conformal methods on
 simulated data next to its finite-sample expectation
 (:mod:`vgsales.evaluation.simulation`). The decision report holds the
 realized newsvendor costs of production quantities set from the predictive
-distributions and from the point forecast (:mod:`vgsales.evaluation.decisions`).
+distributions and from the point forecast, with the Murphy diagrams of the
+quantity rules (:mod:`vgsales.evaluation.decisions`,
+:mod:`vgsales.evaluation.murphy`).
 """
 
 from __future__ import annotations
@@ -2725,6 +2727,56 @@ def _decision_markup_table(evaluation: DecisionEvaluation) -> pd.DataFrame:
     return table
 
 
+def _murphy_markdown_table(summary: pd.DataFrame) -> pd.DataFrame:
+    rows = summary.reset_index()
+
+    def flag(values: pd.Series) -> list[str]:
+        return ["yes" if value else "no" for value in values]
+
+    return pd.DataFrame(
+        {
+            "Fractile": [f"{t:.3f}" for t in rows["fractile"]],
+            "Rule": rows["rule"],
+            "Below point": rows["share_below"],
+            "Above point": rows["share_above"],
+            "Dominates point": flag(rows["dominates_point"]),
+            "Dominated by point": flag(rows["dominated_by_point"]),
+        }
+    )
+
+
+def _murphy_section(
+    evaluation: DecisionEvaluation, metadata: Mapping[str, Any]
+) -> list[str]:
+    sections = [
+        "## Murphy diagrams",
+        "The mean cost ranks the rules by one scoring function, the pinball "
+        "loss in units. Every scoring function under which the quantile at the "
+        "fractile is the optimal order is a mixture of elementary scores "
+        "S(x, y) = (1{y < x} - tau)(1{theta < x} - 1{theta < y}) over "
+        "thresholds theta (Ehm et al., 2016). The Murphy diagram plots the "
+        "mean elementary score of each rule against theta; its area is the "
+        "mean pinball loss, the mean cost divided by c_u + c_o. The table "
+        f"gives, at each fractile, the shares of {evaluation.n_thresholds} "
+        "thresholds spaced evenly in log(1 + theta) over the range of the "
+        "quantities and the demand at which a rule scores below and above "
+        "point. A rule dominates point when its curve lies on or below that of "
+        "point at every threshold, checked exactly at the jumps of the curves; "
+        "it then scores no worse under every such scoring function, on these "
+        "releases. Curves that cross rank the rules differently for different "
+        "cost structures. Dominance describes the sample; it is not a test.",
+        markdown_table(
+            _murphy_markdown_table(evaluation.murphy_summary()),
+            float_format="{:.3f}",
+            index=False,
+        ),
+    ]
+    figure = metadata.get("figure")
+    if figure:
+        sections.append(f"![Murphy diagrams of the quantity rules]({figure})")
+    return sections
+
+
 def decision_markdown(
     evaluation: DecisionEvaluation, metadata: Mapping[str, Any] | None = None
 ) -> str:
@@ -2790,9 +2842,14 @@ def decision_markdown(
         "Markup of point_markup on the log(1 + sales) scale by fold, with the "
         "number of calibration residuals behind it.",
         markdown_table(_decision_markup_table(evaluation)),
+        *_murphy_section(evaluation, metadata),
         "## References",
         "Arrow, K. J., Harris, T. and Marschak, J. (1951). Optimal inventory "
         "policy. Econometrica, 19(3), 250-272.\n\n"
+        "Ehm, W., Gneiting, T., Jordan, A. and Krüger, F. (2016). Of quantiles "
+        "and expectiles: consistent scoring functions, Choquet representations "
+        "and forecast rankings. Journal of the Royal Statistical Society: "
+        "Series B, 78(3), 505-562.\n\n"
         "Gneiting, T. (2011). Quantiles as optimal point forecasts. "
         "International Journal of Forecasting, 27(2), 197-207.",
     ]
@@ -2817,6 +2874,13 @@ def decision_record(
             .to_dict(orient="records"),
             "per_fold": evaluation.per_fold.to_dict(orient="records"),
             "markups": evaluation.markups.to_dict(orient="records"),
+            "murphy": {
+                "n_thresholds": evaluation.n_thresholds,
+                "summary": evaluation.murphy_summary()
+                .reset_index()
+                .to_dict(orient="records"),
+                "curves": evaluation.murphy_curves().to_dict(orient="records"),
+            },
         }
     )
 

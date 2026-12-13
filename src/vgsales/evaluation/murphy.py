@@ -68,14 +68,38 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
 
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+
 THRESHOLD: Final = "threshold"
+FRACTILE: Final = "fractile"
 DOMINANCE_TOL: Final = 1e-9
+
+# Categorical slots of the reference palette in fixed order; the reference
+# forecast is drawn dashed in a neutral ink.
+_COLORS: Final = (
+    "#257de0",
+    "#f47230",
+    "#00b894",
+    "#f2a600",
+    "#ee7fac",
+    "#008a17",
+    "#6a4ce2",
+    "#ec4647",
+)
+MAX_FIGURE_FORECASTS: Final = len(_COLORS)
+_REFERENCE: Final = "#666666"
+_TEXT: Final = "#191919"
+_MUTED: Final = "#666666"
+_GRID: Final = "#e6e6e6"
+_TICKS: Final = (0.0, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0)
 
 
 def _check_level(level: float) -> float:
@@ -312,3 +336,129 @@ def murphy_dominance(
         integral_a=murphy_integral(a, y, level),
         integral_b=murphy_integral(b, y, level),
     )
+
+
+def _style(ax) -> None:
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(_MUTED)
+    ax.tick_params(colors=_MUTED, labelcolor=_TEXT, labelsize=9)
+    ax.grid(axis="y", color=_GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    ax.xaxis.label.set_color(_TEXT)
+    ax.yaxis.label.set_color(_TEXT)
+
+
+def _log_ticks(low: float, high: float, min_gap: float = 0.1) -> list[float]:
+    """Round ticks inside [low, high] at least ``min_gap`` of the span apart."""
+    span = np.log1p(high) - np.log1p(low)
+    ticks: list[float] = []
+    for tick in _TICKS:
+        if not low <= tick <= high:
+            continue
+        if ticks and np.log1p(tick) - np.log1p(ticks[-1]) < min_gap * span:
+            continue
+        ticks.append(tick)
+    return ticks
+
+
+def plot_murphy_diagrams(
+    curves: pd.DataFrame,
+    reference: str | None = None,
+    *,
+    path: str | Path | None = None,
+) -> Figure:
+    """Plot one Murphy diagram per quantile level, thresholds on a log scale.
+
+    Parameters
+    ----------
+    curves : pandas.DataFrame
+        Long table with the columns ``fractile``, ``threshold`` and one
+        column of mean elementary scores per forecast, as built by
+        :meth:`vgsales.evaluation.decisions.DecisionEvaluation.murphy_curves`.
+    reference : str, optional
+        Forecast drawn as a dashed neutral line, such as the point forecast.
+    path : str or Path, optional
+        File to save the figure to.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Figure with one panel per level, in increasing order.
+
+    Raises
+    ------
+    ImportError
+        If matplotlib is not installed.
+    ValueError
+        If the table has no forecast column, or more forecasts besides the
+        reference than the palette has slots.
+    """
+    try:
+        from matplotlib.figure import Figure
+        from matplotlib.lines import Line2D
+    except ImportError as error:
+        raise ImportError(
+            'the Murphy diagrams need matplotlib: pip install "vgsales[viz]"'
+        ) from error
+
+    names = [c for c in curves.columns if c not in (FRACTILE, THRESHOLD)]
+    if not names:
+        raise ValueError("curves has no forecast column")
+    if reference is not None and reference not in names:
+        raise ValueError(f"reference {reference!r} is not a column of curves")
+    others = [name for name in names if name != reference]
+    if len(others) > MAX_FIGURE_FORECASTS:
+        raise ValueError(
+            f"the figure shows at most {MAX_FIGURE_FORECASTS} forecasts besides "
+            "the reference"
+        )
+    levels = sorted(curves[FRACTILE].unique())
+    fig = Figure(figsize=(3.8 * len(levels) + 0.6, 4.2), layout="constrained")
+    axes = np.atleast_1d(fig.subplots(1, len(levels)))
+    colors = dict(zip(others, _COLORS, strict=False))
+    for ax, level in zip(axes, levels, strict=True):
+        block = curves[curves[FRACTILE] == level].sort_values(THRESHOLD)
+        theta = block[THRESHOLD].to_numpy()
+        # The curves are constant from one jump to the next.
+        if reference is not None:
+            ax.step(
+                theta, block[reference], where="post", color=_REFERENCE, lw=1.5, ls="--"
+            )
+        for name in others:
+            ax.step(theta, block[name], where="post", color=colors[name], lw=2)
+        ax.set_xscale("function", functions=(np.log1p, np.expm1))
+        ticks = _log_ticks(theta.min(), theta.max())
+        ax.set_xticks(ticks, [f"{t:g}" for t in ticks])
+        ax.set_xlim(theta.min(), theta.max())
+        ax.set_ylim(bottom=0.0)
+        ax.set_title(f"Fractile {level:.2f}", loc="left", fontsize=11, color=_TEXT)
+        ax.set_xlabel("Threshold (millions of units)")
+        _style(ax)
+    axes[0].set_ylabel("Mean elementary score")
+    handles = [Line2D([], [], color=colors[name], lw=2) for name in others]
+    labels = list(others)
+    if reference is not None:
+        handles.append(Line2D([], [], color=_REFERENCE, lw=1.5, ls="--"))
+        labels.append(reference)
+    fig.legend(
+        handles,
+        labels,
+        loc="outside lower center",
+        ncols=min(len(labels), 5),
+        frameon=False,
+        fontsize=9,
+        labelcolor=_TEXT,
+    )
+    fig.suptitle(
+        "Murphy diagrams of the quantity rules; lower is better at every "
+        "threshold, and the area under a curve is the mean pinball loss",
+        x=0.01,
+        ha="left",
+        fontsize=10,
+        color=_MUTED,
+    )
+    if path is not None:
+        fig.savefig(path, dpi=150, facecolor="white")
+    return fig

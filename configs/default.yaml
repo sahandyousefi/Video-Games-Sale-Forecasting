@@ -383,8 +383,7 @@ decisions:
   # Decision-based evaluation of `vgsales decisions`: each predictive
   # distribution of methods (gaussian, student_t, recalibrated,
   # quantile_grid, mlp_quantile_grid, mlp_mixture, built with the intervals
-  # settings) sets
-  # the quantity of a release at the critical fractile
+  # settings) sets the quantity of a release at the critical fractile
   # underage_cost / (underage_cost + overage_cost). The quantities are scored
   # on the expanding-window folds by the realized newsvendor cost, per
   # million units, against the point forecast of intervals.point_model and
@@ -393,6 +392,10 @@ decisions:
   methods: [gaussian, student_t]
   underage_costs: [1.0, 3.0, 9.0]
   overage_cost: 1.0
+  # Murphy diagrams (Ehm et al., 2016): the mean elementary quantile score of
+  # every rule at each fractile on n_thresholds thresholds, spaced evenly in
+  # log(1 + threshold) over the range of the quantities and the demand.
+  n_thresholds: 200
 
 simulation:
   # Coverage simulation of `vgsales simulate`, a check of the conformal

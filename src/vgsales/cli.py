@@ -74,8 +74,11 @@ release of the expanding-window folds at the critical fractile
 :math:`c_u / (c_u + c_o)` of each predictive distribution of
 ``decisions.methods``, and scores the quantities by their realized
 newsvendor cost against the point forecast of ``intervals.point_model``,
-with and without a markup estimated on the latest training years. It never
-reads the holdout.
+with and without a markup estimated on the latest training years. It adds
+the Murphy diagrams of the rules at each fractile, with the shares of
+``decisions.n_thresholds`` thresholds at which each rule scores below the
+point forecast and a check of dominance, and draws them when matplotlib is
+installed. It never reads the holdout.
 
 ``vgsales simulate`` reads no extract. It runs the Monte Carlo coverage
 simulation of :mod:`vgsales.evaluation.simulation` with the ``simulation``
@@ -220,7 +223,11 @@ from vgsales.evaluation.coverage import (
     plot_coverage_reliability,
 )
 from vgsales.evaluation.cv import compare_models, comparison_table
-from vgsales.evaluation.decisions import evaluate_decisions
+from vgsales.evaluation.decisions import (
+    POINT,
+    DecisionEvaluation,
+    evaluate_decisions,
+)
 from vgsales.evaluation.interval_cv import (
     compare_intervals,
     distribution_pit_table,
@@ -231,6 +238,7 @@ from vgsales.evaluation.interval_cv import (
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
 from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
+from vgsales.evaluation.murphy import MAX_FIGURE_FORECASTS, plot_murphy_diagrams
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
@@ -347,6 +355,7 @@ INTERVAL_SUMMARY = (
     "rmsle",
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
+MURPHY_FIGURE = Path("figures") / "murphy_diagrams.png"
 FIGURE_DIR = Path("figures")
 SIMULATION_DIR = "simulation"
 DRIFT_FAILURE = 3
@@ -1384,6 +1393,23 @@ def _decision_models(
     return {name: make_interval_model(name, config) for name in names}, skipped
 
 
+def _murphy_figure(result: DecisionEvaluation, directory: Path) -> Path | None:
+    if importlib.util.find_spec("matplotlib") is None:
+        print('\nskipped the Murphy diagrams: pip install "vgsales[viz]"')
+        return None
+    n_rules = len(result.rules) - 1
+    if n_rules > MAX_FIGURE_FORECASTS:
+        print(
+            f"\nskipped the Murphy diagrams: they show at most "
+            f"{MAX_FIGURE_FORECASTS} rules besides point, got {n_rules}"
+        )
+        return None
+    path = directory / MURPHY_FIGURE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plot_murphy_diagrams(result.murphy_curves(), reference=POINT, path=path)
+    return path
+
+
 def _decisions(args: argparse.Namespace, config: Config) -> int:
     if config.target.transform != "log1p":
         raise ValueError("decision costs need target.transform: log1p")
@@ -1407,6 +1433,7 @@ def _decisions(args: argparse.Namespace, config: Config) -> int:
         underage_costs=settings.underage_costs,
         overage_cost=settings.overage_cost,
         calibration_years=intervals.calibration_years,
+        n_thresholds=settings.n_thresholds,
     )
     print(
         f"\nnewsvendor cost per release, overage cost {settings.overage_cost:g} "
@@ -1415,13 +1442,23 @@ def _decisions(args: argparse.Namespace, config: Config) -> int:
     print(result.summary().to_string(float_format="{:.4f}".format))
     print("\nrule minus point, signed-rank tests of the fold mean costs:")
     print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    print(
+        f"\nMurphy diagrams against point, shares of {settings.n_thresholds} "
+        "thresholds:"
+    )
+    print(result.murphy_summary().to_string(float_format="{:.3f}".format))
     directory = _report_dir(args, config, source)
     if directory is not None:
+        directory = Path(directory)
         metadata = _metadata(config, dataset, source)
         if skipped:
             metadata["skipped_models"] = skipped
+        figure = _murphy_figure(result, directory)
+        if figure is not None:
+            metadata["figure"] = MURPHY_FIGURE.as_posix()
         paths = write_decision_report(result, directory, metadata)
-        print("\nwrote " + ", ".join(str(path) for path in paths))
+        written = [*paths, figure] if figure is not None else list(paths)
+        print("\nwrote " + ", ".join(str(path) for path in written))
     return 0
 
 

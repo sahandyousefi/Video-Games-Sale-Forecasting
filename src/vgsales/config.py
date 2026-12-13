@@ -960,12 +960,15 @@ class DecisionConfig:
     The quantities are compared on the expanding-window folds with the point
     forecast of ``intervals.point_model`` and with that forecast raised by a
     markup from the residuals of the latest ``intervals.calibration_years``
-    (:mod:`vgsales.evaluation.decisions`). Costs are per million units.
+    (:mod:`vgsales.evaluation.decisions`). Costs are per million units. The
+    Murphy diagrams of the rules at each fractile are evaluated on
+    ``n_thresholds`` thresholds.
     """
 
     methods: tuple[str, ...] = ("gaussian", "student_t")
     underage_costs: tuple[float, ...] = (1.0, 3.0, 9.0)
     overage_cost: float = 1.0
+    n_thresholds: int = 200
 
     def __post_init__(self) -> None:
         for name in ("methods", "underage_costs"):
@@ -995,6 +998,7 @@ class DecisionConfig:
             raise ValueError(f"decisions.underage_costs has duplicates: {costs}")
         object.__setattr__(self, "underage_costs", costs)
         object.__setattr__(self, "overage_cost", float(self.overage_cost))
+        _require_int("decisions.n_thresholds", self.n_thresholds, 2)
 
 
 @dataclass(frozen=True)
