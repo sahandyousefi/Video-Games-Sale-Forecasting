@@ -26,8 +26,8 @@ release years that the model has not seen.
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
-|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions and their recalibration, slate totals with a shared year effect, registries, series baselines
-|   |   `-- neural/            PyTorch data loading, networks, multi-quantile network and training
+|   |-- models/                target transform, recency weights, baselines, gradient boosting, forecast combination, quantile regression on interval levels and on a grid, conformal, Mondrian, weighted and normalized conformal intervals, adaptive conformal levels, Gaussian and Student-t predictive distributions and their recalibration, Gaussian mixture distributions, slate totals with a shared year effect, registries, series baselines
+|   |   `-- neural/            PyTorch data loading, networks, multi-quantile network, mixture density network and training
 |   |-- tuning/                search spaces, Optuna search with time-series CV, tuned-parameter files
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, Kupiec and Christoffersen backtests of interval misses, rolling-origin evaluation, holdout bootstrap of model differences, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
@@ -205,7 +205,6 @@ evaluation ranks the quantity rules at three cost ratios; whether one rule
 is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
-- [ ] 18.3a Add a mixture density network (Bishop, 1994): the entity-embedding network with heads for the weights, means and scales of $M$ Gaussian components of $z$, trained on the negative log-likelihood with temporal early stopping, with quantiles on the grid by bisection of the mixture distribution function.
 - [ ] 18.3b Register the mixture network as the interval method `mlp_mixture` (dl extras), scored on the quantile grid in `vgsales intervals` and available to `vgsales decisions`.
 - [ ] 18.4a Add Murphy diagrams of quantile forecasts (Ehm et al., 2016): the mean elementary quantile score of each rule over a grid of thresholds at a fractile, whose integral over the thresholds is the pinball loss, and a check of dominance between two rules over all consistent scoring functions at that level.
 - [ ] 18.4b Report the Murphy diagrams of the quantity rules at each fractile in `vgsales decisions`, with the share of thresholds at which each distribution scores below the point forecast.
@@ -347,3 +346,4 @@ examined. This phase addresses these gaps.
 - [x] 2026-12-12: 18.1b Register recalibration as the interval method `recalibrated` with its base distribution in the `intervals` configuration, report the recalibrated levels of the interval bounds by fold, and make it available to `vgsales decisions`.
 - [x] 2026-12-12: 18.2a Add backtests of interval forecasts from market risk: the proportion-of-failures likelihood ratio test of Kupiec (1995), and the test of independence of consecutive misses against a first-order Markov alternative and the joint conditional coverage test of Christoffersen (1998), with releases ordered by release date.
 - [x] 2026-12-13: 18.2b Report the backtests of every interval method on the pooled out-of-fold rows in `vgsales intervals`, and of the bundle on the holdout in `vgsales bundle`.
+- [x] 2026-12-13: 18.3a Add a mixture density network (Bishop, 1994): the entity-embedding network with heads for the weights, means and scales of $M$ Gaussian components of $z$, trained on the negative log-likelihood with temporal early stopping, with quantiles on the grid by bisection of the mixture distribution function.
