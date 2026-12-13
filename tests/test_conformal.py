@@ -265,6 +265,7 @@ def test_interval_methods_registry() -> None:
         "recalibrated",
         "quantile_grid",
         "mlp_quantile_grid",
+        "mlp_mixture",
         "cqr",
     )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)
@@ -451,6 +452,37 @@ def test_quantile_network_method(monkeypatch) -> None:
     uneven = config_from_dict({"intervals": {"alpha": 0.2, "n_levels": 8}})
     with pytest.raises(ValueError, match="does not contain"):
         make_interval_model("mlp_quantile_grid", uneven)
+
+
+def test_mixture_network_method(monkeypatch) -> None:
+    config = config_from_dict(
+        {
+            "intervals": {
+                "alpha": 0.2,
+                "n_levels": 9,
+                "mixture_components": 2,
+                "mixture_min_scale": 0.05,
+            },
+            "models": {"params": {"mlp": {"hidden": [16], "max_epochs": 5}}},
+        }
+    )
+    monkeypatch.setattr(
+        "vgsales.models.intervals.missing_dependency",
+        lambda name, config=None: "torch is not installed" if name == "mlp" else None,
+    )
+    assert interval_dependency("mlp_mixture", config) == "torch is not installed"
+    with pytest.raises(ImportError, match="mlp_mixture"):
+        make_interval_model("mlp_mixture", config)
+    monkeypatch.undo()
+    pytest.importorskip("torch")
+    model = make_interval_model("mlp_mixture", config)
+    assert (model.n_components, model.min_scale) == (2, 0.05)
+    assert (model.n_levels, model.alpha) == (9, 0.2)
+    assert (tuple(model.hidden), model.max_epochs) == ((16,), 5)
+    assert model.random_state == config.seed
+    uneven = config_from_dict({"intervals": {"alpha": 0.2, "n_levels": 8}})
+    with pytest.raises(ValueError, match="does not contain"):
+        make_interval_model("mlp_mixture", uneven)
 
 
 def test_normalized_intervals_on_the_folds(dataset) -> None:

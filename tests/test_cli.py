@@ -962,6 +962,51 @@ def test_quantile_network_in_intervals_and_decisions(
     assert "0.80" in out
 
 
+@pytest.mark.skipif(not is_available("mlp"), reason="torch is not installed")
+def test_mixture_network_in_intervals_and_decisions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "mixture.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 2\n  min_train_years: 5\n"
+        "models:\n  params:\n    mlp: {hidden: [16], max_epochs: 10, patience: 3}\n"
+        "intervals:\n  alpha: 0.2\n  n_levels: 9\n  point_model: ridge\n"
+        "  mixture_components: 2\n"
+        "decisions:\n  underage_costs: [4.0]\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--methods", "mlp_mixture", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "PIT shares on the quantile grid (10 bins" in out
+    assert "mixture components by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    method = record["methods"]["mlp_mixture"]
+    assert method["summary"]["pooled"]["crps_grid"] > 0
+    assert "crps_log" not in method["summary"]["pooled"]
+    assert method["diagnostics"] == [
+        "best_epoch",
+        "validation_nll",
+        "effective_components",
+        "quartile_skewness",
+    ]
+    for fold in method["per_fold"]:
+        assert 1.0 <= fold["effective_components"] <= 2.0
+        assert -1.0 <= fold["quartile_skewness"] <= 1.0
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "- mlp_mixture: mixture density network" in markdown
+    assert "(2 components, scales floored at 0.01) (9 levels k / 10)" in markdown
+    assert "## Mixture components" in markdown
+
+    argv = ["decisions", "--config", str(path), "--synthetic", N_TITLES]
+    assert main([*argv, "--methods", "mlp_mixture"]) == 0
+    out = capsys.readouterr().out
+    assert "mlp_mixture" in out
+    assert "0.80" in out
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_skip_the_figure_beyond_three_methods(
     interval_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]

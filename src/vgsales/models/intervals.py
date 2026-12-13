@@ -43,6 +43,11 @@ all methods can be cross-validated on identical folds by
   level of the same grid, non-crossing by construction and trained on the
   pinball loss averaged over the grid, with the ``models.params`` of ``mlp``
   (:mod:`vgsales.models.neural.quantile`).
+- ``mlp_mixture``: a mixture density network on the same embeddings, with
+  ``intervals.mixture_components`` Gaussian components of the modelling-scale
+  target trained on the negative log-likelihood and quantiles on the grid
+  found by bisection, with the ``models.params`` of ``mlp``
+  (:mod:`vgsales.models.neural.mixture`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -89,6 +94,7 @@ INTERVAL_METHODS: Final = (
     "recalibrated",
     "quantile_grid",
     "mlp_quantile_grid",
+    "mlp_mixture",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
@@ -125,6 +131,11 @@ METHOD_SUMMARIES: Final = {
     "an equally spaced grid, increasing by construction and trained on the "
     "pinball loss averaged over the grid, with the median and the interval "
     "read from the grid, fitted on all training years",
+    "mlp_mixture": "mixture density network on entity embeddings that predicts "
+    "the weights, means and scales of Gaussian components of log(1 + sales), "
+    "trained on the negative log-likelihood, with quantiles on the grid found by "
+    "bisection of the mixture distribution function and the median and the "
+    "interval read from the grid, fitted on all training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -152,7 +163,7 @@ def interval_dependency(method: str, config: Config) -> str | None:
         )
     if method in POINT_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model, config)
-    if method == "mlp_quantile_grid":
+    if method in ("mlp_quantile_grid", "mlp_mixture"):
         return missing_dependency("mlp")
     return missing_dependency("lightgbm")
 
@@ -279,6 +290,18 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
 
         grid_interval_index(settings.n_levels, settings.alpha)
         return QuantileMLPRegressor(
+            n_levels=settings.n_levels,
+            alpha=settings.alpha,
+            config=config.features,
+            **model_params("mlp", config),
+        )
+    if method == "mlp_mixture":
+        from vgsales.models.neural.mixture import MixtureMLPRegressor
+
+        grid_interval_index(settings.n_levels, settings.alpha)
+        return MixtureMLPRegressor(
+            n_components=settings.mixture_components,
+            min_scale=settings.mixture_min_scale,
             n_levels=settings.n_levels,
             alpha=settings.alpha,
             config=config.features,

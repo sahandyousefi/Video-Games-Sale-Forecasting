@@ -33,6 +33,7 @@ DECISION_METHODS = (
     "recalibrated",
     "quantile_grid",
     "mlp_quantile_grid",
+    "mlp_mixture",
 )
 # Base distributions of the recalibrated interval method.
 RECALIBRATION_BASES = ("gaussian", "student_t")
@@ -741,7 +742,10 @@ class IntervalConfig:
     distribution on a grid, are scored on the grid of ``n_levels`` levels
     :math:`k / (n + 1)`; a grid method must contain the median and the
     bounds of the interval, which is checked when the method is built. The
-    multi-quantile network uses the ``models.params`` of ``mlp``.
+    multi-quantile network and the mixture density network use the
+    ``models.params`` of ``mlp``; the mixture has ``mixture_components``
+    Gaussian components whose scales are floored at ``mixture_min_scale`` on
+    the modelling scale.
     ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
@@ -781,6 +785,8 @@ class IntervalConfig:
     scale_floor: float = 0.05
     n_levels: int = 19
     recalibration_base: str = "student_t"
+    mixture_components: int = 3
+    mixture_min_scale: float = 0.01
     bundle_method: str = "conformal"
     bundle_gamma: float = 0.25
     adaptive_years: int | None = 10
@@ -870,6 +876,17 @@ class IntervalConfig:
                 "intervals.recalibration_base must be one of "
                 f"{RECALIBRATION_BASES}, got {self.recalibration_base!r}"
             )
+        _require_int("intervals.mixture_components", self.mixture_components, 1)
+        scale = self.mixture_min_scale
+        if isinstance(scale, bool) or not isinstance(scale, int | float):
+            raise TypeError(
+                f"intervals.mixture_min_scale must be a number, got {scale!r}"
+            )
+        if not 0.0 < scale < float("inf"):
+            raise ValueError(
+                f"intervals.mixture_min_scale must be positive and finite, got {scale}"
+            )
+        object.__setattr__(self, "mixture_min_scale", float(scale))
 
     def _check_weighted(self) -> None:
         categorical = tuple(self.weighted_categorical)

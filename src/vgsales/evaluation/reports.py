@@ -1659,6 +1659,10 @@ _DIAGNOSTIC_COLUMNS = {
     "pit_ks": ("PIT KS distance", "{:.3f}"),
     "lower_level": ("Level of lower bound", "{:.3f}"),
     "upper_level": ("Level of upper bound", "{:.3f}"),
+    "best_epoch": ("Epochs", "{:.0f}"),
+    "validation_nll": ("Validation NLL", "{:.3f}"),
+    "effective_components": ("Effective components", "{:.2f}"),
+    "quartile_skewness": ("Quartile skewness", "{:.3f}"),
 }
 
 DIAGNOSTIC_SECTIONS: Final = {
@@ -1723,6 +1727,20 @@ DIAGNOSTIC_SECTIONS: Final = {
         "central interval are read; without recalibration they are alpha/2 "
         "and 1 - alpha/2, and an asymmetric shift indicates a skewed residual "
         "distribution.",
+    ),
+    "mlp_mixture": (
+        "Mixture components",
+        "Diagnostics of the mixture density network, with the validation rows "
+        "of each fold as the forecast batch. Epochs is the number of epochs "
+        "selected on the latest training years, and the validation NLL the "
+        "negative log-likelihood per release of log(1 + sales) on those years "
+        "at that epoch. Effective components is the mean over the validation "
+        "rows of 1 / sum pi_m^2, between 1 when one component carries the "
+        "whole weight and the number of components when the weights are "
+        "equal. Quartile skewness is the mean of (Q(3/4) + Q(1/4) - 2 Q(1/2)) "
+        "/ (Q(3/4) - Q(1/4)) of the predictive distributions on the log scale; "
+        "it is zero for a symmetric distribution such as the Gaussian or the "
+        "Student-t, and positive when the right tail is longer.",
     ),
 }
 
@@ -1977,9 +1995,15 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
             )
         if method == "recalibrated" and settings.get("recalibration_base"):
             summary += f" (base distribution: {settings['recalibration_base']})"
+        if method == "mlp_mixture" and settings.get("mixture_components"):
+            summary += (
+                f" ({settings['mixture_components']} components, scales floored "
+                f"at {settings.get('mixture_min_scale')})"
+            )
         if method in (
             "quantile_grid",
             "mlp_quantile_grid",
+            "mlp_mixture",
             "recalibrated",
         ) and settings.get("n_levels"):
             n_levels = settings["n_levels"]

@@ -71,6 +71,7 @@ from vgsales.models.neural.regressor import EmbeddingMLPRegressor
 from vgsales.models.quantile import grid_interval_index
 
 N_PARAMETERS = 3
+QUARTILES = (0.25, 0.5, 0.75)
 _HALF_LOG_TWO_PI = 0.5 * math.log(2.0 * math.pi)
 
 
@@ -348,3 +349,26 @@ class MixtureMLPRegressor(EmbeddingMLPRegressor):
         quantiles = self.predict_quantiles(X)
         lower, _, upper = self.interval_index_
         return quantiles[:, lower], quantiles[:, upper]
+
+    def interval_diagnostics(self, X: pd.DataFrame) -> dict[str, float]:
+        """Training and shape diagnostics of the mixtures of the batch ``X``.
+
+        Returns
+        -------
+        dict of str to float
+            ``best_epoch``, the number of epochs of the kept network;
+            ``validation_nll``, the negative log-likelihood per row of the
+            inner validation fold, NaN without one; ``effective_components``,
+            the mean over the rows of :math:`1 / \\sum_m \\pi_m^2`; and
+            ``quartile_skewness``, the mean over the rows of
+            :math:`(Q(3/4) + Q(1/4) - 2 Q(1/2)) / (Q(3/4) - Q(1/4))`, zero for
+            a symmetric distribution.
+        """
+        weights, means, scales = self.predict_mixture(X)
+        q1, q2, q3 = mixture_quantiles(QUARTILES, weights, means, scales).T
+        return {
+            "best_epoch": float(self.best_epoch_),
+            "validation_nll": self.validation_nll_,
+            "effective_components": float(np.mean(1.0 / (weights**2).sum(axis=1))),
+            "quartile_skewness": float(np.mean((q3 + q1 - 2.0 * q2) / (q3 - q1))),
+        }

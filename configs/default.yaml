@@ -268,7 +268,11 @@ intervals:
   # levels, scored as a predictive distribution; mlp_quantile_grid: an
   # entity-embedding network (dl extras, models.params.mlp) with one output
   # per level of the same grid, increasing by construction and trained on the
-  # pinball loss, scored like quantile_grid; recalibrated: the
+  # pinball loss, scored like quantile_grid; mlp_mixture: a mixture density
+  # network on the same embeddings (dl extras, models.params.mlp) with
+  # mixture_components Gaussian components of log(1 + sales), trained on the
+  # negative log-likelihood, with its quantiles on the grid found by
+  # bisection and scored like quantile_grid; recalibrated: the
   # recalibration_base distribution with its quantiles read at the levels
   # given by the empirical quantile function of its PIT values on the
   # calibration years, scored like quantile_grid; cqr: conformalized quantile
@@ -332,6 +336,10 @@ intervals:
   n_levels: 19
   # Base distribution of the recalibrated method: gaussian or student_t.
   recalibration_base: student_t
+  # Number of Gaussian components of the mlp_mixture method, and the floor of
+  # their scales on the log(1 + sales) scale.
+  mixture_components: 3
+  mixture_min_scale: 0.01
   # Adaptive conformal inference (Gibbs and Candès, 2021), evaluated by
   # `vgsales intervals` over the last adaptive_years development years, one
   # year per step. For each year, point_model is fitted on the earlier years
@@ -374,7 +382,8 @@ slate:
 decisions:
   # Decision-based evaluation of `vgsales decisions`: each predictive
   # distribution of methods (gaussian, student_t, recalibrated,
-  # quantile_grid, mlp_quantile_grid, built with the intervals settings) sets
+  # quantile_grid, mlp_quantile_grid, mlp_mixture, built with the intervals
+  # settings) sets
   # the quantity of a release at the critical fractile
   # underage_cost / (underage_cost + overage_cost). The quantities are scored
   # on the expanding-window folds by the realized newsvendor cost, per

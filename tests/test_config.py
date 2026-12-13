@@ -331,6 +331,8 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.bundle_gamma == pytest.approx(0.25)
     assert cfg.intervals.n_levels == 19
     assert cfg.intervals.recalibration_base == "student_t"
+    assert cfg.intervals.mixture_components == 3
+    assert cfg.intervals.mixture_min_scale == pytest.approx(0.01)
     assert cfg.intervals.adaptive_years == 10
     assert cfg.intervals.adaptive_gammas == (0.1, 0.25, 0.5)
     assert cfg.intervals.forecast_bins == 5
@@ -401,6 +403,11 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"n_levels": 0}}, ValueError),
         ({"intervals": {"n_levels": 19.0}}, TypeError),
         ({"intervals": {"recalibration_base": "quantile_grid"}}, ValueError),
+        ({"intervals": {"mixture_components": 0}}, ValueError),
+        ({"intervals": {"mixture_components": 2.0}}, TypeError),
+        ({"intervals": {"mixture_min_scale": 0.0}}, ValueError),
+        ({"intervals": {"mixture_min_scale": float("inf")}}, ValueError),
+        ({"intervals": {"mixture_min_scale": "0.01"}}, TypeError),
         ({"intervals": {"forecast_bins": 1}}, ValueError),
         ({"intervals": {"forecast_bins": 5.0}}, TypeError),
     ],

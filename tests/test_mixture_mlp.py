@@ -17,7 +17,7 @@ from vgsales.features.prerelease import (  # noqa: E402
     build_prerelease_features,
 )
 from vgsales.features.tabular import TabularEncoder  # noqa: E402
-from vgsales.models.mixture import mixture_logpdf  # noqa: E402
+from vgsales.models.mixture import mixture_logpdf, mixture_quantiles  # noqa: E402
 from vgsales.models.neural.data import TabularDataset  # noqa: E402
 from vgsales.models.neural.mixture import (  # noqa: E402
     MixtureDensityMLP,
@@ -160,6 +160,23 @@ def test_one_component_is_a_heteroscedastic_gaussian(
     expected = means + scales * norm.ppf(np.arange(1, 10) / 10)[None, :]
     quantiles = single.predict_quantiles(X.head(20))
     np.testing.assert_allclose(quantiles, expected, atol=1e-8)
+
+
+def test_interval_diagnostics_describe_the_mixtures(
+    data: tuple[pd.DataFrame, np.ndarray], model: MixtureMLPRegressor
+) -> None:
+    X, _ = data
+    rows = X.head(40)
+    diagnostics = model.interval_diagnostics(rows)
+    assert diagnostics["best_epoch"] == model.best_epoch_
+    assert diagnostics["validation_nll"] == model.validation_nll_
+    weights, means, scales = model.predict_mixture(rows)
+    simpson = 1.0 / (weights**2).sum(axis=1)
+    assert diagnostics["effective_components"] == pytest.approx(simpson.mean())
+    assert 1.0 <= diagnostics["effective_components"] <= 3.0
+    q1, q2, q3 = mixture_quantiles([0.25, 0.5, 0.75], weights, means, scales).T
+    skewness = np.mean((q3 + q1 - 2.0 * q2) / (q3 - q1))
+    assert diagnostics["quartile_skewness"] == pytest.approx(skewness)
 
 
 def test_model_is_reproducible_and_checks_the_grid(
