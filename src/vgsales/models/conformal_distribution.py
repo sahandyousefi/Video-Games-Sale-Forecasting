@@ -1,0 +1,390 @@
+r"""Split conformal predictive distributions of log sales.
+
+The conformal intervals of :mod:`vgsales.models.conformal` guarantee the
+coverage of one central interval. A conformal predictive system (Vovk et
+al., 2019) gives a whole predictive distribution whose probability integral
+transform is uniform in finite samples when the calibration and forecast
+releases are exchangeable, so that every one of its quantiles is calibrated
+at its own level. This module implements the split version (Vovk et al.,
+2020).
+
+As for split conformal intervals, the point model :math:`\hat\mu` and,
+optionally, a scale model :math:`\hat\sigma > 0` are fitted on the proper
+training set :math:`\mathcal{D}_1`, and the latest ``calibration_years``
+release years form the calibration set :math:`\mathcal{D}_2`. The scores are
+the signed, standardized residuals
+
+.. math::
+
+    e_i = \frac{z_i - \hat\mu(x_i)}{\hat\sigma(x_i)}, \qquad
+    i \in \mathcal{D}_2,
+
+with :math:`\hat\sigma \equiv 1` without a scale model and the floored scale
+of :class:`vgsales.models.normalized.NormalizedConformalRegressor` with one.
+With :math:`e_{(1)} \le \dots \le e_{(n)}` the sorted scores, the predictive
+distribution of a release with features :math:`x` puts mass
+:math:`1 / (n + 1)` on each value :math:`\hat\mu(x) + \hat\sigma(x) e_{(i)}`
+and leaves the remaining :math:`1 / (n + 1)` to the score of the release
+itself. Its quantile at level :math:`\tau` is
+
+.. math::
+
+    q_\tau(x) = \hat\mu(x) + \hat\sigma(x)\, e_{(k)}, \qquad
+    k = \lceil (n + 1)\tau \rceil,
+
+which is finite for :math:`\tau \le n / (n + 1)`. For a new exchangeable
+release with continuous scores the rank of its score among the
+:math:`n + 1` scores is uniform, so :math:`P(z < q_\tau(x)) = (k - 1) /
+(n + 1) < \tau \le k / (n + 1) = P(z \le q_\tau(x))`: :math:`q_\tau` is a
+:math:`\tau`-quantile of the distribution of :math:`z`, and the central
+interval :math:`[q_{\alpha/2}, q_{1 - \alpha/2}]` misses with probability at
+most :math:`\alpha`. The randomized PIT
+
+.. math::
+
+    u = \frac{\#\{i : e_i < e\} + U \left(\#\{i : e_i = e\} + 1\right)}{n + 1},
+    \qquad U \sim \mathrm{Uniform}(0, 1),
+
+of a release with score :math:`e` is then exactly uniform on :math:`[0, 1]`,
+which is the validity property of a conformal predictive system. Ties among
+the scores do not affect it.
+
+Unlike the Gaussian and Student-t distributions, the shape of the
+distribution is the empirical shape of the calibration residuals, so it can
+be skewed, and unlike recalibration (:mod:`vgsales.models.recalibration`) its
+calibration has a finite-sample guarantee. The guarantee is marginal over
+releases and requires exchangeability of the calibration and forecast
+years; the scale model only changes how the spread varies between releases.
+The median :math:`q_{1/2}(x)` is the point forecast shifted by the median
+score, which removes a median bias of :math:`\hat\mu` on the calibration
+years. The distribution is known through its quantiles on the grid
+:math:`k / (K + 1)` (:func:`vgsales.evaluation.probabilistic.quantile_grid`),
+which requires :math:`n \ge K` calibration rows and must contain the levels
+of the central interval.
+
+References
+----------
+Vovk, V., Shen, J., Manokhin, V. and Xie, M. (2019). Nonparametric predictive
+distributions based on conformal prediction. Machine Learning, 108(3),
+445-474.
+
+Vovk, V., Petej, I., Nouretdinov, I., Manokhin, V. and Gammerman, A. (2020).
+Computationally efficient versions of conformal predictive distributions.
+Neurocomputing, 397, 292-308.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Final
+
+import numpy as np
+import pandas as pd
+from numpy.typing import ArrayLike
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.utils.validation import check_is_fitted
+
+from vgsales.data.temporal import RELEASE_YEAR
+from vgsales.evaluation.probabilistic import quantile_grid
+from vgsales.models.conformal import SplitConformalRegressor, calibration_split
+from vgsales.models.normalized import NormalizedConformalRegressor
+from vgsales.models.quantile import grid_interval_index
+
+QUARTILES: Final = (0.25, 0.5, 0.75)
+CONFORMAL_DISTRIBUTION_DIAGNOSTICS: Final = (
+    "n_calibration",
+    "median_offset",
+    "quartile_skewness",
+)
+
+
+def conformal_ranks(n: int, levels: ArrayLike) -> np.ndarray:
+    """Ranks :math:`\\lceil (n + 1)\\tau \\rceil` of the quantiles at ``levels``.
+
+    Parameters
+    ----------
+    n : int
+        Number of calibration scores.
+    levels : array-like of float
+        Levels in (0, 1).
+
+    Returns
+    -------
+    numpy.ndarray of int
+        One-based ranks in the sorted scores.
+
+    Raises
+    ------
+    ValueError
+        If a level lies outside (0, 1) or a rank exceeds ``n``, that is a
+        quantile is unbounded.
+    """
+    if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 1:
+        raise ValueError(f"n must be a positive integer, got {n!r}")
+    tau = np.asarray(levels, dtype=np.float64)
+    if tau.size == 0 or not ((tau > 0.0) & (tau < 1.0)).all():
+        raise ValueError("levels must lie strictly between 0 and 1")
+    # Rounding guards against products such as 20 * 0.95 landing above 19.
+    ranks = np.ceil(np.round((n + 1) * tau, 9)).astype(np.int64)
+    if ranks.max() > n:
+        largest = float(tau.max())
+        needed = math.ceil(round(largest / (1.0 - largest), 9))
+        raise ValueError(
+            f"{n} calibration rows leave the quantile at level {largest:.4g} "
+            f"unbounded; at least {needed} are needed"
+        )
+    return ranks
+
+
+def conformal_pit(
+    scores: ArrayLike, new_scores: ArrayLike, random_state: int | None = None
+) -> np.ndarray:
+    """Randomized PIT of new scores against the calibration scores.
+
+    Parameters
+    ----------
+    scores : array-like of float
+        Calibration scores, in any order.
+    new_scores : array-like of float
+        Scores of the forecast rows.
+    random_state : int, optional
+        Seed of the uniform draws that break ties.
+
+    Returns
+    -------
+    numpy.ndarray
+        :math:`(\\#\\{e_i < e\\} + U (\\#\\{e_i = e\\} + 1)) / (n + 1)` for
+        every new score :math:`e`, in (0, 1).
+    """
+    calibration = np.sort(np.asarray(scores, dtype=np.float64).ravel())
+    values = np.asarray(new_scores, dtype=np.float64)
+    if calibration.size == 0 or not np.isfinite(calibration).all():
+        raise ValueError("scores must be non-empty and finite")
+    if not np.isfinite(values).all():
+        raise ValueError("new_scores must be finite")
+    below = np.searchsorted(calibration, values, side="left")
+    equal = np.searchsorted(calibration, values, side="right") - below
+    draws = np.random.default_rng(random_state).uniform(size=values.shape)
+    return (below + draws * (equal + 1)) / (calibration.size + 1)
+
+
+class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
+    """Split conformal predictive distribution around a point model.
+
+    Parameters
+    ----------
+    estimator : estimator
+        Unfitted point regressor that takes the pre-release feature frame
+        and the modelling-scale target.
+    scale_estimator : estimator, optional
+        Unfitted regressor of the absolute residual, as for
+        :class:`vgsales.models.normalized.NormalizedConformalRegressor`.
+        When None the scores are the signed residuals.
+    n_levels : int, default 19
+        Number :math:`K` of levels :math:`k / (K + 1)` of the returned grid,
+        which must contain :math:`\\alpha / 2`, 1/2 and
+        :math:`1 - \\alpha / 2`.
+    alpha : float, default 0.1
+        Nominal miscoverage of the central interval read from the grid.
+    calibration_years : int, default 2
+        Number of latest release years of the training rows that form the
+        calibration set.
+    scale_folds : int or None, default 3
+        Title folds of the cross-fitted residuals of the scale target.
+    scale_floor : float, default 0.05
+        Lower bound of the scale as a fraction of the mean absolute
+        residual of the proper training set.
+    random_state : int, optional
+        Seed of the uniform draws of the randomized PIT.
+
+    Attributes
+    ----------
+    conformal_ : SplitConformalRegressor
+        Fitted split or normalized conformal model that holds the point
+        model and, with a scale model, the scale.
+    estimator_ : estimator
+        Point model fitted on the proper training set.
+    scores_ : numpy.ndarray
+        Sorted signed scores :math:`e_{(1)} \\le \\dots \\le e_{(n)}` of the
+        calibration rows.
+    levels_ : tuple of float
+        Grid levels.
+    ranks_ : numpy.ndarray of int
+        Rank in ``scores_`` of the score of each grid quantile.
+    interval_index_ : tuple of int
+        Positions in ``levels_`` of the lower bound, the median and the
+        upper bound.
+    n_calibration_ : int
+        Number of calibration rows :math:`n`.
+    """
+
+    def __init__(
+        self,
+        estimator: BaseEstimator | None = None,
+        scale_estimator: BaseEstimator | None = None,
+        n_levels: int = 19,
+        alpha: float = 0.1,
+        calibration_years: int = 2,
+        scale_folds: int | None = 3,
+        scale_floor: float = 0.05,
+        random_state: int | None = None,
+    ) -> None:
+        self.estimator = estimator
+        self.scale_estimator = scale_estimator
+        self.n_levels = n_levels
+        self.alpha = alpha
+        self.calibration_years = calibration_years
+        self.scale_folds = scale_folds
+        self.scale_floor = scale_floor
+        self.random_state = random_state
+
+    def _make_conformal(self) -> SplitConformalRegressor:
+        if self.scale_estimator is None:
+            return SplitConformalRegressor(
+                self.estimator,
+                alpha=self.alpha,
+                calibration_years=self.calibration_years,
+            )
+        return NormalizedConformalRegressor(
+            self.estimator,
+            self.scale_estimator,
+            alpha=self.alpha,
+            calibration_years=self.calibration_years,
+            scale_folds=self.scale_folds,
+            scale_floor=self.scale_floor,
+        )
+
+    def fit(self, X: pd.DataFrame, y: ArrayLike) -> ConformalDistributionRegressor:
+        """Fit the point model on the earlier years and score the latest ones.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Pre-release feature frame with the ``release_year`` column.
+        y : array-like of float
+            Target on the modelling scale.
+
+        Returns
+        -------
+        ConformalDistributionRegressor
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If the grid lacks the interval levels, or the calibration set has
+            fewer rows than the grid has levels.
+        """
+        if not isinstance(X, pd.DataFrame) or RELEASE_YEAR not in X.columns:
+            raise ValueError(f"X must be a DataFrame with a '{RELEASE_YEAR}' column")
+        self.interval_index_ = grid_interval_index(self.n_levels, self.alpha)
+        levels = quantile_grid(self.n_levels)
+        z = np.asarray(y, dtype=np.float64)
+        conformal = self._make_conformal().fit(X, z)
+        # The same deterministic split as inside the conformal model's fit.
+        _, cal_idx = calibration_split(X, self.calibration_years)
+        scores = np.sort(self._standardize(conformal, X.iloc[cal_idx], z[cal_idx]))
+        self.ranks_ = conformal_ranks(scores.size, levels)
+        self.conformal_ = conformal
+        self.estimator_ = conformal.estimator_
+        self.scores_ = scores
+        self.levels_ = tuple(float(t) for t in levels)
+        self.n_calibration_ = int(scores.size)
+        self.n_features_in_ = X.shape[1]
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    @staticmethod
+    def _scale(conformal: SplitConformalRegressor, X: pd.DataFrame) -> np.ndarray:
+        if isinstance(conformal, NormalizedConformalRegressor):
+            return conformal.predict_scale(X)
+        return np.ones(len(X))
+
+    def _standardize(
+        self, conformal: SplitConformalRegressor, X: pd.DataFrame, z: np.ndarray
+    ) -> np.ndarray:
+        return (z - conformal.predict(X)) / self._scale(conformal, X)
+
+    def predict_scale(self, X: pd.DataFrame) -> np.ndarray:
+        """Scale :math:`\\hat\\sigma(x)` of each row, one without a scale model."""
+        check_is_fitted(self, "conformal_")
+        return self._scale(self.conformal_, X)
+
+    def predict_quantile_grid(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Grid levels and the conformal quantiles of each row.
+
+        Returns
+        -------
+        levels : numpy.ndarray of shape (n_levels,)
+            The grid levels.
+        quantiles : numpy.ndarray of shape (n_rows, n_levels)
+            Quantiles on the modelling scale, non-decreasing within each row.
+        """
+        check_is_fitted(self, "scores_")
+        center = self.conformal_.predict(X)
+        scale = self.predict_scale(X)
+        offsets = self.scores_[self.ranks_ - 1]
+        quantiles = center[:, None] + scale[:, None] * offsets[None, :]
+        return np.asarray(self.levels_, dtype=np.float64), quantiles
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        """Predict the conformal median on the modelling scale."""
+        _, quantiles = self.predict_quantile_grid(X)
+        return quantiles[:, self.interval_index_[1]]
+
+    def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Lower and upper bounds of the central interval on the modelling scale."""
+        _, quantiles = self.predict_quantile_grid(X)
+        lower, _, upper = self.interval_index_
+        return quantiles[:, lower], quantiles[:, upper]
+
+    def predict_pit(self, X: pd.DataFrame, y: ArrayLike) -> np.ndarray:
+        """Randomized PIT of observed modelling-scale targets.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Forecast rows.
+        y : array-like of float
+            Observed targets on the modelling scale.
+
+        Returns
+        -------
+        numpy.ndarray
+            PIT values in (0, 1), uniform under exchangeability of the
+            calibration and forecast rows.
+        """
+        check_is_fitted(self, "scores_")
+        z = np.asarray(y, dtype=np.float64)
+        if z.shape != (len(X),):
+            raise ValueError(f"y must hold {len(X)} values")
+        new_scores = self._standardize(self.conformal_, X, z)
+        return conformal_pit(self.scores_, new_scores, self.random_state)
+
+    def interval_diagnostics(self, X: pd.DataFrame) -> dict[str, float]:
+        """Diagnostics of the calibration scores and of the scale.
+
+        Returns
+        -------
+        dict of str to float
+            ``n_calibration``; ``median_offset``, the median score by which
+            the median is shifted from the point forecast, in units of the
+            scale; ``quartile_skewness``,
+            :math:`(e_{3/4} + e_{1/4} - 2 e_{1/2}) / (e_{3/4} - e_{1/4})` of
+            the conformal quartiles of the scores, zero for a symmetric
+            distribution and NaN when the quartiles coincide; and, with a
+            scale model, the diagnostics of the normalized model for the
+            batch ``X``.
+        """
+        check_is_fitted(self, "scores_")
+        q1, q2, q3 = self.scores_[conformal_ranks(self.n_calibration_, QUARTILES) - 1]
+        spread = q3 - q1
+        skewness = (q3 + q1 - 2.0 * q2) / spread if spread > 0 else float("nan")
+        method = getattr(self.conformal_, "interval_diagnostics", None)
+        base = {} if method is None else dict(method(X))
+        return {
+            "n_calibration": float(self.n_calibration_),
+            "median_offset": float(q2),
+            "quartile_skewness": float(skewness),
+            **base,
+        }

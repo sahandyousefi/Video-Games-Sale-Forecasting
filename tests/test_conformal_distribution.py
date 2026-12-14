@@ -1,0 +1,200 @@
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import stats
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.linear_model import LinearRegression
+
+from vgsales.evaluation.probabilistic import quantile_grid
+from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.models.conformal import calibration_split
+from vgsales.models.conformal_distribution import (
+    CONFORMAL_DISTRIBUTION_DIAGNOSTICS,
+    ConformalDistributionRegressor,
+    conformal_pit,
+    conformal_ranks,
+)
+
+
+class OnX(RegressorMixin, BaseEstimator):
+    """Linear regression on ``x`` that records its training years."""
+
+    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "OnX":
+        self.model_ = LinearRegression().fit(X[["x"]], y)
+        self.years_ = (int(X["release_year"].min()), int(X["release_year"].max()))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return self.model_.predict(X[["x"]])
+
+
+class OnAbsX(RegressorMixin, BaseEstimator):
+    """Linear regression on ``|x|``, a scale model for the tests."""
+
+    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "OnAbsX":
+        self.model_ = LinearRegression().fit(np.abs(X[["x"]]), y)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return self.model_.predict(np.abs(X[["x"]]))
+
+
+def make_frame(
+    n: int = 6000,
+    seed: int = 0,
+    skewed: bool = False,
+    heteroscedastic: bool = False,
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Linear signal with Gaussian or right-skewed noise, exchangeable by year."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n)
+    frame = pd.DataFrame(
+        {
+            "x": x,
+            "release_year": rng.integers(2000, 2010, size=n),
+            GROUP_COLUMN: [f"title {seed} {i}" for i in range(n)],
+        }
+    )
+    noise = rng.exponential(size=n) - 1.0 if skewed else rng.normal(size=n)
+    scale = 0.2 + 0.6 * np.abs(x) if heteroscedastic else 0.5
+    return frame, 1.0 + 0.5 * x + scale * noise
+
+
+def test_conformal_ranks() -> None:
+    levels = quantile_grid(19)
+    np.testing.assert_array_equal(conformal_ranks(19, levels), np.arange(1, 20))
+    np.testing.assert_array_equal(conformal_ranks(39, [0.05, 0.5, 0.95]), [2, 20, 38])
+    assert conformal_ranks(400, [0.25])[0] == 101
+
+    with pytest.raises(ValueError, match="at least 19"):
+        conformal_ranks(18, levels)
+    with pytest.raises(ValueError, match="strictly between"):
+        conformal_ranks(19, [0.0, 0.5])
+    with pytest.raises(ValueError, match="positive integer"):
+        conformal_ranks(0, [0.5])
+
+
+def test_randomized_pit_is_uniform_on_exchangeable_scores() -> None:
+    rng = np.random.default_rng(7)
+    scores = rng.standard_t(df=3, size=(4000, 9))
+    pit = np.array(
+        [
+            conformal_pit(row[:-1], row[-1:], random_state=i)[0]
+            for i, row in enumerate(scores)
+        ]
+    )
+    assert stats.kstest(pit, "uniform").pvalue > 0.01
+    # With eight calibration scores, the rank of the new score is uniform.
+    counts = np.bincount(np.floor(pit * 9).astype(int), minlength=9)
+    assert counts.min() > 380 and counts.max() < 520
+
+
+def test_pit_breaks_ties_with_uniform_draws() -> None:
+    ties = conformal_pit(np.zeros(4), np.zeros(5000), random_state=0)
+    assert stats.kstest(ties, "uniform").pvalue > 0.01
+
+    pit = conformal_pit([1.0, 2.0, 3.0], [0.0, 2.5, 9.0], random_state=1)
+    assert 0.0 < pit[0] < 0.25
+    assert 0.5 < pit[1] < 0.75
+    assert 0.75 < pit[2] < 1.0
+
+    with pytest.raises(ValueError, match="non-empty"):
+        conformal_pit([], [0.0])
+    with pytest.raises(ValueError, match="finite"):
+        conformal_pit([0.0, 1.0], [np.nan])
+
+
+def test_quantiles_are_shifted_order_statistics_of_the_scores() -> None:
+    X, z = make_frame(n=3000, seed=1)
+    model = ConformalDistributionRegressor(OnX(), calibration_years=2).fit(X, z)
+    _, cal_idx = calibration_split(X, 2)
+    residuals = np.sort(z[cal_idx] - model.estimator_.predict(X.iloc[cal_idx]))
+    np.testing.assert_allclose(model.scores_, residuals)
+    assert model.n_calibration_ == cal_idx.size
+
+    levels, quantiles = model.predict_quantile_grid(X.iloc[:50])
+    np.testing.assert_allclose(levels, quantile_grid(19))
+    n = residuals.size
+    ranks = np.ceil(np.round((n + 1) * levels, 9)).astype(int)
+    expected = model.estimator_.predict(X.iloc[:50])[:, None] + residuals[ranks - 1]
+    np.testing.assert_allclose(quantiles, expected)
+    assert np.all(np.diff(quantiles, axis=1) >= 0)
+
+    lower, upper = model.predict_interval(X.iloc[:50])
+    np.testing.assert_allclose(lower, quantiles[:, 0])
+    np.testing.assert_allclose(upper, quantiles[:, -1])
+    np.testing.assert_allclose(model.predict(X.iloc[:50]), quantiles[:, 9])
+
+
+def test_point_model_never_sees_the_calibration_years() -> None:
+    X, z = make_frame(n=2000, seed=2)
+    model = ConformalDistributionRegressor(OnX(), calibration_years=3).fit(X, z)
+    assert model.estimator_.years_ == (2000, 2006)
+
+
+def test_quantiles_are_calibrated_on_skewed_exchangeable_data() -> None:
+    X, z = make_frame(n=8000, seed=3, skewed=True)
+    X_new, z_new = make_frame(n=20000, seed=4, skewed=True)
+    model = ConformalDistributionRegressor(OnX(), random_state=0).fit(X, z)
+
+    levels, quantiles = model.predict_quantile_grid(X_new)
+    below = (z_new[:, None] <= quantiles).mean(axis=0)
+    np.testing.assert_allclose(below, levels, atol=0.02)
+    lower, upper = model.predict_interval(X_new)
+    assert abs(np.mean((z_new >= lower) & (z_new <= upper)) - 0.9) < 0.02
+
+    pit = model.predict_pit(X_new, z_new)
+    assert stats.kstest(pit, "uniform").statistic < 0.02
+    np.testing.assert_array_equal(pit, model.predict_pit(X_new, z_new))
+    # The median moves below the least-squares fit for right-skewed noise.
+    diagnostics = model.interval_diagnostics(X_new)
+    assert diagnostics["median_offset"] < -0.1
+    assert diagnostics["quartile_skewness"] > 0.1
+
+
+def test_scale_model_standardizes_the_scores() -> None:
+    X, z = make_frame(n=8000, seed=5, heteroscedastic=True)
+    model = ConformalDistributionRegressor(
+        OnX(), OnAbsX(), scale_folds=None, random_state=0
+    ).fit(X, z)
+    _, cal_idx = calibration_split(X, 2)
+    calibration = X.iloc[cal_idx]
+    scale = model.predict_scale(calibration)
+    expected = (z[cal_idx] - model.estimator_.predict(calibration)) / scale
+    np.testing.assert_allclose(model.scores_, np.sort(expected))
+
+    X_new, z_new = make_frame(n=20000, seed=6, heteroscedastic=True)
+    lower, upper = model.predict_interval(X_new)
+    covered = (z_new >= lower) & (z_new <= upper)
+    large = np.abs(X_new["x"].to_numpy()) > 1.5
+    assert abs(covered[large].mean() - 0.9) < 0.04
+    assert abs(covered[~large].mean() - 0.9) < 0.04
+
+    plain = ConformalDistributionRegressor(OnX()).fit(X, z)
+    lower, upper = plain.predict_interval(X_new)
+    assert np.mean((z_new >= lower)[large] & (z_new <= upper)[large]) < 0.8
+    np.testing.assert_allclose(plain.predict_scale(X_new), 1.0)
+
+    diagnostics = model.interval_diagnostics(X_new)
+    assert set(CONFORMAL_DISTRIBUTION_DIAGNOSTICS) <= set(diagnostics)
+    assert {"scale_spread", "floored_share"} <= set(diagnostics)
+    assert set(plain.interval_diagnostics(X_new)) == set(
+        CONFORMAL_DISTRIBUTION_DIAGNOSTICS
+    )
+
+
+def test_invalid_settings_are_rejected() -> None:
+    X, z = make_frame(n=400, seed=8)
+    with pytest.raises(ValueError, match="does not"):
+        ConformalDistributionRegressor(OnX(), n_levels=18).fit(X, z)
+    with pytest.raises(ValueError, match="release_year"):
+        ConformalDistributionRegressor(OnX()).fit(X.drop(columns="release_year"), z)
+    small = X[X["release_year"] < 2002].iloc[:30]
+    small = pd.concat([small, X[X["release_year"] == 2009].iloc[:10]])
+    with pytest.raises(ValueError, match="unbounded"):
+        ConformalDistributionRegressor(OnX(), calibration_years=1).fit(
+            small, z[small.index]
+        )
+    model = ConformalDistributionRegressor(OnX()).fit(X, z)
+    with pytest.raises(ValueError, match="values"):
+        model.predict_pit(X.iloc[:5], z[:4])
