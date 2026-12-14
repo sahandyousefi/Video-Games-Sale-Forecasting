@@ -306,7 +306,8 @@ loss. The number of epochs is selected by early stopping on the inner
 temporal fold, and the refit replays the learning-rate schedule of the
 selected epochs. Shuffling and dropout draw from seeded generators, so runs
 on the same data and hardware are reproducible. Section 9.15 extends the
-network to a grid of conditional quantiles.
+network to a grid of conditional quantiles and section 9.20 to a mixture of
+Gaussian distributions.
 
 ### 6.5 Retransformation to units
 
@@ -1120,7 +1121,9 @@ reports for every fold the degrees of freedom and the tail ratio, here the
 conformal quantile of the $|e_i|$ divided by $t_{\hat\nu, 1-\alpha/2}\,
 \hat c$. The estimate of $\nu$ rests on the largest of the few hundred
 residuals of a calibration set and is imprecise. Both parametric
-distributions are symmetric on the log scale.
+distributions are symmetric on the log scale; section 9.18 corrects their
+shape on the calibration years, and section 9.20 replaces the parametric
+family by a mixture.
 
 ### 9.15 Quantile grid from the entity-embedding network
 
@@ -1247,10 +1250,10 @@ quantile function of the predictive distribution of $z$.
 and rule on every expanding-window fold:
 
 - each distribution in `decisions.methods` (`gaussian`, `student_t`,
-  `quantile_grid` or `mlp_quantile_grid`) orders
-  $e^{Q_z(\tau \mid x)} - 1$. Between the levels of a grid the quantile is
-  interpolated linearly on the log scale, and outside them it is held at
-  the outermost level;
+  `recalibrated`, `quantile_grid`, `mlp_quantile_grid` or `mlp_mixture`)
+  orders $e^{Q_z(\tau \mid x)} - 1$. Between the levels of a grid the
+  quantile is interpolated linearly on the log scale, and outside them it
+  is held at the outermost level;
 - `point` orders the point forecast $e^{\hat\mu(x)} - 1$ of
   `intervals.point_model`, fitted on all training years, whatever the
   costs;
@@ -1275,6 +1278,264 @@ section 7.3. The comparison with `point` measures the value of using the
 costs at all, and the comparison with `point_markup` the value of a
 release-specific spread. The costs inherit the heavy tail of unit sales, so
 a few large releases account for much of the pooled cost of every rule.
+Section 9.21 compares the rules under every scoring function that is
+consistent for the quantile at the fractile, of which the linear cost is
+one.
+
+### 9.18 Recalibration of the parametric distributions
+
+The PIT histograms of sections 9.9 and 9.14 detect miscalibration of the
+parametric distributions but do not correct it, and both families are
+symmetric on the log scale, so a skewed residual distribution is
+misrepresented whatever the weight of the tails. Recalibration (Kuleshov et
+al., 2018), implemented in `models.recalibration`, keeps a base
+distribution $F(\cdot \mid x)$ and changes the levels at which its
+quantiles are read. The base distribution, `intervals.recalibration_base`
+(`student_t`), is fitted as in section 9.9 or 9.14: the point and scale
+models on $\mathcal{D}_1$, the scale factor and, for the Student-t, the
+degrees of freedom on the calibration years $\mathcal{D}_2$. With
+$u_i = F(z_i \mid x_i)$ the PIT values of the $n$ rows of $\mathcal{D}_2$
+and $\hat R$ their empirical distribution function, the recalibrated
+distribution function is $\hat R(F(z \mid x))$, and its quantile at level
+$\tau$ is
+
+$$
+\tilde q_\tau(x) = F^{-1}\left(\hat Q_u(\tau) \mid x\right),
+$$
+
+with $\hat Q_u$ the empirical quantile function of the $u_i$, interpolated
+linearly between order statistics and clipped to
+$[1/(2n),\, 1 - 1/(2n)]$ so that every quantile is finite. When $F$ has the
+right shape the $u_i$ are uniform and $\hat Q_u$ estimates the identity.
+The map $\tau \mapsto \hat Q_u(\tau)$ is non-decreasing, so the
+recalibrated quantiles do not cross. Kuleshov et al. fit the map by
+isotonic regression of the empirical frequencies on the PIT values; these
+frequencies are already monotone, so the isotonic fit is the empirical
+distribution function itself.
+
+The point and scale models are out of sample on $\mathcal{D}_2$, while the
+scale factor and the degrees of freedom are estimated on the same rows as
+the map. They set the spread of the $u_i$, and the map corrects the
+remaining shape, such as skewness or tails heavier than the family allows.
+Estimating the map on the rows that calibrate the distribution keeps the
+two consistent; a map estimated on one fit and applied to a refitted
+distribution would combine the sampling errors of two scale factors. The
+correction is marginal over the calibration rows: a distribution that is
+too wide for small releases and too narrow for large ones can have uniform
+PIT values and keeps both errors. The map does not correct a change of
+shape between the calibration years and the forecast years, and, like its
+base distribution, the recalibrated distribution has no finite-sample
+coverage guarantee.
+
+The recalibrated distribution is known through its quantiles on the grid of
+section 9.10, which holds the median and the bounds of the central
+interval. It is registered as the interval method `recalibrated`, scored
+like the quantile grid by $\mathrm{CRPS}_K$ and the binned PIT, and
+available to `vgsales decisions` (section 9.17). For every fold `vgsales
+intervals` reports the Kolmogorov-Smirnov distance of the calibration PIT
+values from the uniform, which the map removes on those rows, and the
+levels $\hat Q_u(\alpha/2)$ and $\hat Q_u(1 - \alpha/2)$ of the base
+distribution at which the bounds of the central interval are read. Without
+recalibration they are $\alpha/2$ and $1 - \alpha/2$. A shift of both in
+the same direction corrects a biased median, levels moved apart or closer
+together correct the width, and an asymmetric shift corrects a skewed
+residual distribution.
+
+### 9.19 Backtests of interval misses
+
+Coverage by release year, genre, console generation and forecast bin
+(sections 9.4 and 9.12) compares the share of misses with $\alpha$ within
+groups of releases. Interval forecasts in market risk, value-at-risk
+forecasts in particular, are backtested on two properties of the sequence
+of misses in time (Christoffersen, 1998): unconditional coverage, a miss
+rate equal to $\alpha$, and independence, a miss no more likely after a
+miss than after a hit. Releases of one period share market conditions that
+the features do not describe, so misses can cluster in time even when
+their rate is right. `evaluation.backtest` orders the releases by release
+month and, with $I_t = \mathbf{1}\{z_t \notin [l_t, u_t]\}$ the miss
+indicator of release $t = 1, \dots, T$ and $x = \sum_t I_t$, computes the
+proportion-of-failures statistic of Kupiec (1995), the likelihood ratio of
+a miss probability $\alpha$ against $\hat\pi = x / T$,
+
+$$
+\mathrm{LR}_{uc} = -2 \log \frac{(1 - \alpha)^{T - x}\, \alpha^{x}}
+{(1 - \hat\pi)^{T - x}\, \hat\pi^{x}} \;\sim\; \chi^2_1 .
+$$
+
+Christoffersen's test of independence takes a first-order Markov chain of
+the misses as the alternative. With $n_{ij}$ the number of transitions from
+$I_{t-1} = i$ to $I_t = j$, the miss probabilities
+$\hat\pi_{01} = n_{01} / (n_{00} + n_{01})$ after a hit and
+$\hat\pi_{11} = n_{11} / (n_{10} + n_{11})$ after a miss, and the pooled
+rate $\hat\pi_2 = (n_{01} + n_{11}) / (T - 1)$,
+
+$$
+\mathrm{LR}_{ind} = -2 \log
+\frac{(1 - \hat\pi_2)^{n_{00} + n_{10}}\, \hat\pi_2^{\,n_{01} + n_{11}}}
+{(1 - \hat\pi_{01})^{n_{00}}\, \hat\pi_{01}^{\,n_{01}}\,
+(1 - \hat\pi_{11})^{n_{10}}\, \hat\pi_{11}^{\,n_{11}}}
+\;\sim\; \chi^2_1 .
+$$
+
+The joint test of conditional coverage replaces $\hat\pi_2$ by $\alpha$ in
+the numerator, with $\mathrm{LR}_{cc} \sim \chi^2_2$. It is computed on the
+$T - 1$ transitions, conditional on the first release, so it equals
+$\mathrm{LR}_{ind}$ plus the proportion-of-failures statistic of the last
+$T - 1$ releases. Terms with a zero count are zero ($0 \log 0 = 0$), and a
+sequence in which no miss is followed by another release leaves
+$\hat\pi_{11}$ undefined and its terms out.
+
+The feature frame records the release year and month of a release but not
+its day, so the releases of one month tie. They are put in a random order
+drawn with the configured `seed`, the same for every method, rather than in
+the order of the rows: the extract is sorted by sales, and that order would
+place the misses of the best-selling releases of a month next to each
+other. The releases of a month stay contiguous, so a shock shared by them
+still produces a run of misses. `vgsales intervals` backtests the pooled
+out-of-fold intervals of every method, and `vgsales bundle` the holdout
+intervals of the bundle on all holdout rows and on the uncensored rows
+(section 12.1). Both report $T$, $x$, the miss rate, the three statistics
+with their p-values, and $\hat\pi_{01}$ and $\hat\pi_{11}$.
+
+The distributions of the statistics are asymptotic. With a few hundred
+releases and $\alpha = 0.1$ the independence test has little power against
+weak clustering. On the pooled out-of-fold rows, the releases of one
+validation year are forecast by the model of one fold, so a fold whose
+model is biased produces a run of misses as well, and a rejection of
+independence there can reflect a shift between years rather than shocks
+shared within a month.
+
+### 9.20 Mixture density network
+
+The Gaussian and Student-t distributions are symmetric on the log scale, and
+the network of section 9.15 gives quantiles on a grid but no density.
+`models.neural.mixture` implements a mixture density network (Bishop,
+1994): the embeddings and hidden layers of section 6.4 feed an output layer
+with $3M$ units $(a, b, c)$, from which
+
+$$
+\pi_m(x) = \frac{e^{a_m(x)}}{\sum_{l=1}^{M} e^{a_l(x)}}, \qquad
+\mu_m(x) = b_m(x), \qquad
+\sigma_m(x) = \sigma_{\min} + \operatorname{softplus}\left(c_m(x)\right),
+$$
+
+define the predictive density of $z$,
+
+$$
+f(z \mid x) = \sum_{m=1}^{M} \frac{\pi_m(x)}{\sigma_m(x)}\,
+\varphi\left(\frac{z - \mu_m(x)}{\sigma_m(x)}\right),
+$$
+
+with $M$ = `intervals.mixture_components` (3) and $\sigma_{\min}$ =
+`intervals.mixture_min_scale` (0.01). The softmax keeps the weights on the
+simplex, and the floor on the scales stops a component from collapsing
+onto a few training points, where the likelihood is unbounded. The network
+is trained on the negative log-likelihood
+$-n^{-1} \sum_i \log f(z_i \mid x_i)$, computed as a log-sum-exp over the
+components. The logarithmic score is proper (Gneiting and Raftery, 2007),
+so the network estimates the conditional distribution rather than a point;
+with $M = 1$ it is a heteroscedastic Gaussian regression. A mixture can be
+skewed or bimodal, for example when a release either reaches a broad
+market or stays a niche title. The biases of the output layer start at
+equal weights, at means equal to the quantiles $(m - 1/2)/M$ of the
+training target and at scales equal to its standard deviation, so that
+training starts near the unconditional distribution. The number of epochs
+is selected by early stopping on the negative log-likelihood of the inner
+temporal fold, and the network is refitted on all training rows as in
+section 6.4.
+
+The quantile function of a mixture has no closed form. Because
+$F(z \mid x) = \sum_m \pi_m \Phi((z - \mu_m)/\sigma_m)$ is a convex
+combination of the component distribution functions, its quantile at level
+$\tau$ lies between the smallest and the largest component quantile
+$\mu_m + \sigma_m \Phi^{-1}(\tau)$: below the smallest every component
+distribution function is below $\tau$, and at the largest every one has
+reached it. `models.mixture` bisects $F$ on this bracket until it is
+narrower than $10^{-10}$, which gives the quantiles on the grid of section
+9.10. The method is registered as the interval method `mlp_mixture` (dl
+extras, with the settings of `models.params.mlp`), reads the median and the
+central interval from the grid, is scored like the quantile grid and can
+set the quantities of section 9.17. For every fold `vgsales intervals`
+reports the selected number of epochs, the validation negative
+log-likelihood per row, the effective number of components
+$1 / \sum_m \pi_m(x)^2$ averaged over the validation releases, and the
+quartile skewness
+
+$$
+\frac{Q(3/4 \mid x) + Q(1/4 \mid x) - 2\,Q(1/2 \mid x)}
+{Q(3/4 \mid x) - Q(1/4 \mid x)}
+$$
+
+averaged over the same releases, which is zero for a symmetric
+distribution. The components are not identified, since permuting them
+leaves the density unchanged, so only the mixture is interpreted. Unlike
+the parametric distributions, the network is not calibrated on the latest
+training years, and its predictive distribution carries no coverage
+guarantee.
+
+### 9.21 Murphy diagrams and forecast dominance
+
+The mean cost of section 9.17 ranks the quantity rules under one scoring
+function, the pinball loss in units. A scoring function $S(q, y)$ is
+consistent for the $\tau$-quantile when its expectation under any
+distribution of $y$ is minimized by the $\tau$-quantile. Under mild
+conditions the consistent scoring functions are the generalized piecewise
+linear functions
+
+$$
+S(q, y) = \left(\mathbf{1}\{y < q\} - \tau\right)\left(g(q) - g(y)\right),
+$$
+
+with $g$ non-decreasing (Gneiting, 2011). The pinball loss takes
+$g(q) = q$, and the pinball loss on the log scale takes
+$g(q) = \log(1 + q)$; the two can rank a pair of rules differently. Ehm et
+al. (2016) show that every member of the class is a mixture
+$S = \int S_{\tau, \theta}\, dH(\theta)$, with $H \ge 0$, of the elementary
+scores
+
+$$
+S_{\tau, \theta}(q, y) = \left(\mathbf{1}\{y < q\} - \tau\right)
+\left(\mathbf{1}\{\theta < q\} - \mathbf{1}\{\theta < y\}\right),
+\qquad \theta \in \mathbb{R}.
+$$
+
+The elementary score is $1 - \tau$ when $y \le \theta < q$ and $\tau$ when
+$q \le \theta < y$, and zero otherwise: the cost of the binary decision
+whether to exceed the threshold $\theta$, with the cost ratio of the
+fractile. With $H$ the Lebesgue measure the mixture is the pinball loss, so
+the mean elementary score
+
+$$
+\bar S(\theta) = \frac{1}{n} \sum_{i=1}^{n} S_{\tau, \theta}(q_i, y_i)
+$$
+
+integrates over $\theta$ to the mean pinball loss, which is the mean cost
+divided by $c_u + c_o$. The Murphy diagram plots $\bar S$ against
+$\theta$ for each rule. When the curve of rule $A$ lies on or below that of
+rule $B$ at every threshold, $A$ scores no worse than $B$ under every
+consistent scoring function for the $\tau$-quantile on these releases: $A$
+dominates $B$. When the curves cross, a scoring function that puts its
+weight on the thresholds where one rule scores lower ranks that rule first,
+and the choice depends on the range of quantities where the costs matter
+most.
+
+The elementary scores depend on $q$, $y$ and $\theta$ through their order
+only, so for an increasing map $h$ the diagram of $h(q_i)$ and $h(y_i)$ at
+$h(\theta)$ equals that of $q_i$ and $y_i$ at $\theta$. Dominance in units
+and on the log scale is therefore the same statement; only the integral
+depends on the scale. $\bar S$ is piecewise constant, with jumps at the
+quantities and the observations, and zero below the smallest and from the
+largest of them. `evaluation.murphy` evaluates dominance and the integral
+exactly at these points and draws the diagram on `decisions.n_thresholds`
+(200) thresholds spaced evenly in $\log(1 + \theta)$ between the smallest
+and the largest quantity or demand. At every fractile, `vgsales decisions`
+compares each rule with `point` on the pooled validation releases of the
+folds: it reports the shares of the thresholds at which the rule scores
+below and above `point`, whether either dominates the other, and the
+largest excess of each curve over the other, and draws the diagrams when
+matplotlib is installed. A rule that dominates `point` is preferable to it
+for every cost structure in the class at that fractile, not only for the
+linear cost. Dominance on one sample is an empirical statement, not a test.
 
 ## 10. Explanations
 
@@ -1324,7 +1585,9 @@ of Hyndman and Koehler (2006) with the in-sample seasonal naive scale.
 `vgsales bundle` fits the point model on the earlier development years,
 calibrates the interval method `intervals.bundle_method` (or
 `--interval-method`) on the latest `intervals.calibration_years`, scores the
-bundle once on the holdout and saves the fitted pipeline with its
+bundle once on the holdout, with the coverage of its intervals by release
+year and the backtests of section 9.19 on all and on the uncensored holdout
+rows, and saves the fitted pipeline with its
 calibration, the categories seen in fitting and the release metadata needed
 to compute the platform features of new requests. The served method is split
 conformal (section 9.2, the default), Mondrian (section 9.5) or normalized
@@ -1518,6 +1781,25 @@ that lists them.
     Agreement with the finite-sample theory there says nothing about how far
     real release years depart from exchangeability, which only the
     evaluation on release years measures.
+16. Recalibration. The map of section 9.18 is estimated from the PIT values
+    of the calibration years of one fit, a few hundred releases. It corrects
+    the shape of the distribution marginally over those releases, not its
+    dependence on the release, and assumes that the forecast years share
+    the shape it corrects.
+17. Backtests. The backtests of section 9.19 rely on asymptotic
+    distributions, order the releases of one month at random, and have
+    little power against weak clustering at $\alpha = 0.1$. On out-of-fold
+    rows a run of misses can come from a shift between folds as well as
+    from shocks shared within a period.
+18. Mixture network. The likelihood of the mixture density network of
+    section 9.20 has local optima and is unbounded without the scale floor,
+    so the fit depends on the seed and the initialization of the output
+    layer. The network is trained by early stopping on one inner fold and
+    is not recalibrated on later years.
+19. Forecast dominance. The Murphy diagrams of section 9.21 describe the
+    pooled validation releases of the folds, and dominance on them is not
+    tested. The class of scoring functions it covers keeps the assumptions
+    of item 14: one fractile per decision and recorded sales as demand.
 
 ## 14. Results
 
@@ -1533,10 +1815,10 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian and Student-t distributions, LightGBM and network quantile grids, adaptive conformal coverage by year and coverage across the range of the forecast | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t and recalibrated distributions, LightGBM and network quantile grids, the mixture density network, adaptive conformal coverage by year, coverage across the range of the forecast and backtests of the interval misses | `vgsales intervals` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
-| Newsvendor costs of quantities set at critical fractiles | `vgsales decisions` | `reports/decision_costs.md` |
-| Serving bundle and holdout coverage | `vgsales bundle` | `reports/bundle_<name>.md` |
+| Newsvendor costs of quantities set at critical fractiles, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
+| Serving bundle, holdout coverage and backtests | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -1574,6 +1856,9 @@ Bracher, J., Ray, E. L., Gneiting, T., and Reich, N. G. (2021). Evaluating
 epidemic forecasts in an interval format. PLOS Computational Biology, 17(2),
 e1008618.
 
+Bishop, C. M. (1994). Mixture density networks. Technical Report
+NCRG/94/004, Aston University.
+
 Breiman, L. (1996). Stacked regressions. Machine Learning, 24(1), 49-64.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
@@ -1589,6 +1874,9 @@ Cho, K., van Merriënboer, B., Gulcehre, C., Bahdanau, D., Bougares, F.,
 Schwenk, H., and Bengio, Y. (2014). Learning phrase representations using RNN
 encoder-decoder for statistical machine translation. Proceedings of EMNLP
 2014.
+
+Christoffersen, P. F. (1998). Evaluating interval forecasts. International
+Economic Review, 39(4), 841-862.
 
 Cramér, H. (1946). Mathematical Methods of Statistics. Princeton University
 Press.
@@ -1608,6 +1896,11 @@ Journal of the American Statistical Association, 78(383), 605-610.
 
 Efron, B. and Tibshirani, R. J. (1993). An Introduction to the Bootstrap.
 Chapman and Hall.
+
+Ehm, W., Gneiting, T., Jordan, A., and Krüger, F. (2016). Of quantiles and
+expectiles: Consistent scoring functions, Choquet representations and
+forecast rankings. Journal of the Royal Statistical Society: Series B,
+78(3), 505-562.
 
 Field, C. A. and Welsh, A. H. (2007). Bootstrapping clustered data. Journal
 of the Royal Statistical Society: Series B, 69(3), 369-390.
@@ -1682,6 +1975,13 @@ distribuzione. Giornale dell'Istituto Italiano degli Attuari, 4, 83-91.
 
 Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 46(1), 33-50.
+
+Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
+deep learning using calibrated regression. Proceedings of the 35th
+International Conference on Machine Learning, PMLR 80, 2796-2804.
+
+Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk
+measurement models. Journal of Derivatives, 3(2), 73-84.
 
 Laio, F. and Tamea, S. (2007). Verification tools for probabilistic forecasts
 of continuous hydrological variables. Hydrology and Earth System Sciences,

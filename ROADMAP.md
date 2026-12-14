@@ -205,7 +205,6 @@ evaluation ranks the quantity rules at three cost ratios; whether one rule
 is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
-- [ ] 18.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 
 ## Completed
 
@@ -347,3 +346,4 @@ examined. This phase addresses these gaps.
 - [x] 2026-12-13: 18.4a Add Murphy diagrams of quantile forecasts (Ehm et al., 2016): the mean elementary quantile score of each rule over a grid of thresholds at a fractile, whose integral over the thresholds is the pinball loss, and a check of dominance between two rules over all consistent scoring functions at that level.
 - [x] 2026-12-13: 18.4b Report the Murphy diagrams of the quantity rules at each fractile in `vgsales decisions`, with the share of thresholds at which each distribution scores below the point forecast.
 - [x] 2026-12-13: 18.5 Add `notebooks/05_recalibration.ipynb`, a walkthrough of recalibration, the backtests, the mixture network and the Murphy diagrams on synthetic data.
+- [x] 2026-12-14: 18.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
