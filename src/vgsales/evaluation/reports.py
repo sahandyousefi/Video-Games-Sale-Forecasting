@@ -3019,6 +3019,18 @@ def _simulation_sequential_table(simulation: CoverageSimulation) -> pd.DataFrame
     )
 
 
+def _simulation_pit_table(simulation: CoverageSimulation) -> pd.DataFrame:
+    table = simulation.pit_summary().reset_index()
+    table["scenario"] = table["scenario"].map(_SCENARIO_NAMES)
+    return table.rename(
+        columns={
+            "scenario": "Scenario",
+            "max_deviation": "Max deviation",
+            "ks_mean": "KS mean",
+        }
+    )
+
+
 def _simulation_path_table(simulation: CoverageSimulation) -> pd.DataFrame:
     paths = simulation.paths.copy()
     paths["column"] = (
@@ -3066,8 +3078,11 @@ def _simulation_design_text(
         "rows) and normalized conformal intervals at nominal coverage "
         f"{nominal:.0%} are fitted around a least-squares point model on x1, x2 "
         "and the group indicators; the normalized method fits a linear scale "
-        "model on the same inputs. Exchangeable scores the test rows as drawn; "
-        f"Scale shift multiplies their residual scale by {design.shift:g}."
+        "model on the same inputs. The conformal predictive distribution uses "
+        "the same point and scale models, and its central interval lies between "
+        "its quantiles at alpha/2 and 1 - alpha/2. Exchangeable scores the test "
+        f"rows as drawn; Scale shift multiplies their residual scale by "
+        f"{design.shift:g}."
     )
     sequential = (
         f"The sequential design runs {design.n_steps} forecast years of "
@@ -3114,12 +3129,16 @@ def simulation_markdown(
         "over replications, with a normal 95% interval from its Monte Carlo "
         "standard error; SD is its spread across replications. Expected is "
         "k / (n + 1) with k = ceil((n + 1)(1 - alpha)) for the split and "
-        "normalized methods on exchangeable rows, and the share-weighted mean "
-        "of the group values for the Mondrian method when every group has its "
-        "own quantile. Expected SD is the spread implied by the Beta(k, n + 1 "
-        "- k) distribution of the coverage given the calibration set and the "
-        "binomial sampling of the test rows. No expectation applies under the "
-        "scale shift. Width log is the mean interval width on the log scale.",
+        "normalized methods on exchangeable rows, (k_u - k_l) / (n + 1) with "
+        "k_l = ceil((n + 1) alpha / 2) and k_u = ceil((n + 1)(1 - alpha / 2)) "
+        "for the central interval of the conformal predictive distribution, "
+        "and the share-weighted mean of the group values for the Mondrian "
+        "method when every group has its own quantile. Expected SD is the "
+        "spread implied by the Beta(k, n + 1 - k) distribution of the coverage "
+        "given the calibration set, with k_u - k_l in place of k for the "
+        "conformal distribution, and the binomial sampling of the test rows. "
+        "No expectation applies under the scale shift. Width log is the mean "
+        "interval width on the log scale.",
         markdown_table(_simulation_overall_table(simulation), index=False),
         "## Coverage by group",
         "The guarantee of the split and normalized methods is marginal; the "
@@ -3131,6 +3150,18 @@ def simulation_markdown(
         markdown_table(
             _simulation_group_table(simulation), float_format="{:.4f}", index=False
         ),
+        "## PIT of the conformal predictive distribution",
+        "Shares of the randomized PIT values of the test rows in equal bins, "
+        "pooled over replications. On exchangeable rows the PIT is uniform "
+        "marginally over the calibration sets, so every share should be close "
+        "to 1 / bins; a larger residual scale of the test rows moves mass into "
+        "the outer bins. Max deviation is the largest distance of a share from "
+        "1 / bins. KS mean is the Kolmogorov-Smirnov distance of the PIT values "
+        "of one replication from the uniform, averaged over replications; given "
+        "its calibration set the PIT is not exactly uniform, so this distance "
+        "combines the error of the empirical distribution of the n calibration "
+        "scores with the sampling noise of the test rows.",
+        markdown_table(_simulation_pit_table(simulation), index=False),
         "## Adaptive conformal inference",
         "Mean coverage is the mean of the yearly coverages over the forecast "
         "years, averaged over replications. Deviation is the mean absolute "
@@ -3153,7 +3184,10 @@ def simulation_markdown(
         "of the American Statistical Association, 113(523), 1094-1111.\n\n"
         "Vovk, V. (2012). Conditional validity of inductive conformal "
         "predictors. Proceedings of the Asian Conference on Machine Learning, "
-        "PMLR 25, 475-490.",
+        "PMLR 25, 475-490.\n\n"
+        "Vovk, V., Shen, J., Manokhin, V. and Xie, M. (2019). Nonparametric "
+        "predictive distributions based on conformal prediction. Machine "
+        "Learning, 108(3), 445-474.",
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -3177,6 +3211,7 @@ def simulation_record(
             .reset_index()
             .to_dict(orient="records"),
             "paths": simulation.paths.to_dict(orient="records"),
+            "pit": simulation.pit_summary().reset_index().to_dict(orient="records"),
         }
     )
 

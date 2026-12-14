@@ -1479,6 +1479,7 @@ def _simulate(args: argparse.Namespace, config: Config) -> int:
         min_group_size=intervals.min_group_size,
         scale_folds=intervals.scale_folds,
         scale_floor=intervals.scale_floor,
+        n_levels=intervals.n_levels,
         seed=config.seed,
     )
     columns = ["coverage", "low", "high", "sd", "expected", "expected_sd", "width"]
@@ -1493,6 +1494,8 @@ def _simulate(args: argparse.Namespace, config: Config) -> int:
             float_format="{:.4f}".format
         )
     )
+    print("\nPIT shares of the conformal predictive distribution:")
+    print(result.pit_summary().to_string(float_format="{:.4f}".format))
     columns = ["gamma", "coverage", "expected", "deviation", "bound"]
     columns += ["within_bound", "rms_deviation"]
     print("\nsplit and adaptive conformal intervals over the forecast years:")

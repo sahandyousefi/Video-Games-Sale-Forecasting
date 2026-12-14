@@ -7,7 +7,9 @@ from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.evaluation.reports import simulation_markdown, simulation_record
 from vgsales.evaluation.simulation import (
     ALL_ROWS,
+    DISTRIBUTION,
     EXCHANGEABLE,
+    PIT_BINS,
     SCALE_SHIFT,
     SEQUENTIAL_COLUMNS,
     STATIC_COLUMNS,
@@ -80,6 +82,24 @@ def test_coverage_sd_matches_beta_binomial_draws():
         coverage_sd(5, 0.1, 10)
 
 
+def test_central_interval_coverage_is_a_spacing_of_order_statistics():
+    assert expected_coverage(19, 0.1, central=True) == pytest.approx(0.9)
+    # Ranks 20 and 381 of 400 scores: 361 of the 401 gaps lie inside.
+    assert expected_coverage(400, 0.1, central=True) == pytest.approx(361 / 401)
+    for n in (19, 50, 333):
+        value = expected_coverage(n, 0.1, central=True)
+        assert 0.9 <= value < 0.9 + 2 / (n + 1)
+    n, alpha, m = 99, 0.1, 200
+    a = 95 - 5
+    rng = np.random.default_rng(1)
+    coverage = rng.beta(a, n + 1 - a, size=200_000)
+    observed = rng.binomial(m, coverage) / m
+    sd = coverage_sd(n, alpha, m, central=True)
+    assert sd == pytest.approx(observed.std(), rel=0.02)
+    with pytest.raises(ValueError, match="unbounded"):
+        expected_coverage(10, 0.1, central=True)
+
+
 def test_static_sample_puts_calibration_rows_in_the_latest_years():
     rng = np.random.default_rng(0)
     X, z, X_test, z_test = static_sample(SMALL, rng, calibration_years=3)
@@ -114,6 +134,12 @@ def test_result_tables_have_the_documented_columns(result):
     assert set(result.static["method"]) == set(STATIC_METHODS)
     assert set(result.sequential["method"]) == {"split", "aci_0.25"}
     assert set(result.paths["fold"]) == set(range(SMALL.n_steps))
+    has_pit = result.static["pit_ks"].notna()
+    distribution = result.static["method"] == DISTRIBUTION
+    assert (has_pit == distribution & (result.static["group"] == ALL_ROWS)).all()
+    assert len(result.pit) == 2 * PIT_BINS
+    totals = result.pit.groupby("scenario")["count"].sum()
+    assert (totals == 40 * SMALL.n_test).all()
 
 
 def test_exchangeable_coverage_agrees_with_the_finite_sample_theory(result):
@@ -123,6 +149,11 @@ def test_exchangeable_coverage_agrees_with_the_finite_sample_theory(result):
         assert abs(row["coverage"] - row["expected"]) < 4 * row["se"]
         assert row["expected"] == pytest.approx(expected_coverage(200, 0.1))
         assert 0.5 < row["sd"] / row["expected_sd"] < 2.0
+    row = summary.loc[(EXCHANGEABLE, DISTRIBUTION, ALL_ROWS)]
+    assert abs(row["coverage"] - row["expected"]) < 4 * row["se"]
+    assert row["expected"] == pytest.approx(expected_coverage(200, 0.1, central=True))
+    assert row["expected_sd"] == pytest.approx(coverage_sd(200, 0.1, 300, True))
+    assert 0.5 < row["sd"] / row["expected_sd"] < 2.0
     for group in SMALL.groups:
         row = summary.loc[(EXCHANGEABLE, "mondrian", group)]
         assert row["pooled_share"] == 0.0
@@ -144,6 +175,20 @@ def test_scale_shift_lowers_the_coverage_of_every_static_method(result):
         assert math.isnan(summary.loc[(SCALE_SHIFT, method, ALL_ROWS), "expected"])
 
 
+def test_pit_of_the_conformal_distribution_is_uniform_on_exchangeable_rows(result):
+    summary = result.pit_summary()
+    assert list(summary.index) == [EXCHANGEABLE, SCALE_SHIFT]
+    shares = summary.iloc[:, :PIT_BINS]
+    assert shares.columns[0] == "[0, 0.1)"
+    assert shares.columns[-1] == "[0.9, 1]"
+    np.testing.assert_allclose(shares.sum(axis=1), 1.0)
+    assert summary.loc[EXCHANGEABLE, "max_deviation"] < 0.02
+    # A wider residual spread of the test rows fills the outer bins.
+    outer = shares.iloc[:, 0] + shares.iloc[:, -1]
+    assert outer[SCALE_SHIFT] > outer[EXCHANGEABLE] + 0.05
+    assert summary.loc[SCALE_SHIFT, "ks_mean"] > summary.loc[EXCHANGEABLE, "ks_mean"]
+
+
 def test_adaptive_intervals_stay_within_the_bound_and_correct_the_drift(result):
     summary = result.sequential_summary()
     assert (summary["within_bound"] == 1.0).all()
@@ -162,8 +207,13 @@ def test_simulation_is_reproducible_and_checks_calibration_size():
     second = simulate_coverage(SMALL, **kwargs)
     assert first.static.equals(second.static)
     assert first.sequential.equals(second.sequential)
+    assert first.pit.equals(second.pit)
     with pytest.raises(ValueError, match="below"):
         simulate_coverage(SMALL, alpha=0.001, n_replications=1)
+    with pytest.raises(ValueError, match="does not contain"):
+        simulate_coverage(SMALL, n_replications=1, n_levels=20)
+    with pytest.raises(ValueError, match="grid of the conformal"):
+        simulate_coverage(SMALL, n_replications=1, n_levels=399)
 
 
 def test_report_marks_whether_the_expectation_lies_in_the_interval(result):
@@ -171,12 +221,14 @@ def test_report_marks_whether_the_expectation_lies_in_the_interval(result):
     rows = [
         line for line in markdown.splitlines() if line.startswith("| Exchangeable |")
     ]
-    # 3 overall rows, 9 group rows and 2 sequential rows.
-    assert len(rows) == 3 + 3 * 3 + 2
+    # 4 overall rows, 12 group rows, 1 PIT row and 2 sequential rows.
+    assert len(rows) == 4 + 4 * 3 + 1 + 2
     split = next(row for row in rows if row.startswith("| Exchangeable | split | 0."))
     assert "| yes |" in split or "| no |" in split
     assert "| Scale shift | split |" in markdown
     record = simulation_record(result)
     assert record["n_replications"] == 40
-    assert len(record["static"]) == 2 * 3 * 4
+    assert len(record["static"]) == 2 * 4 * 4
     assert len(record["paths"]) == 2 * 2 * SMALL.n_steps
+    assert [row["scenario"] for row in record["pit"]] == [EXCHANGEABLE, SCALE_SHIFT]
+    assert "## PIT of the conformal predictive distribution" in markdown
