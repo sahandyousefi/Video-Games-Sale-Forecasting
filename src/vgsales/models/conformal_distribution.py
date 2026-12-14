@@ -4,8 +4,8 @@ The conformal intervals of :mod:`vgsales.models.conformal` guarantee the
 coverage of one central interval. A conformal predictive system (Vovk et
 al., 2019) gives a whole predictive distribution whose probability integral
 transform is uniform in finite samples when the calibration and forecast
-releases are exchangeable, so that every one of its quantiles is calibrated
-at its own level. This module implements the split version (Vovk et al.,
+releases are exchangeable, so that each of its quantiles is valid at its
+own level. This module implements the split version (Vovk et al.,
 2020).
 
 As for split conformal intervals, the point model :math:`\hat\mu` and,
@@ -21,31 +21,40 @@ the signed, standardized residuals
 
 with :math:`\hat\sigma \equiv 1` without a scale model and the floored scale
 of :class:`vgsales.models.normalized.NormalizedConformalRegressor` with one.
-With :math:`e_{(1)} \le \dots \le e_{(n)}` the sorted scores, the predictive
-distribution of a release with features :math:`x` puts mass
-:math:`1 / (n + 1)` on each value :math:`\hat\mu(x) + \hat\sigma(x) e_{(i)}`
-and leaves the remaining :math:`1 / (n + 1)` to the score of the release
-itself. Its quantile at level :math:`\tau` is
+With :math:`e_{(1)} \le \dots \le e_{(n)}` the sorted scores,
+:math:`e_{(0)} = -\infty` and :math:`e_{(n + 1)} = \infty`, the predictive
+distribution function of a release with features :math:`x` lies between
+:math:`i / (n + 1)` and :math:`(i + 1) / (n + 1)` on the gap
+:math:`(\hat\mu(x) + \hat\sigma(x) e_{(i)},\, \hat\mu(x) + \hat\sigma(x)
+e_{(i + 1)})`, :math:`i = 0, \dots, n`. For a new exchangeable release with
+continuous scores, the number :math:`j` of calibration scores below its own
+score is uniform on :math:`\{0, \dots, n\}`, so
+:math:`P(z \le \hat\mu(x) + \hat\sigma(x) e_{(k)}) = P(j < k) = k / (n + 1)`.
+The quantile at level :math:`\tau` is
 
 .. math::
 
-    q_\tau(x) = \hat\mu(x) + \hat\sigma(x)\, e_{(k)}, \qquad
-    k = \lceil (n + 1)\tau \rceil,
+    q_\tau(x) = \hat\mu(x) + \hat\sigma(x)\, e_{(k_\tau)}, \qquad
+    k_\tau = \begin{cases}
+        \lfloor (n + 1)\tau \rfloor, & \tau < 1/2, \\
+        \lceil (n + 1)\tau \rceil, & \tau \ge 1/2,
+    \end{cases}
 
-which is finite for :math:`\tau \le n / (n + 1)`. For a new exchangeable
-release with continuous scores the rank of its score among the
-:math:`n + 1` scores is uniform, so :math:`P(z < q_\tau(x)) = (k - 1) /
-(n + 1) < \tau \le k / (n + 1) = P(z \le q_\tau(x))`: :math:`q_\tau` is a
-:math:`\tau`-quantile of the distribution of :math:`z`, and the central
-interval :math:`[q_{\alpha/2}, q_{1 - \alpha/2}]` misses with probability at
-most :math:`\alpha`. The randomized PIT
+rounded away from the median, so that every quantile is conservative in its
+own tail: :math:`P(z < q_\tau(x)) \le \tau` below the median and
+:math:`P(z > q_\tau(x)) \le 1 - \tau` above it. The central interval
+:math:`[q_{\alpha/2}, q_{1 - \alpha/2}]` therefore misses with probability
+at most :math:`\alpha`; its coverage is :math:`(k_u - k_l) / (n + 1)` with
+:math:`k_l = k_{\alpha/2}` and :math:`k_u = k_{1 - \alpha/2}`, the
+counterpart of :math:`k / (n + 1)` for a split conformal interval. The
+quantiles are finite when :math:`1 \le k_\tau \le n`. The randomized PIT
 
 .. math::
 
     u = \frac{\#\{i : e_i < e\} + U \left(\#\{i : e_i = e\} + 1\right)}{n + 1},
     \qquad U \sim \mathrm{Uniform}(0, 1),
 
-of a release with score :math:`e` is then exactly uniform on :math:`[0, 1]`,
+of a release with score :math:`e` is exactly uniform on :math:`[0, 1]`,
 which is the validity property of a conformal predictive system. Ties among
 the scores do not affect it.
 
@@ -99,7 +108,7 @@ CONFORMAL_DISTRIBUTION_DIAGNOSTICS: Final = (
 
 
 def conformal_ranks(n: int, levels: ArrayLike) -> np.ndarray:
-    """Ranks :math:`\\lceil (n + 1)\\tau \\rceil` of the quantiles at ``levels``.
+    """Ranks of the conformal quantiles at ``levels`` in the sorted scores.
 
     Parameters
     ----------
@@ -111,13 +120,14 @@ def conformal_ranks(n: int, levels: ArrayLike) -> np.ndarray:
     Returns
     -------
     numpy.ndarray of int
-        One-based ranks in the sorted scores.
+        One-based ranks :math:`\\lfloor (n + 1)\\tau \\rfloor` for levels
+        below 1/2 and :math:`\\lceil (n + 1)\\tau \\rceil` from 1/2 on.
 
     Raises
     ------
     ValueError
-        If a level lies outside (0, 1) or a rank exceeds ``n``, that is a
-        quantile is unbounded.
+        If a level lies outside (0, 1) or a rank falls outside
+        :math:`[1, n]`, that is a quantile is unbounded.
     """
     if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 1:
         raise ValueError(f"n must be a positive integer, got {n!r}")
@@ -125,13 +135,17 @@ def conformal_ranks(n: int, levels: ArrayLike) -> np.ndarray:
     if tau.size == 0 or not ((tau > 0.0) & (tau < 1.0)).all():
         raise ValueError("levels must lie strictly between 0 and 1")
     # Rounding guards against products such as 20 * 0.95 landing above 19.
-    ranks = np.ceil(np.round((n + 1) * tau, 9)).astype(np.int64)
-    if ranks.max() > n:
-        largest = float(tau.max())
-        needed = math.ceil(round(largest / (1.0 - largest), 9))
+    scaled = np.round((n + 1) * tau, 9)
+    ranks = np.where(tau < 0.5, np.floor(scaled), np.ceil(scaled)).astype(np.int64)
+    if ranks.min() < 1 or ranks.max() > n:
+        low, high = float(tau.min()), float(tau.max())
+        needed = max(
+            math.ceil(round(1.0 / low - 1.0, 9)) if low < 0.5 else 1,
+            math.ceil(round(high / (1.0 - high), 9)) if high >= 0.5 else 1,
+        )
         raise ValueError(
-            f"{n} calibration rows leave the quantile at level {largest:.4g} "
-            f"unbounded; at least {needed} are needed"
+            f"{n} calibration rows leave a quantile at the levels {low:.4g} to "
+            f"{high:.4g} unbounded; at least {needed} are needed"
         )
     return ranks
 

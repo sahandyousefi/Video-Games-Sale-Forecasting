@@ -64,10 +64,17 @@ def test_conformal_ranks() -> None:
     levels = quantile_grid(19)
     np.testing.assert_array_equal(conformal_ranks(19, levels), np.arange(1, 20))
     np.testing.assert_array_equal(conformal_ranks(39, [0.05, 0.5, 0.95]), [2, 20, 38])
-    assert conformal_ranks(400, [0.25])[0] == 101
+    # Levels are rounded away from the median: down below it, up from it on.
+    np.testing.assert_array_equal(
+        conformal_ranks(400, [0.05, 0.25, 0.5, 0.95]), [20, 100, 201, 381]
+    )
 
     with pytest.raises(ValueError, match="at least 19"):
         conformal_ranks(18, levels)
+    with pytest.raises(ValueError, match="at least 19"):
+        conformal_ranks(18, [0.05])
+    with pytest.raises(ValueError, match="at least 19"):
+        conformal_ranks(18, [0.95])
     with pytest.raises(ValueError, match="strictly between"):
         conformal_ranks(19, [0.0, 0.5])
     with pytest.raises(ValueError, match="positive integer"):
@@ -115,7 +122,9 @@ def test_quantiles_are_shifted_order_statistics_of_the_scores() -> None:
     levels, quantiles = model.predict_quantile_grid(X.iloc[:50])
     np.testing.assert_allclose(levels, quantile_grid(19))
     n = residuals.size
-    ranks = np.ceil(np.round((n + 1) * levels, 9)).astype(int)
+    scaled = (n + 1) * levels
+    ranks = np.where(levels < 0.5, np.floor(scaled), np.ceil(scaled)).astype(int)
+    np.testing.assert_array_equal(model.ranks_, ranks)
     expected = model.estimator_.predict(X.iloc[:50])[:, None] + residuals[ranks - 1]
     np.testing.assert_allclose(quantiles, expected)
     assert np.all(np.diff(quantiles, axis=1) >= 0)
@@ -198,3 +207,19 @@ def test_invalid_settings_are_rejected() -> None:
     model = ConformalDistributionRegressor(OnX()).fit(X, z)
     with pytest.raises(ValueError, match="values"):
         model.predict_pit(X.iloc[:5], z[:4])
+
+
+def test_both_tails_of_the_central_interval_are_valid() -> None:
+    # 400 calibration rows: (n + 1) alpha / 2 is not an integer, so rounding
+    # the lower rank up would put more than alpha / 2 below the interval.
+    rng = np.random.default_rng(9)
+    n, alpha = 400, 0.1
+    low, high = conformal_ranks(n, [alpha / 2, 1 - alpha / 2])
+    assert low / (n + 1) <= alpha / 2
+    assert 1 - high / (n + 1) <= alpha / 2
+    scores = np.sort(rng.normal(size=(20000, n)), axis=1)
+    new = rng.normal(size=20000)
+    below = np.mean(new < scores[:, low - 1])
+    above = np.mean(new > scores[:, high - 1])
+    assert below == pytest.approx(low / (n + 1), abs=0.005)
+    assert above == pytest.approx(1 - high / (n + 1), abs=0.005)
