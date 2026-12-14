@@ -16,6 +16,7 @@ from vgsales.evaluation.interval_cv import (
     GRID_BIN_COLUMN,
     GRID_METRICS,
     PIT_BINS,
+    PIT_COLUMN,
     POINT_METRICS,
     PREDICTION_COLUMNS,
     IntervalCVResult,
@@ -40,6 +41,7 @@ from vgsales.evaluation.probabilistic import (
     quantile_pit_bins,
     student_t_crps,
 )
+from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.quantile import QuantileIntervalRegressor, make_quantile_interval
 from vgsales.models.registry import is_available, make_model
@@ -480,3 +482,41 @@ def test_student_t_distributions_are_scored_with_the_df_of_each_fold(
     assert np.isinf(gaussian_result.predictions["df"]).all()
     table = distribution_pit_table({"gaussian": gaussian_result, "student_t": result})
     assert set(table["method"]) == {"gaussian", "student_t"}
+
+
+def test_conformal_distributions_give_a_randomized_pit(
+    data, splitter, gaussian_result: IntervalCVResult
+) -> None:
+    config = load_config()
+    model = ConformalDistributionRegressor(
+        make_model("ridge", config),
+        make_model("ridge", config),
+        n_levels=19,
+        alpha=0.1,
+        random_state=0,
+    )
+    X, y = data
+    result = cross_validate_intervals(model, X, y, splitter, alpha=0.1, n_levels=19)
+    assert result.has_grid and result.has_continuous_pit
+    assert not result.has_distribution
+    assert "crps_log" not in result.metrics
+    assert set(GRID_METRICS) <= set(result.metrics)
+    assert {"median_offset", "quartile_skewness"} <= set(result.diagnostics)
+    frame = result.predictions
+    pit = result.distribution_pit()
+    np.testing.assert_array_equal(pit, frame[PIT_COLUMN].to_numpy())
+    assert ((pit > 0.0) & (pit < 1.0)).all()
+    # The PIT lies in the grid bin of the observation, up to one rank of the
+    # calibration scores of its fold.
+    n_calibration = result.per_fold.set_index("fold")["n_calibration"]
+    tol = 1.0 / (frame["fold"].map(n_calibration).to_numpy() + 1.0) + 1e-9
+    bins = frame[GRID_BIN_COLUMN].to_numpy()
+    edges = np.concatenate([[0.0], quantile_grid(19), [1.0]])
+    assert (pit >= edges[bins] - tol).all() and (pit <= edges[bins + 1] + tol).all()
+    again = cross_validate_intervals(model, X, y, splitter, alpha=0.1, n_levels=19)
+    np.testing.assert_array_equal(again.distribution_pit(), pit)
+    table = distribution_pit_table(
+        {"gaussian": gaussian_result, "conformal_distribution": result}
+    )
+    assert set(table["method"]) == {"gaussian", "conformal_distribution"}
+    assert gaussian_result.has_continuous_pit

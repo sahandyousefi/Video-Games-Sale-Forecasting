@@ -36,6 +36,12 @@ all methods can be cross-validated on identical folds by
   with its quantiles read on the grid of ``intervals.n_levels`` levels at the
   levels given by the empirical quantile function of its PIT values on the
   calibration years (:mod:`vgsales.models.recalibration`).
+- ``conformal_distribution``: a split conformal predictive distribution, the
+  forecast of ``intervals.point_model`` plus the signed residuals of the
+  calibration years, divided by the scale of the ``normalized`` method when
+  ``intervals.conformal_distribution_scaled`` is True, with quantiles on the
+  grid of ``intervals.n_levels`` levels and a randomized PIT
+  (:mod:`vgsales.models.conformal_distribution`).
 - ``quantile_grid``: LightGBM quantile regression at the ``intervals.n_levels``
   levels :math:`k / (K + 1)`, whose quantiles describe the predictive
   distribution and include the median and the bounds of the interval.
@@ -67,6 +73,7 @@ from vgsales.models.conformal import (
     ConformalQuantileRegressor,
     SplitConformalRegressor,
 )
+from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
@@ -92,6 +99,7 @@ INTERVAL_METHODS: Final = (
     "gaussian",
     "student_t",
     "recalibrated",
+    "conformal_distribution",
     "quantile_grid",
     "mlp_quantile_grid",
     "mlp_mixture",
@@ -124,6 +132,10 @@ METHOD_SUMMARIES: Final = {
     "recalibrated": "parametric predictive distribution of log(1 + sales) with "
     "its quantiles read at the levels given by the empirical distribution of its "
     "PIT values on the latest training years, on an equally spaced grid",
+    "conformal_distribution": "split conformal predictive distribution of "
+    "log(1 + sales), the point model plus the signed residuals of the latest "
+    "training years, on an equally spaced grid, with a randomized PIT that is "
+    "uniform when the calibration and forecast years are exchangeable",
     "quantile_grid": "LightGBM quantile regression on an equally spaced grid "
     "of levels, rearranged, with the median and the interval read from the "
     "grid, fitted on all training years",
@@ -157,6 +169,11 @@ def interval_dependency(method: str, config: Config) -> str | None:
         If ``method`` is unknown or the point or scale model is not registered.
     """
     _check_method(method)
+    if method == "conformal_distribution":
+        hint = missing_dependency(config.intervals.point_model, config)
+        if hint is None and config.intervals.conformal_distribution_scaled:
+            hint = missing_dependency(config.intervals.scale_model, config)
+        return hint
     if method in SCALE_MODEL_METHODS:
         return missing_dependency(config.intervals.point_model, config) or (
             missing_dependency(config.intervals.scale_model, config)
@@ -274,6 +291,23 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
         base = make_interval_model(settings.recalibration_base, config)
         return RecalibratedRegressor(
             base, n_levels=settings.n_levels, alpha=settings.alpha
+        )
+    if method == "conformal_distribution":
+        grid_interval_index(settings.n_levels, settings.alpha)
+        scale = (
+            make_model(settings.scale_model, config)
+            if settings.conformal_distribution_scaled
+            else None
+        )
+        return ConformalDistributionRegressor(
+            make_model(settings.point_model, config),
+            scale,
+            n_levels=settings.n_levels,
+            alpha=settings.alpha,
+            calibration_years=settings.calibration_years,
+            scale_folds=settings.scale_folds,
+            scale_floor=settings.scale_floor,
+            random_state=config.seed,
         )
     if method in ("gaussian", "student_t"):
         distribution = GaussianRegressor if method == "gaussian" else StudentTRegressor

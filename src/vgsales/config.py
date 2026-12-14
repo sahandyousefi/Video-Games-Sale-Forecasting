@@ -31,6 +31,7 @@ DECISION_METHODS = (
     "gaussian",
     "student_t",
     "recalibrated",
+    "conformal_distribution",
     "quantile_grid",
     "mlp_quantile_grid",
     "mlp_mixture",
@@ -736,10 +737,13 @@ class IntervalConfig:
     estimates its degrees of freedom there. The recalibrated distribution
     reads the quantiles of the ``recalibration_base`` distribution, one of
     :data:`RECALIBRATION_BASES`, at the levels given by the empirical
-    quantile function of its PIT values on the calibration years.
+    quantile function of its PIT values on the calibration years. The
+    conformal predictive distribution places the signed calibration
+    residuals of ``point_model`` around its forecast, divided by the scale of
+    the normalized method when ``conformal_distribution_scaled`` is True.
     Predictive distributions, of the parametric methods and of LightGBM
-    quantile regression, the multi-quantile network and the recalibrated
-    distribution on a grid, are scored on the grid of ``n_levels`` levels
+    quantile regression, the multi-quantile network, the recalibrated and
+    the conformal distributions on a grid, are scored on the grid of ``n_levels`` levels
     :math:`k / (n + 1)`; a grid method must contain the median and the
     bounds of the interval, which is checked when the method is built. The
     multi-quantile network and the mixture density network use the
@@ -787,6 +791,7 @@ class IntervalConfig:
     recalibration_base: str = "student_t"
     mixture_components: int = 3
     mixture_min_scale: float = 0.01
+    conformal_distribution_scaled: bool = True
     bundle_method: str = "conformal"
     bundle_gamma: float = 0.25
     adaptive_years: int | None = 10
@@ -887,6 +892,11 @@ class IntervalConfig:
                 f"intervals.mixture_min_scale must be positive and finite, got {scale}"
             )
         object.__setattr__(self, "mixture_min_scale", float(scale))
+        if not isinstance(self.conformal_distribution_scaled, bool):
+            raise TypeError(
+                "intervals.conformal_distribution_scaled must be a boolean, got "
+                f"{self.conformal_distribution_scaled!r}"
+            )
 
     def _check_weighted(self) -> None:
         categorical = tuple(self.weighted_categorical)

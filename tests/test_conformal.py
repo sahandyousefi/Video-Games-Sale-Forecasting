@@ -18,6 +18,7 @@ from vgsales.models.conformal import (
     conformal_quantile,
     min_calibration_size,
 )
+from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.intervals import (
     INTERVAL_METHODS,
@@ -263,6 +264,7 @@ def test_interval_methods_registry() -> None:
         "gaussian",
         "student_t",
         "recalibrated",
+        "conformal_distribution",
         "quantile_grid",
         "mlp_quantile_grid",
         "mlp_mixture",
@@ -343,6 +345,22 @@ def test_interval_methods_registry() -> None:
     )
     base = make_interval_model("recalibrated", gaussian_base).estimator
     assert type(base) is GaussianRegressor
+    assert interval_dependency("conformal_distribution", normalized_config) is None
+    distribution = make_interval_model("conformal_distribution", normalized_config)
+    assert isinstance(distribution, ConformalDistributionRegressor)
+    assert distribution.scale_estimator is not None
+    for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
+        assert getattr(distribution, key) == getattr(normalized, key)
+    assert distribution.n_levels == normalized_config.intervals.n_levels
+    assert distribution.random_state == normalized_config.seed
+    unscaled = config_from_dict(
+        {"intervals": {**settings, "conformal_distribution_scaled": False}}
+    )
+    plain = make_interval_model("conformal_distribution", unscaled)
+    assert plain.scale_estimator is None
+    mismatched = config_from_dict({"intervals": {**settings, "n_levels": 20}})
+    with pytest.raises(ValueError, match="does not contain the level"):
+        make_interval_model("conformal_distribution", mismatched)
     unknown = config_from_dict({"intervals": {"point_model": "forest"}})
     with pytest.raises(ValueError, match="unknown model"):
         make_interval_model("conformal", unknown)
@@ -425,6 +443,20 @@ def test_normalized_dependency_names_the_scale_model(monkeypatch) -> None:
     assert interval_dependency("gaussian", config) == "lightgbm is not installed"
     assert interval_dependency("student_t", config) == "lightgbm is not installed"
     assert interval_dependency("recalibrated", config) == "lightgbm is not installed"
+    assert (
+        interval_dependency("conformal_distribution", config)
+        == "lightgbm is not installed"
+    )
+    unscaled = config_from_dict(
+        {
+            "intervals": {
+                "point_model": "ridge",
+                "scale_model": "lightgbm",
+                "conformal_distribution_scaled": False,
+            }
+        }
+    )
+    assert interval_dependency("conformal_distribution", unscaled) is None
     with pytest.raises(ImportError, match="normalized"):
         make_interval_model("normalized", config)
 

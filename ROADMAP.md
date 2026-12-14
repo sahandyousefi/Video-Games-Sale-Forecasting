@@ -223,7 +223,6 @@ describes the methods but does not set out the validation of the model in
 the terms that model risk guidance uses for models that inform decisions.
 This phase addresses these gaps.
 
-- [ ] 19.1b Register the conformal predictive distribution as the interval method `conformal_distribution` with its standardization in the `intervals` configuration, scored like the quantile grid and by its randomized PIT in `vgsales intervals`, and available to `vgsales decisions`.
 - [ ] 19.1c Add the conformal predictive distribution to the coverage simulation, with the Kolmogorov-Smirnov distance of its PIT from the uniform on exchangeable and on shifted test rows.
 - [ ] 19.2a Add quantile averaging of predictive distributions on a common grid (Lichtendahl et al., 2013), with equal weights or simplex weights that minimize $\mathrm{CRPS}_K$ on out-of-fold quantiles of inner expanding-window folds over the latest training years, and the components refitted on all training rows.
 - [ ] 19.2b Register quantile averaging as the interval method `quantile_average` with its components and weighting in the `intervals` configuration, and report the weights by fold in `vgsales intervals`.
@@ -376,3 +375,4 @@ This phase addresses these gaps.
 - [x] 2026-12-13: 18.5 Add `notebooks/05_recalibration.ipynb`, a walkthrough of recalibration, the backtests, the mixture network and the Murphy diagrams on synthetic data.
 - [x] 2026-12-14: 18.6 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 - [x] 2026-12-14: 19.1a Add split conformal predictive distributions (Vovk et al., 2019): the predictive distribution of a release is its point forecast plus the signed calibration residuals of the latest training years, optionally standardized by the fitted scale of the normalized method, with a randomized PIT that is uniform in finite samples when the calibration and forecast releases are exchangeable, and quantiles on the grid of the quantile grid method.
+- [x] 2026-12-14: 19.1b Register the conformal predictive distribution as the interval method `conformal_distribution` with its standardization in the `intervals` configuration, scored like the quantile grid and by its randomized PIT in `vgsales intervals`, and available to `vgsales decisions`.

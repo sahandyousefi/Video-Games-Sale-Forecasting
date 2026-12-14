@@ -59,7 +59,13 @@ The pooled rows give its continuous PIT
 summarized by a histogram on equal bins and tested for uniformity with the
 one-sample Kolmogorov-Smirnov test
 (:meth:`IntervalCVResult.distribution_pit_histogram`). The distribution is
-only scored when the model is fitted on the ``log1p`` scale.
+only scored when the model is fitted on the ``log1p`` scale. Models without
+a parametric distribution whose PIT is nevertheless continuous, such as the
+conformal predictive distribution
+(:class:`vgsales.models.conformal_distribution.ConformalDistributionRegressor`)
+with its randomized PIT, return it through ``predict_pit(X, z)``; it is
+stored in the ``pit`` column of the predictions and summarized and tested in
+the same way.
 
 Quantile grid models (:class:`vgsales.models.quantile.QuantileGridRegressor`)
 give the quantiles :math:`q_{ik}` at the levels :math:`\tau_k = k / (K + 1)`
@@ -128,6 +134,7 @@ POINT_METRICS: Final = ("rmsle", "mae_log")
 CRPS_METRICS: Final = ("crps3_log", "crps3")
 DISTRIBUTION_METRICS: Final = ("crps_log",)
 DISTRIBUTION_COLUMNS: Final = ("mean_log", "scale_log", "df")
+PIT_COLUMN: Final = "pit"
 GRID_METRICS: Final = ("crps_grid_log", "crps_grid")
 GRID_BIN_COLUMN: Final = "pit_bin"
 PIT_BINS: Final = 10
@@ -152,7 +159,8 @@ class IntervalCVResult:
         the columns of :data:`PREDICTION_COLUMNS` on the original scale and,
         for a model with a predictive distribution, its location and scale on
         the ``log1p`` scale and its degrees of freedom, infinite for a
-        Gaussian (:data:`DISTRIBUTION_COLUMNS`).
+        Gaussian (:data:`DISTRIBUTION_COLUMNS`), or, for a model that gives
+        its PIT directly, the PIT values (:data:`PIT_COLUMN`).
     alpha : float
         Nominal miscoverage of the intervals.
     metrics : tuple of str
@@ -211,17 +219,31 @@ class IntervalCVResult:
         """Whether the predictions hold a parametric predictive distribution."""
         return set(DISTRIBUTION_COLUMNS) <= set(self.predictions.columns)
 
+    @property
+    def has_continuous_pit(self) -> bool:
+        """Whether continuous PIT values are available for the pooled rows."""
+        return self.has_distribution or PIT_COLUMN in self.predictions.columns
+
     def distribution_pit(self) -> np.ndarray:
         """Continuous PIT values of the pooled out-of-fold rows.
+
+        Returns
+        -------
+        numpy.ndarray
+            The PIT values the model returned, or those of its parametric
+            distribution.
 
         Raises
         ------
         ValueError
-            If the model gave no predictive distribution.
+            If the model gave neither PIT values nor a predictive
+            distribution.
         """
+        frame = self.predictions
+        if PIT_COLUMN in frame.columns:
+            return frame[PIT_COLUMN].to_numpy(dtype=np.float64)
         if not self.has_distribution:
             raise ValueError("the results hold no predictive distribution")
-        frame = self.predictions
         return student_t_pit(
             np.log1p(frame["y_true"].to_numpy(dtype=np.float64)),
             frame["mean_log"],
@@ -496,6 +518,36 @@ def predict_log_grid(
     return tau, loc[:, None] + scale[:, None] * standard[None, :]
 
 
+def predict_log_pit(
+    model: BaseEstimator, X: pd.DataFrame, y_true: ArrayLike
+) -> np.ndarray | None:
+    """Return the PIT values a fitted model gives for observed sales, if any.
+
+    Parameters
+    ----------
+    model : estimator
+        Fitted interval model, bare or wrapped by
+        :func:`vgsales.models.target.with_target_transform`, fitted on the
+        ``log1p`` scale.
+    X : pandas.DataFrame
+        Forecast rows.
+    y_true : array-like of float
+        Observed sales in millions of units.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        The output of the inner model's ``predict_pit`` for
+        :math:`\\log(1 + y)`, or None when it has no such method.
+    """
+    inner = model.regressor_ if isinstance(model, TransformedTargetRegressor) else model
+    method = getattr(inner, "predict_pit", None)
+    if method is None:
+        return None
+    z_true = np.log1p(np.asarray(y_true, dtype=np.float64))
+    return np.asarray(method(X, z_true), dtype=np.float64)
+
+
 def _distribution_scores(
     model: BaseEstimator,
     X: pd.DataFrame,
@@ -511,6 +563,9 @@ def _distribution_scores(
         scores["crps_log"] = student_t_crps(np.log1p(y_true), loc, scale, df)
         values = (loc, scale, np.full(loc.shape, df))
         columns.update(zip(DISTRIBUTION_COLUMNS, values, strict=True))
+    pit = predict_log_pit(model, X, y_true)
+    if pit is not None:
+        columns[PIT_COLUMN] = pit
     grid = predict_log_grid(model, X, levels)
     if grid is None:
         return scores, columns, ()
@@ -764,7 +819,7 @@ def pit_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame:
 def distribution_pit_table(
     results: Mapping[str, IntervalCVResult], n_bins: int = PIT_BINS
 ) -> pd.DataFrame | None:
-    """Stack the continuous PIT histograms of the methods with a distribution.
+    """Stack the continuous PIT histograms of the methods that give one.
 
     Parameters
     ----------
@@ -778,11 +833,11 @@ def distribution_pit_table(
     pandas.DataFrame or None
         As for :func:`pit_table`, with ``n_bins`` rows per method and the
         Kolmogorov-Smirnov test in place of the chi-square test, or None
-        when no method gives a predictive distribution.
+        when no method gives continuous PIT values.
     """
     frames = []
     for name, result in results.items():
-        if not result.has_distribution:
+        if not result.has_continuous_pit:
             continue
         histogram = result.distribution_pit_histogram(n_bins)
         frame = histogram.assign(**result.distribution_pit_test())

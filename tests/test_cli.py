@@ -906,6 +906,41 @@ def test_intervals_score_the_recalibrated_distribution(
     assert "(base distribution: gaussian) (19 levels k / 20)" in markdown
 
 
+def test_intervals_score_the_conformal_distribution(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "conformal_distribution.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "conformal_distribution"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "conformal predictive distribution by fold:" in out
+    assert "continuous PIT shares of the predictive distributions:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    method = record["methods"]["conformal_distribution"]
+    assert method["summary"]["pooled"]["crps_grid_log"] > 0
+    assert len(method["grid_pit"]["levels"]) == 19
+    assert method["distribution_pit"]["test"]["name"] == "kolmogorov_smirnov"
+    assert "distribution_pit" not in record["methods"]["conformal"]
+    for fold in method["per_fold"]:
+        assert fold["n_calibration"] >= 19
+        assert fold["scale_spread"] >= 1.0
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Conformal predictive distribution" in markdown
+    assert "Median offset" in markdown
+    assert "- conformal_distribution: split conformal predictive" in markdown
+    assert (
+        "(point model: ridge; residuals divided by the scale model ridge) "
+        "(19 levels k / 20)"
+    ) in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_score_the_quantile_grid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

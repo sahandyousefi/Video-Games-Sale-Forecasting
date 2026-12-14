@@ -23,6 +23,7 @@ from vgsales.evaluation.decisions import (
 )
 from vgsales.evaluation.murphy import murphy_dominance, murphy_integral
 from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
 from vgsales.models.recalibration import RecalibratedRegressor
 
@@ -236,3 +237,26 @@ def test_recalibrated_distribution_sets_quantities_from_its_grid():
     assert (by_fractile[0.9] > by_fractile[0.5]).all()
     in_stock = result.summary().xs("recalibrated", level="rule")["in_stock"]
     assert in_stock.loc[0.9] > in_stock.loc[0.5]
+
+
+def test_conformal_distribution_sets_quantities_from_its_grid():
+    X, y = make_frame()
+    cv = ExpandingWindowSplit(n_splits=2, val_years=1, min_train_years=8)
+    model = ConformalDistributionRegressor(OnX(), n_levels=19, random_state=0)
+    result = evaluate_decisions(
+        {"conformal_distribution": model},
+        OnX(),
+        X,
+        y,
+        cv,
+        underage_costs=(1.0, 9.0),
+        overage_cost=1.0,
+    )
+    assert result.rules == (POINT, MARKUP, "conformal_distribution")
+    rows = result.quantities.loc[result.quantities["rule"] == "conformal_distribution"]
+    by_fractile = rows.pivot_table(
+        index=rows.index, columns="fractile", values="quantity"
+    )
+    assert (by_fractile[0.9] > by_fractile[0.5]).all()
+    in_stock = result.summary().xs("conformal_distribution", level="rule")["in_stock"]
+    assert in_stock.loc[0.9] == pytest.approx(0.9, abs=0.06)

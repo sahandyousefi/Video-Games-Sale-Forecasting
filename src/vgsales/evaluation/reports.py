@@ -1665,6 +1665,7 @@ _DIAGNOSTIC_COLUMNS = {
     "validation_nll": ("Validation NLL", "{:.3f}"),
     "effective_components": ("Effective components", "{:.2f}"),
     "quartile_skewness": ("Quartile skewness", "{:.3f}"),
+    "median_offset": ("Median offset", "{:.3f}"),
 }
 
 DIAGNOSTIC_SECTIONS: Final = {
@@ -1743,6 +1744,19 @@ DIAGNOSTIC_SECTIONS: Final = {
         "/ (Q(3/4) - Q(1/4)) of the predictive distributions on the log scale; "
         "it is zero for a symmetric distribution such as the Gaussian or the "
         "Student-t, and positive when the right tail is longer.",
+    ),
+    "conformal_distribution": (
+        "Conformal predictive distribution",
+        "Diagnostics of the conformal predictive distributions, with the "
+        "validation rows of each fold as the forecast batch. Calibration rows "
+        "is the number of signed residuals that form the distribution. The "
+        "median offset is the conformal median of the standardized residuals, "
+        "by which the median of the distribution is shifted from the point "
+        "forecast in units of the scale. Quartile skewness is (e(3/4) + e(1/4) "
+        "- 2 e(1/2)) / (e(3/4) - e(1/4)) of the conformal quartiles of the "
+        "residuals; it is zero for symmetric residuals and positive when the "
+        "right tail is longer. With a scale model, Scale P90/P10 and the "
+        "floored share describe the scale as for the normalized intervals.",
     ),
 }
 
@@ -1995,6 +2009,14 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 f"floored at {settings.get('scale_floor')} times the mean "
                 "absolute residual)"
             )
+        if method == "conformal_distribution" and settings.get("point_model"):
+            scaled = settings.get("conformal_distribution_scaled", True)
+            scale = (
+                f"residuals divided by the scale model {settings.get('scale_model')}"
+                if scaled
+                else "unscaled residuals"
+            )
+            summary += f" (point model: {settings['point_model']}; {scale})"
         if method == "recalibrated" and settings.get("recalibration_base"):
             summary += f" (base distribution: {settings['recalibration_base']})"
         if method == "mlp_mixture" and settings.get("mixture_components"):
@@ -2007,6 +2029,7 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
             "mlp_quantile_grid",
             "mlp_mixture",
             "recalibrated",
+            "conformal_distribution",
         ) and settings.get("n_levels"):
             n_levels = settings["n_levels"]
             summary += f" ({n_levels} levels k / {n_levels + 1})"
@@ -2187,8 +2210,13 @@ def interval_markdown(
             "at the observation, of the pooled out-of-fold rows on ten equal "
             "bins, and the one-sample Kolmogorov-Smirnov test of uniformity. "
             "A U shape means that the distributions are too narrow, a hump "
-            "that they are too wide and a slope that they are biased. The test "
-            "treats rows as independent, so the p-value is approximate.",
+            "that they are too wide and a slope that they are biased. The "
+            "conformal predictive distribution has no closed-form CRPS and is "
+            "scored on the grid below; its PIT is randomized between "
+            "calibration residuals and is exactly uniform when the calibration "
+            "and forecast years are exchangeable, so a departure measures the "
+            "shift between them. The test treats rows as independent, so the "
+            "p-value is approximate.",
             markdown_table(_pit_markdown(summary, "KS statistic", "{:.3f}")),
         ]
     sections += _grid_section(results)
@@ -2393,7 +2421,7 @@ def interval_record(
         for name, result in results.items()
     }
     for name, result in results.items():
-        if result.has_distribution:
+        if result.has_continuous_pit:
             histogram = result.distribution_pit_histogram()
             methods[name]["distribution_pit"] = {
                 "histogram": histogram.to_dict(orient="records"),
