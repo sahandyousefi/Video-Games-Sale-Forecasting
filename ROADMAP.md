@@ -206,6 +206,35 @@ is preferable under every consistent scoring function at a level is not
 examined. This phase addresses these gaps.
 
 
+## Phase 19: Conformal predictive distributions, combination and event forecasts
+
+The predictive distributions of phases 15 to 18 carry no finite-sample
+guarantee: the Gaussian and Student-t distributions are calibrated only when
+their family is right, recalibration corrects their shape on the calibration
+years without a guarantee, and the networks are not calibrated on later
+years. The conformal methods guarantee the coverage of one central interval,
+not the calibration of a full distribution. Several predictive distributions
+are scored on the folds, but a forecast uses one of them, although averages
+of predictive distributions are often better than their best component. The
+CRPS weights all levels equally, while planning questions concern the upper
+tail, such as whether a release will sell more than one million units, which
+is a probability forecast with proper scores of its own. The documentation
+describes the methods but does not set out the validation of the model in
+the terms that model risk guidance uses for models that inform decisions.
+This phase addresses these gaps.
+
+- [ ] 19.1a Add split conformal predictive distributions (Vovk et al., 2019): the predictive distribution of a release is its point forecast plus the signed calibration residuals of the latest training years, optionally standardized by the fitted scale of the normalized method, with a randomized PIT that is uniform in finite samples when the calibration and forecast releases are exchangeable, and quantiles on the grid of the quantile grid method.
+- [ ] 19.1b Register the conformal predictive distribution as the interval method `conformal_distribution` with its standardization in the `intervals` configuration, scored like the quantile grid and by its randomized PIT in `vgsales intervals`, and available to `vgsales decisions`.
+- [ ] 19.1c Add the conformal predictive distribution to the coverage simulation, with the Kolmogorov-Smirnov distance of its PIT from the uniform on exchangeable and on shifted test rows.
+- [ ] 19.2a Add quantile averaging of predictive distributions on a common grid (Lichtendahl et al., 2013), with equal weights or simplex weights that minimize $\mathrm{CRPS}_K$ on out-of-fold quantiles of inner expanding-window folds over the latest training years, and the components refitted on all training rows.
+- [ ] 19.2b Register quantile averaging as the interval method `quantile_average` with its components and weighting in the `intervals` configuration, and report the weights by fold in `vgsales intervals`.
+- [ ] 19.3 Add the quantile-weighted CRPS of Gneiting and Ranjan (2011) on the grid, with weight functions that emphasize the upper tail, the lower tail or the centre, to the scores of every predictive distribution in `vgsales intervals`.
+- [ ] 19.4a Add event forecasts: the probability that the sales of a release exceed each of a set of volume thresholds, from the distribution function of every predictive distribution, scored by the Brier score with its decomposition into miscalibration, discrimination and uncertainty from the isotonic CORP reliability diagram (Dimitriadis et al., 2021).
+- [ ] 19.4b Add an `events` configuration section and a `vgsales events` command that evaluates the event forecasts on the expanding-window folds and writes a report with reliability diagrams.
+- [ ] 19.5 Write `docs/model_validation.md`, a validation summary in the structure of the supervisory guidance on model risk management (SR 11-7): conceptual soundness, ongoing monitoring and outcomes analysis, with each element mapped to the analyses, reports and limitations of the package.
+- [ ] 19.6 Add `notebooks/06_conformal_distributions.ipynb`, a walkthrough of the conformal predictive distribution, quantile averaging and the event forecasts on synthetic data.
+- [ ] 19.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
