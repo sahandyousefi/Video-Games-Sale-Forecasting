@@ -10,8 +10,11 @@ predictive distributions that are scored by the cost of the production
 decisions they support, and the selected model is served over HTTP with
 input and prediction drift monitoring. The code is a tested Python package,
 `vgsales`, with a command-line interface. The methods are specified in
-[`docs/methodology.md`](docs/methodology.md) and the served model is
-described in [`docs/model_card.md`](docs/model_card.md).
+[`docs/methodology.md`](docs/methodology.md), the served model is
+described in [`docs/model_card.md`](docs/model_card.md), and
+[`docs/model_validation.md`](docs/model_validation.md) summarizes its
+validation in the structure of the supervisory guidance on model risk
+management, with acceptance criteria and open findings.
 
 ## Motivation
 
@@ -312,7 +315,7 @@ bundle inside it and queries the service.
 |-- .github/workflows/ci.yml   lint, tests and container build
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
 |-- data/README.md             source, license, schema, acquisition
-|-- docs/                      methodology and model card
+|-- docs/                      methodology, model card and model validation summary
 |-- notebooks/                 original notebook, EDA, modelling, interval, decision and recalibration walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
