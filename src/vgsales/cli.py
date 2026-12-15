@@ -80,6 +80,15 @@ the Murphy diagrams of the rules at each fractile, with the shares of
 point forecast and a check of dominance, and draws them when matplotlib is
 installed. It never reads the holdout.
 
+``vgsales events`` forecasts the probability that every validation release
+of the expanding-window folds sells more than each volume in
+``events.thresholds``, from each predictive distribution of
+``events.methods``. It scores the probabilities by the Brier score, its
+decomposition into miscalibration, discrimination and uncertainty and the
+skill against the event frequency of the training years, and draws the
+reliability diagrams when matplotlib is installed. It never reads the
+holdout.
+
 ``vgsales simulate`` reads no extract. It runs the Monte Carlo coverage
 simulation of :mod:`vgsales.evaluation.simulation` with the ``simulation``
 settings and the conformal settings of ``intervals``, and compares the
@@ -228,6 +237,12 @@ from vgsales.evaluation.decisions import (
     DecisionEvaluation,
     evaluate_decisions,
 )
+from vgsales.evaluation.event_cv import (
+    MAX_RELIABILITY_METHODS,
+    EventEvaluation,
+    evaluate_events,
+    plot_reliability_diagrams,
+)
 from vgsales.evaluation.interval_cv import (
     compare_intervals,
     distribution_pit_table,
@@ -256,6 +271,7 @@ from vgsales.evaluation.reports import (
     write_cv_report,
     write_decision_report,
     write_drift_report,
+    write_event_report,
     write_holdout_report,
     write_interval_report,
     write_level_report,
@@ -357,6 +373,7 @@ INTERVAL_SUMMARY = (
 )
 COVERAGE_FIGURE = Path("figures") / "interval_coverage.png"
 MURPHY_FIGURE = Path("figures") / "murphy_diagrams.png"
+RELIABILITY_FIGURE = Path("figures") / "event_reliability.png"
 FIGURE_DIR = Path("figures")
 SIMULATION_DIR = "simulation"
 DRIFT_FAILURE = 3
@@ -1375,9 +1392,10 @@ def _slate(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
-def _decision_models(
-    args: argparse.Namespace, config: Config
+def _distribution_models(
+    args: argparse.Namespace, config: Config, methods: tuple[str, ...]
 ) -> tuple[dict[str, BaseEstimator], list[str]]:
+    """Interval models of ``--methods``, or of the available configured ``methods``."""
     if args.methods:
         unknown = sorted(set(args.methods) - set(DECISION_METHODS))
         if unknown:
@@ -1387,13 +1405,12 @@ def _decision_models(
             )
         names, skipped = list(dict.fromkeys(args.methods)), []
     else:
-        methods = config.decisions.methods
         names = [m for m in methods if interval_dependency(m, config) is None]
         skipped = [m for m in methods if m not in names]
         for name in skipped:
             print(f"skipped {name}: {interval_dependency(name, config)}")
         if not names:
-            raise ValueError("none of the configured decision methods is available")
+            raise ValueError("none of the configured distributions is available")
     return {name: make_interval_model(name, config) for name in names}, skipped
 
 
@@ -1423,7 +1440,7 @@ def _decisions(args: argparse.Namespace, config: Config) -> int:
         raise ImportError(
             f"point model {intervals.point_model!r} is unavailable: {hint}"
         )
-    distributions, skipped = _decision_models(args, config)
+    distributions, skipped = _distribution_models(args, config, settings.methods)
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
     X, y = dataset.development()
@@ -1461,6 +1478,60 @@ def _decisions(args: argparse.Namespace, config: Config) -> int:
         if figure is not None:
             metadata["figure"] = MURPHY_FIGURE.as_posix()
         paths = write_decision_report(result, directory, metadata)
+        written = [*paths, figure] if figure is not None else list(paths)
+        print("\nwrote " + ", ".join(str(path) for path in written))
+    return 0
+
+
+def _reliability_figure(
+    result: EventEvaluation, config: Config, directory: Path
+) -> Path | None:
+    if importlib.util.find_spec("matplotlib") is None:
+        print('\nskipped the reliability diagrams: pip install "vgsales[viz]"')
+        return None
+    n_methods = len(result.methods) - 1
+    if n_methods > MAX_RELIABILITY_METHODS:
+        print(
+            f"\nskipped the reliability diagrams: they show at most "
+            f"{MAX_RELIABILITY_METHODS} distributions, got {n_methods}"
+        )
+        return None
+    path = directory / RELIABILITY_FIGURE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plot_reliability_diagrams(
+        result,
+        level=config.events.band_level,
+        n_resamples=config.events.n_resamples,
+        seed=config.seed,
+        path=path,
+    )
+    return path
+
+
+def _events(args: argparse.Namespace, config: Config) -> int:
+    if config.target.transform != "log1p":
+        raise ValueError("event forecasts need target.transform: log1p")
+    settings = config.events
+    distributions, skipped = _distribution_models(args, config, settings.methods)
+    dataset, source = _dataset(args, config)
+    _print_header(dataset, source)
+    X, y = dataset.development()
+    cv = ExpandingWindowSplit.from_config(config.split, group_column=GROUP_COLUMN)
+    result = evaluate_events(distributions, X, y, cv, thresholds=settings.thresholds)
+    print("\nprobability of sales above each threshold (millions of units):")
+    print(result.summary().to_string(float_format="{:.4f}".format))
+    print("\nmethod minus climatology, signed-rank tests of the fold Brier scores:")
+    print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        directory = Path(directory)
+        metadata = _metadata(config, dataset, source)
+        if skipped:
+            metadata["skipped_models"] = skipped
+        figure = _reliability_figure(result, config, directory)
+        if figure is not None:
+            metadata["figure"] = RELIABILITY_FIGURE.as_posix()
+        paths = write_event_report(result, directory, metadata)
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))
     return 0
@@ -2327,6 +2398,19 @@ def _parser() -> argparse.ArgumentParser:
         help="predictive distributions (default: decisions.methods)",
     )
     decisions.set_defaults(handler=_decisions)
+
+    events = commands.add_parser(
+        "events",
+        parents=[common],
+        help="score the probability that a release exceeds given sales volumes on "
+        "the cross-validation folds",
+    )
+    events.add_argument(
+        "--methods",
+        nargs="+",
+        help="predictive distributions (default: events.methods)",
+    )
+    events.set_defaults(handler=_events)
 
     simulate = commands.add_parser(
         "simulate",

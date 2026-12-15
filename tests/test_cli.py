@@ -1561,6 +1561,61 @@ def test_decisions_score_quantities_by_their_cost(
     assert "target.transform: log1p" in capsys.readouterr().err
 
 
+def test_events_score_the_exceedance_probabilities(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "events.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "events:\n  methods: [gaussian, conformal_distribution]\n"
+        "  thresholds: [0.1, 1.0]\n  n_resamples: 20\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["events", "--config", str(path), "--synthetic", "2000"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "probability of sales above each threshold (millions of units):" in out
+    assert "method minus climatology, signed-rank tests" in out
+
+    record = json.loads((reports / "event_forecasts.json").read_text("utf-8"))
+    assert record["methods"] == ["gaussian", "conformal_distribution", "climatology"]
+    assert record["thresholds"] == [0.1, 1.0]
+    assert len(record["summary"]) == 2 * 3
+    assert len(record["paired_tests"]) == 2 * 2
+    assert len(record["per_fold"]) == 2 * 3 * 3
+    for row in record["summary"]:
+        parts = row["miscalibration"] - row["discrimination"] + row["uncertainty"]
+        assert row["brier"] == pytest.approx(parts)
+    markdown = (reports / "event_forecasts.md").read_text("utf-8")
+    for heading in (
+        "# Event forecasts",
+        "## Design",
+        "## Folds",
+        "## Scores",
+        "## Paired comparison",
+        "## References",
+    ):
+        assert heading in markdown
+    assert "sales exceed 0.1, 1 million units" in markdown
+    assert "- conformal_distribution: split conformal predictive" in markdown
+    assert "| 1M | climatology |" in markdown
+    assert "The data are synthetic" in markdown
+    has_figure = importlib.util.find_spec("matplotlib") is not None
+    assert (reports / "figures" / "event_reliability.png").is_file() == has_figure
+    assert ("![Reliability diagrams" in markdown) == has_figure
+
+    assert main([*argv, "--methods", "student_t"]) == 0
+    assert "gaussian" not in capsys.readouterr().out
+    assert main([*argv, "--methods", "conformal"]) == 1
+    assert "give no predictive distribution" in capsys.readouterr().err
+    identity = tmp_path / "identity.yaml"
+    identity.write_text("target:\n  transform: identity\n", encoding="utf-8")
+    assert main(["events", "--config", str(identity), "--synthetic", "2000"]) == 1
+    assert "target.transform: log1p" in capsys.readouterr().err
+
+
 def test_simulate_writes_the_coverage_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

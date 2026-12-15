@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, simulation, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology and model card
@@ -22,7 +22,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, slate, decisions, simulate, explain, drift, recency, tune, index)
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -223,7 +223,6 @@ describes the methods but does not set out the validation of the model in
 the terms that model risk guidance uses for models that inform decisions.
 This phase addresses these gaps.
 
-- [ ] 19.4b Add an `events` configuration section and a `vgsales events` command that evaluates the event forecasts on the expanding-window folds and writes a report with reliability diagrams.
 - [ ] 19.5 Write `docs/model_validation.md`, a validation summary in the structure of the supervisory guidance on model risk management (SR 11-7): conceptual soundness, ongoing monitoring and outcomes analysis, with each element mapped to the analyses, reports and limitations of the package.
 - [ ] 19.6 Add `notebooks/06_conformal_distributions.ipynb`, a walkthrough of the conformal predictive distribution, quantile averaging and the event forecasts on synthetic data.
 - [ ] 19.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
@@ -376,3 +375,4 @@ This phase addresses these gaps.
 - [x] 2026-12-15: 19.2b Register quantile averaging as the interval method `quantile_average` with its components and weighting in the `intervals` configuration, and report the weights by fold in `vgsales intervals`.
 - [x] 2026-12-15: 19.3 Add the quantile-weighted CRPS of Gneiting and Ranjan (2011) on the grid, with weight functions that emphasize the upper tail, the lower tail or the centre, to the scores of every predictive distribution in `vgsales intervals`.
 - [x] 2026-12-15: 19.4a Add event forecasts: the probability that the sales of a release exceed each of a set of volume thresholds, from the distribution function of every predictive distribution, scored by the Brier score with its decomposition into miscalibration, discrimination and uncertainty from the isotonic CORP reliability diagram (Dimitriadis et al., 2021).
+- [x] 2026-12-15: 19.4b Add an `events` configuration section and a `vgsales events` command that evaluates the event forecasts on the expanding-window folds and writes a report with reliability diagrams.

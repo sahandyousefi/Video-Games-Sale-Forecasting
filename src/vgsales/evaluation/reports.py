@@ -87,6 +87,7 @@ from vgsales.evaluation.coverage import (
 )
 from vgsales.evaluation.cv import FOLD_KEYS, CVResult, comparison_table
 from vgsales.evaluation.decisions import POINT_RULES, DecisionEvaluation
+from vgsales.evaluation.event_cv import CLIMATOLOGY, EventEvaluation
 from vgsales.evaluation.interval_cv import (
     IntervalCVResult,
     distribution_pit_table,
@@ -2986,6 +2987,175 @@ def write_decision_report(
         directory / DECISION_MARKDOWN, decision_markdown(evaluation, metadata)
     )
     return json_path, md_path
+
+
+EVENT_JSON: Final = "event_forecasts.json"
+EVENT_MARKDOWN: Final = "event_forecasts.md"
+
+
+def _event_score_table(evaluation: EventEvaluation) -> pd.DataFrame:
+    summary = evaluation.summary().reset_index()
+    return pd.DataFrame(
+        {
+            "Sales above": [f"{t:g}M" for t in summary["threshold"]],
+            "Method": summary["method"],
+            "Releases": summary["n"],
+            "Events": summary["events"],
+            "Event rate": [f"{v:.4f}" for v in summary["event_rate"]],
+            "Mean forecast": [f"{v:.4f}" for v in summary["mean_probability"]],
+            "Brier": [f"{v:.5f}" for v in summary["brier"]],
+            "Fold mean": [f"{v:.5f}" for v in summary["fold_brier"]],
+            "Skill": ["n/a" if np.isnan(v) else f"{v:.3f}" for v in summary["skill"]],
+            "Miscalibration": [f"{v:.5f}" for v in summary["miscalibration"]],
+            "Discrimination": [f"{v:.5f}" for v in summary["discrimination"]],
+            "Uncertainty": [f"{v:.5f}" for v in summary["uncertainty"]],
+        }
+    )
+
+
+def _event_test_table(evaluation: EventEvaluation) -> pd.DataFrame:
+    tests = evaluation.paired_tests().reset_index()
+    return pd.DataFrame(
+        {
+            "Sales above": [f"{t:g}M" for t in tests["threshold"]],
+            "Method": tests["method"],
+            "Folds": tests["n_folds"],
+            "Better folds": tests["n_better"],
+            "Mean difference": [f"{v:.5f}" for v in tests["mean_diff"]],
+            "W+": [f"{v:g}" for v in tests["statistic"]],
+            "p-value": [f"{v:.4f}" for v in tests["p_value"]],
+            "Smallest p-value": [f"{v:.4f}" for v in tests["p_min"]],
+        }
+    )
+
+
+def _reliability_section(metadata: Mapping[str, Any]) -> list[str]:
+    figure = metadata.get("figure")
+    if not figure:
+        return []
+    settings = metadata.get("config", {}).get("events", {})
+    level = settings.get("band_level")
+    band = f"pointwise {level:.0%} range" if level else "pointwise range"
+    return [
+        "## Reliability diagrams",
+        "Isotonic fit of the events on the forecast probabilities, which "
+        "estimates the event probability given the forecast; a calibrated "
+        "forecast lies on the diagonal, a curve below it means probabilities "
+        f"that are too high. The band is the {band} of the fit when outcomes "
+        f"are drawn from the forecasts ({settings.get('n_resamples')} resamples), "
+        "so it shows the departures from the diagonal that sampling alone "
+        "produces. It treats releases as independent and is too narrow when "
+        "the releases of a year share shocks. Ticks at the bottom and the top "
+        "mark the forecasts of the releases without and with the event.",
+        f"![Reliability diagrams of the event forecasts]({figure})",
+    ]
+
+
+def event_markdown(
+    evaluation: EventEvaluation, metadata: Mapping[str, Any] | None = None
+) -> str:
+    """Render the event forecasts as a markdown document.
+
+    Parameters
+    ----------
+    evaluation : EventEvaluation
+        Output of :func:`vgsales.evaluation.event_cv.evaluate_events`.
+    metadata : mapping, optional
+        As for :func:`interval_markdown`.
+
+    Returns
+    -------
+    str
+        Markdown document.
+    """
+    metadata = metadata or {}
+    methods = [m for m in evaluation.methods if m != CLIMATOLOGY]
+    volumes = ", ".join(f"{t:g}" for t in evaluation.thresholds)
+    sections = [
+        "# Event forecasts",
+        "\n".join(_source_lines(metadata, scores=False)),
+        "## Design",
+        "Every validation release of the expanding-window folds receives the "
+        f"probability that its sales exceed {volumes} million units, one minus "
+        "the predictive distribution function at that volume. Distributions "
+        "that are known through quantiles on a grid are interpolated between "
+        "them and completed with exponential tails on the log(1 + sales) "
+        "scale, so their probabilities beyond the outermost level rest on that "
+        f"assumption. {CLIMATOLOGY} is the share of the training releases of "
+        "the fold above the volume.",
+        "\n".join(_interval_design(metadata, methods)),
+        "## Folds",
+        markdown_table(_fold_table(evaluation.folds), index=False),
+        "## Scores",
+        "The Brier score is the mean squared difference between the "
+        "probability and the outcome, pooled over the validation releases; "
+        "lower is better, and Fold mean weights every fold equally. Skill is "
+        f"one minus the ratio of the score to that of {CLIMATOLOGY}. The score "
+        "equals miscalibration minus discrimination plus uncertainty "
+        "(Dimitriadis et al., 2021): miscalibration is what an isotonic "
+        "recalibration of the probabilities would gain, discrimination what "
+        "the recalibrated probabilities gain over the constant event rate, and "
+        "uncertainty the score of that constant. The recalibration is fitted "
+        "on the scored releases, so the first two terms are biased upwards "
+        "when events are few. Scores at different volumes are not comparable, "
+        "since the uncertainty depends on the event rate; the skill is relative "
+        f"to {CLIMATOLOGY} at the same volume.",
+        markdown_table(_event_score_table(evaluation), index=False),
+        "## Paired comparison",
+        f"Differences of the fold Brier scores, method minus {CLIMATOLOGY}, "
+        "with the two-sided Wilcoxon signed-rank test. A negative mean "
+        "difference favours the method. The folds of an expanding window share "
+        "training rows, so the test is descriptive.",
+        markdown_table(_event_test_table(evaluation), index=False),
+        *_reliability_section(metadata),
+        "## References",
+        "Brier, G. W. (1950). Verification of forecasts expressed in terms of "
+        "probability. Monthly Weather Review, 78(1), 1-3.\n\n"
+        "Dimitriadis, T., Gneiting, T. and Jordan, A. I. (2021). Stable "
+        "reliability diagrams for probabilistic classifiers. Proceedings of the "
+        "National Academy of Sciences, 118(8), e2016191118.",
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def event_record(
+    evaluation: EventEvaluation, metadata: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Collect the event forecasts' scores in a JSON-ready dict."""
+    tests = evaluation.paired_tests().reset_index()
+    return to_jsonable(
+        {
+            "metadata": dict(metadata or {}),
+            "methods": list(evaluation.methods),
+            "thresholds": list(evaluation.thresholds),
+            "folds": evaluation.folds.to_dict(orient="records"),
+            "summary": evaluation.summary().reset_index().to_dict(orient="records"),
+            "paired_tests": tests.to_dict(orient="records"),
+            "per_fold": evaluation.per_fold().to_dict(orient="records"),
+            "reliability": evaluation.reliability().to_dict(orient="records"),
+        }
+    )
+
+
+def write_event_report(
+    evaluation: EventEvaluation,
+    directory: str | Path,
+    metadata: Mapping[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    """Write ``event_forecasts.json`` and ``event_forecasts.md``.
+
+    Returns
+    -------
+    tuple of Path
+        Paths of the JSON and markdown files.
+    """
+    metadata = {"created": _now(), **(metadata or {})}
+    directory = Path(directory)
+    json_path = _write(
+        directory / EVENT_JSON, _dump(event_record(evaluation, metadata))
+    )
+    markdown = event_markdown(evaluation, metadata)
+    return json_path, _write(directory / EVENT_MARKDOWN, markdown)
 
 
 SIMULATION_JSON: Final = "coverage_simulation.json"

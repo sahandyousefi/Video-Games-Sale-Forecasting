@@ -249,6 +249,7 @@ def test_make_reproduce_runs_the_pipeline_in_order(tmp_path: Path) -> None:
         "intervals",
         "slate",
         "decisions",
+        "events",
         "bundle",
         "explain",
         "series",

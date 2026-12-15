@@ -420,6 +420,20 @@ decisions:
   # log(1 + threshold) over the range of the quantities and the demand.
   n_thresholds: 200
 
+events:
+  # Event forecasts of `vgsales events`: each predictive distribution of
+  # methods (as for decisions, built with the intervals settings) gives the
+  # probability that a release sells more than each volume in thresholds, in
+  # millions of units. The probabilities are scored on the expanding-window
+  # folds by the Brier score, its decomposition and the skill against the
+  # event frequency of the training years. The reliability diagrams show at
+  # most four methods, with a pointwise consistency band at band_level from
+  # n_resamples resamples of calibrated outcomes.
+  methods: [gaussian, student_t, conformal_distribution]
+  thresholds: [0.1, 0.5, 1.0]
+  band_level: 0.9
+  n_resamples: 200
+
 simulation:
   # Coverage simulation of `vgsales simulate`, a check of the conformal
   # methods on data with a known generating process; it reads no extract.

@@ -3,7 +3,13 @@ from pathlib import Path
 
 import pytest
 
-from vgsales.config import Config, IntervalConfig, config_from_dict, load_config
+from vgsales.config import (
+    Config,
+    EventConfig,
+    IntervalConfig,
+    config_from_dict,
+    load_config,
+)
 from vgsales.evaluation.bootstrap import BOOTSTRAP_METRICS
 from vgsales.models.weighted_conformal import SHIFT_CATEGORICAL, SHIFT_NUMERIC
 
@@ -310,6 +316,14 @@ def test_monotone_section() -> None:
             config_from_dict({"monotone": raw})
 
 
+def test_event_section_defaults() -> None:
+    events = load_config().events
+    assert events == EventConfig()
+    assert events.methods == ("gaussian", "student_t", "conformal_distribution")
+    assert events.thresholds == (0.1, 0.5, 1.0)
+    assert (events.band_level, events.n_resamples) == (0.9, 200)
+
+
 def test_interval_section_defaults() -> None:
     cfg = load_config()
     assert cfg.intervals.alpha == pytest.approx(0.1)
@@ -426,6 +440,16 @@ def test_interval_section_defaults() -> None:
         ),
         ({"intervals": {"average_components": ["gaussian", "gaussian"]}}, ValueError),
         ({"intervals": {"average_weighting": "median"}}, ValueError),
+        ({"events": {"methods": []}}, ValueError),
+        ({"events": {"methods": ["conformal"]}}, ValueError),
+        ({"events": {"methods": ["gaussian", "gaussian"]}}, ValueError),
+        ({"events": {"methods": "gaussian"}}, TypeError),
+        ({"events": {"thresholds": []}}, ValueError),
+        ({"events": {"thresholds": [1.0, 0.5]}}, ValueError),
+        ({"events": {"thresholds": [-0.5]}}, ValueError),
+        ({"events": {"thresholds": ["1"]}}, TypeError),
+        ({"events": {"band_level": 1.0}}, ValueError),
+        ({"events": {"n_resamples": 1}}, ValueError),
         ({"intervals": {"average_inner_folds": 0}}, ValueError),
         ({"intervals": {"average_min_train_years": 2.0}}, TypeError),
         ({"intervals": {"forecast_bins": 1}}, ValueError),

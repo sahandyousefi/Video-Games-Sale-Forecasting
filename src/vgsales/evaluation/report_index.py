@@ -43,6 +43,7 @@ PIPELINE: Final = (
     ("interval_comparison", "intervals", "interval_metrics"),
     ("slate_forecasts", "slate", None),
     ("decision_costs", "decisions", None),
+    ("event_forecasts", "events", None),
     ("bundle_*", "bundle", None),
     ("shap_importance", "explain", None),
     ("series_comparison", "series", "series_metrics"),

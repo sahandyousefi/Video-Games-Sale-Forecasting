@@ -1057,6 +1057,59 @@ class DecisionConfig:
 
 
 @dataclass(frozen=True)
+class EventConfig:
+    """Event forecasts of ``vgsales events``.
+
+    Each predictive distribution of ``methods`` (from
+    :data:`DECISION_METHODS`, built with the ``intervals`` settings) gives the
+    probability that the sales of a release exceed each volume in
+    ``thresholds``, in millions of units. The probabilities are scored on the
+    expanding-window folds by the Brier score against the event frequency of
+    the training years (:mod:`vgsales.evaluation.event_cv`). The reliability
+    diagrams show the pointwise range of calibrated forecasts at the level
+    ``band_level``, from ``n_resamples`` resamples.
+    """
+
+    methods: tuple[str, ...] = ("gaussian", "student_t", "conformal_distribution")
+    thresholds: tuple[float, ...] = (0.1, 0.5, 1.0)
+    band_level: float = 0.9
+    n_resamples: int = 200
+
+    def __post_init__(self) -> None:
+        for name in ("methods", "thresholds"):
+            value = getattr(self, name)
+            if isinstance(value, str) or not isinstance(value, Sequence):
+                raise TypeError(f"events.{name} must be a list")
+            object.__setattr__(self, name, tuple(value))
+        if not self.methods:
+            raise ValueError("events.methods must name at least one method")
+        unknown = sorted(set(self.methods) - set(DECISION_METHODS))
+        if unknown:
+            raise ValueError(
+                f"events.methods {unknown} give no predictive distribution; "
+                f"choose from {DECISION_METHODS}"
+            )
+        if len(set(self.methods)) != len(self.methods):
+            raise ValueError(f"events.methods has duplicates: {self.methods}")
+        if not self.thresholds:
+            raise ValueError("events.thresholds must hold at least one volume")
+        for value in (*self.thresholds, self.band_level):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"events settings must be numbers, got {value!r}")
+        volumes = tuple(float(t) for t in self.thresholds)
+        if not all(0.0 <= t < float("inf") for t in volumes):
+            raise ValueError(f"events.thresholds must be non-negative, got {volumes}")
+        if list(volumes) != sorted(set(volumes)):
+            raise ValueError(f"events.thresholds must increase, got {volumes}")
+        object.__setattr__(self, "thresholds", volumes)
+        if not 0.0 < self.band_level < 1.0:
+            raise ValueError(
+                f"events.band_level must lie in (0, 1), got {self.band_level}"
+            )
+        _require_int("events.n_resamples", self.n_resamples, 2)
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Coverage simulation of ``vgsales simulate``.
 
@@ -1248,6 +1301,7 @@ class Config:
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     slate: SlateConfig = SlateConfig()
     decisions: DecisionConfig = DecisionConfig()
+    events: EventConfig = EventConfig()
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     explain: ExplainConfig = ExplainConfig()
     drift: DriftConfig = DriftConfig()
@@ -1293,6 +1347,7 @@ _SECTIONS: dict[str, type] = {
     "intervals": IntervalConfig,
     "slate": SlateConfig,
     "decisions": DecisionConfig,
+    "events": EventConfig,
     "simulation": SimulationConfig,
     "explain": ExplainConfig,
     "drift": DriftConfig,
@@ -1322,8 +1377,8 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
         ``challenger``, ``combination``, ``stability``, ``monotone``,
-        ``ablation``, ``intervals``, ``slate``, ``decisions``, ``simulation``,
-        ``explain``, ``drift``, ``tracking`` and ``output``.
+        ``ablation``, ``intervals``, ``slate``, ``decisions``, ``events``,
+        ``simulation``, ``explain``, ``drift``, ``tracking`` and ``output``.
         Missing keys take their default values.
 
     Returns
