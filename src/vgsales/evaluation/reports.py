@@ -93,6 +93,7 @@ from vgsales.evaluation.interval_cv import (
     grid_pit_table,
     interval_comparison_table,
     pit_table,
+    weighted_grid_table,
 )
 from vgsales.evaluation.metrics import GREATER_IS_BETTER, PRIMARY_METRIC
 from vgsales.evaluation.monotonicity import (
@@ -2422,7 +2423,29 @@ def _grid_section(results: Mapping[str, IntervalCVResult]) -> list[str]:
         f"{100 / (n_levels + 1):.1f} percent. Pearson's chi-square statistic "
         f"has {n_levels} degrees of freedom and treats rows as independent.",
         markdown_table(out),
+        "### Tails and centre",
+        "Quantile-weighted CRPS on the grid (Gneiting and Ranjan, 2011), "
+        "pooled over the out-of-fold rows. The pinball loss at level t is "
+        "weighted by (1 - t)^2 for the lower tail, t (1 - t) for the centre "
+        "and t^2 for the upper tail. The scores remain proper, unlike a score "
+        "restricted to the releases that sold most, and the lower tail, the "
+        "upper tail and twice the centre add up to the CRPS grid. Upper tail "
+        "is the score for questions about large sales. The shares divide the "
+        "three parts by the CRPS grid on the log(1 + sales) scale. Lower is "
+        "better for the scores; the shares only locate the loss.",
+        markdown_table(_weighted_markdown(weighted_grid_table(results))),
     ]
+
+
+def _weighted_markdown(table: pd.DataFrame) -> pd.DataFrame:
+    labels = {"lower": "Lower tail", "center": "Centre", "upper": "Upper tail"}
+    out = pd.DataFrame(index=table.index.rename("Method"))
+    for suffix, unit in (("_log", " log"), ("", "")):
+        for emphasis, label in labels.items():
+            out[f"{label}{unit}"] = table[f"crps_grid_{emphasis}{suffix}"]
+    for emphasis, label in labels.items():
+        out[f"{label} share"] = [f"{v:.1%}" for v in table[f"{emphasis}_share"]]
+    return out
 
 
 def interval_record(

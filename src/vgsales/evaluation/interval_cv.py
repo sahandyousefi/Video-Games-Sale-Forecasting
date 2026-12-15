@@ -80,7 +80,10 @@ The grid quantiles also give the binned PIT of
 share :math:`1 / (K + 1)` and the chi-square test
 (:meth:`IntervalCVResult.grid_pit_histogram`). The pooled
 :math:`\mathrm{CRPS}_K` is the mean of the fold values weighted by the
-number of validation rows, which equals the mean over all rows.
+number of validation rows, which equals the mean over all rows. The same
+quantiles give the quantile-weighted scores that emphasize the lower tail, the
+centre and the upper tail of the distribution, on both scales
+(:data:`WEIGHTED_GRID_METRICS`, tabulated by :func:`weighted_grid_table`).
 
 Interval models that expose ``interval_diagnostics(X)``, such as
 :class:`vgsales.models.weighted_conformal.WeightedConformalRegressor`, are
@@ -116,6 +119,7 @@ from vgsales.evaluation.cv import (
 from vgsales.evaluation.intervals import INTERVAL_METRICS, interval_metrics
 from vgsales.evaluation.metrics import regression_metrics
 from vgsales.evaluation.probabilistic import (
+    QUANTILE_EMPHASES,
     chi_square_uniformity,
     ks_uniformity,
     pit_bin_histogram,
@@ -124,6 +128,7 @@ from vgsales.evaluation.probabilistic import (
     quantile_grid,
     quantile_pit_bins,
     quantile_pit_histogram,
+    quantile_weights,
     standard_quantiles,
     student_t_crps,
     student_t_pit,
@@ -136,6 +141,11 @@ DISTRIBUTION_METRICS: Final = ("crps_log",)
 DISTRIBUTION_COLUMNS: Final = ("mean_log", "scale_log", "df")
 PIT_COLUMN: Final = "pit"
 GRID_METRICS: Final = ("crps_grid_log", "crps_grid")
+WEIGHTED_GRID_METRICS: Final = tuple(
+    f"crps_grid_{emphasis}{scale}"
+    for emphasis in QUANTILE_EMPHASES
+    for scale in ("_log", "")
+)
 GRID_BIN_COLUMN: Final = "pit_bin"
 PIT_BINS: Final = 10
 PRIMARY_INTERVAL_METRIC: Final = "interval_score_log"
@@ -189,6 +199,7 @@ class IntervalCVResult:
             *CRPS_METRICS,
             *DISTRIBUTION_METRICS,
             *GRID_METRICS,
+            *WEIGHTED_GRID_METRICS,
         )
         return tuple(m for m in self.metrics if m not in distributional)
 
@@ -280,10 +291,10 @@ class IntervalCVResult:
             scores["crps_log"] = student_t_crps(
                 z_true, frame["mean_log"], frame["scale_log"], frame["df"]
             )
-        if set(GRID_METRICS) <= set(self.metrics):
-            # Fold values are row means, so the row-weighted mean pools them.
-            weights = self.per_fold["n_val"].to_numpy(dtype=np.float64)
-            for metric in GRID_METRICS:
+        # Fold values are row means, so the row-weighted mean pools them.
+        weights = self.per_fold["n_val"].to_numpy(dtype=np.float64)
+        for metric in (*GRID_METRICS, *WEIGHTED_GRID_METRICS):
+            if metric in self.metrics:
                 values = self.per_fold[metric].to_numpy(dtype=np.float64)
                 scores[metric] = float(np.average(values, weights=weights))
         if self.point_metrics:
@@ -572,8 +583,14 @@ def _distribution_scores(
     tau, quantiles = grid
     # Quantiles below zero sales are raised to zero, as the interval bounds are.
     quantiles = np.maximum(quantiles, 0.0)
-    crps = quantile_crps_metrics(y_true, np.expm1(quantiles), tau)
+    sales = np.expm1(quantiles)
+    crps = quantile_crps_metrics(y_true, sales, tau)
     scores.update(zip(GRID_METRICS, crps.values(), strict=True))
+    for emphasis in QUANTILE_EMPHASES:
+        weights = quantile_weights(tau, emphasis)
+        crps = quantile_crps_metrics(y_true, sales, tau, weights)
+        scores[f"crps_grid_{emphasis}_log"] = crps["crps_log"]
+        scores[f"crps_grid_{emphasis}"] = crps["crps"]
     columns[GRID_BIN_COLUMN] = quantile_pit_bins(np.log1p(y_true), quantiles, tau)
     return scores, columns, tuple(float(t) for t in tau)
 
@@ -686,7 +703,7 @@ def cross_validate_intervals(
     per_fold = pd.concat([describe_folds(folds), pd.DataFrame(rows)], axis=1)
     extra_metrics = (
         *(DISTRIBUTION_METRICS if distributional else ()),
-        *(GRID_METRICS if grid_levels else ()),
+        *((*GRID_METRICS, *WEIGHTED_GRID_METRICS) if grid_levels else ()),
     )
     return IntervalCVResult(
         per_fold=per_fold,
@@ -877,3 +894,41 @@ def grid_pit_table(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame | No
         frame.insert(0, "method", name)
         frames.append(frame)
     return pd.concat(frames, ignore_index=True) if frames else None
+
+
+def weighted_grid_table(
+    results: Mapping[str, IntervalCVResult],
+) -> pd.DataFrame | None:
+    """Pooled quantile-weighted scores of the methods scored on a grid.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Results keyed by method name.
+
+    Returns
+    -------
+    pandas.DataFrame or None
+        Indexed by method in the order of ``results``, with the pooled values
+        of :data:`WEIGHTED_GRID_METRICS` and the shares ``lower_share``,
+        ``center_share`` and ``upper_share`` of each part in
+        ``crps_grid_log``, which sum to one with the centre counted twice.
+        None when no method is scored on a grid.
+    """
+    rows = {}
+    for name, result in results.items():
+        if not result.has_grid:
+            continue
+        pooled = result.pooled()
+        row = {metric: pooled[metric] for metric in WEIGHTED_GRID_METRICS}
+        total = pooled["crps_grid_log"]
+        for emphasis in QUANTILE_EMPHASES:
+            part = pooled[f"crps_grid_{emphasis}_log"]
+            factor = 2.0 if emphasis == "center" else 1.0
+            row[f"{emphasis}_share"] = factor * part / total if total else np.nan
+        rows[name] = row
+    if not rows:
+        return None
+    table = pd.DataFrame.from_dict(rows, orient="index")
+    table.index.name = "method"
+    return table

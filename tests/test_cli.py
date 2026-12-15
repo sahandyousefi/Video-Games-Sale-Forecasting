@@ -843,6 +843,11 @@ def test_intervals_score_the_gaussian_distribution(
     assert gaussian["summary"]["pooled"]["crps_grid_log"] > 0
     assert "## Quantile grid" in markdown
     assert "CRPS grid log pooled" in markdown
+    assert "quantile-weighted CRPS on the grid, by part of the distribution:" in out
+    assert gaussian["summary"]["pooled"]["crps_grid_upper_log"] > 0
+    section = markdown.split("### Tails and centre")[1].split("## ")[0]
+    assert "Upper tail share" in section
+    assert "| gaussian |" in section and "| conformal |" not in section
 
 
 def test_intervals_score_the_student_t_distribution(

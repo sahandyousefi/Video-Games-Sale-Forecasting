@@ -38,6 +38,30 @@ the weighted interval score of Bracher et al. (2021), but it is not the CRPS
 of a distribution and is only comparable between forecasts at the same
 levels. Crossing quantiles are sorted within each row before scoring.
 
+The quantile-weighted score of Gneiting and Ranjan (2011) gives the levels
+unequal weights :math:`v(\tau) \ge 0`,
+
+.. math::
+
+    \mathrm{CRPS}_K^v(F_i, y_i) = \frac{2}{K} \sum_{k=1}^{K} v(\tau_k) \,
+        \rho_{\tau_k}(y_i - q_{ik}),
+
+with :math:`v(\tau) = \tau^2` for the upper tail, :math:`(1 - \tau)^2` for
+the lower tail and :math:`\tau (1 - \tau)` for the centre. Each term is a
+proper score of a quantile, so the weighted score is proper, whereas scoring
+only the rows with a large outcome is not and rewards forecasts that
+exaggerate (Lerch et al., 2017). Because :math:`\tau^2 + (1 - \tau)^2 +
+2 \tau (1 - \tau) = 1`, the scores decompose the unweighted one,
+
+.. math::
+
+    \mathrm{CRPS}_K = \mathrm{CRPS}_K^{\text{upper}}
+        + \mathrm{CRPS}_K^{\text{lower}}
+        + 2 \, \mathrm{CRPS}_K^{\text{centre}},
+
+which shows from which part of the distribution a difference between two
+forecasts comes.
+
 For a Gaussian predictive distribution :math:`N(\mu_i, \sigma_i^2)` of
 :math:`z_i` the score has the closed form (Gneiting et al., 2005)
 
@@ -99,8 +123,16 @@ be read together with the histogram.
 
 References
 ----------
+Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
+threshold- and quantile-weighted scoring rules. Journal of Business and
+Economic Statistics, 29(3), 411-422.
+
 Jordan, A., Krüger, F., and Lerch, S. (2019). Evaluating probabilistic
 forecasts with scoringRules. Journal of Statistical Software, 90(12), 1-37.
+
+Lerch, S., Thorarinsdottir, T. L., Ravazzolo, F. and Gneiting, T. (2017).
+Forecaster's dilemma: extreme events and forecast evaluation. Statistical
+Science, 32(1), 106-127.
 """
 
 from __future__ import annotations
@@ -114,6 +146,8 @@ from numpy.typing import ArrayLike
 from scipy import special, stats
 
 PROBABILISTIC_METRICS: Final = ("crps_log", "crps")
+# Parts of the distribution that the quantile-weighted CRPS emphasizes.
+QUANTILE_EMPHASES: Final = ("lower", "center", "upper")
 HISTOGRAM_COLUMNS: Final = ("lower", "upper", "count", "share", "expected")
 TEST_KEYS: Final = ("statistic", "dof", "p_value")
 
@@ -164,7 +198,43 @@ def quantile_grid(n_levels: int) -> np.ndarray:
     return np.arange(1, n_levels + 1, dtype=np.float64) / (n_levels + 1)
 
 
-def quantile_crps(y_true: ArrayLike, quantiles: ArrayLike, levels: ArrayLike) -> float:
+def quantile_weights(levels: ArrayLike, emphasis: str) -> np.ndarray:
+    """Weights :math:`v(\\tau)` of the quantile-weighted CRPS.
+
+    Parameters
+    ----------
+    levels : array-like of float
+        Strictly increasing quantile levels in (0, 1).
+    emphasis : {"lower", "center", "upper"}
+        :math:`(1 - \\tau)^2`, :math:`\\tau (1 - \\tau)` or :math:`\\tau^2`.
+
+    Returns
+    -------
+    numpy.ndarray
+        One weight per level. ``lower`` plus ``upper`` plus twice ``center``
+        is one at every level.
+
+    Raises
+    ------
+    ValueError
+        If ``emphasis`` is unknown or the levels are invalid.
+    """
+    tau = _check_levels(levels)
+    if emphasis == "lower":
+        return (1.0 - tau) ** 2
+    if emphasis == "center":
+        return tau * (1.0 - tau)
+    if emphasis == "upper":
+        return tau**2
+    raise ValueError(f"emphasis must be one of {QUANTILE_EMPHASES}, got {emphasis!r}")
+
+
+def quantile_crps(
+    y_true: ArrayLike,
+    quantiles: ArrayLike,
+    levels: ArrayLike,
+    weights: ArrayLike | None = None,
+) -> float:
     """Mean CRPS of quantile forecasts, as twice the mean pinball loss.
 
     Parameters
@@ -175,26 +245,38 @@ def quantile_crps(y_true: ArrayLike, quantiles: ArrayLike, levels: ArrayLike) ->
         Predicted quantiles on the scale of ``y_true``.
     levels : array-like of shape (n_levels,)
         Strictly increasing quantile levels in (0, 1).
+    weights : array-like of shape (n_levels,), optional
+        Non-negative weights :math:`v(\\tau_k)` of the levels, one by
+        default, for example from :func:`quantile_weights`.
 
     Returns
     -------
     float
-        Mean over rows of :math:`\\mathrm{CRPS}_K`.
+        Mean over rows of :math:`\\mathrm{CRPS}_K`, or of
+        :math:`\\mathrm{CRPS}_K^v` with weights.
 
     Raises
     ------
     ValueError
-        If the shapes disagree, a value is not finite or the levels are
-        invalid.
+        If the shapes disagree, a value is not finite, a weight is negative
+        or the levels are invalid.
     """
     true, values, tau = _as_quantiles(y_true, quantiles, levels)
     residual = true[:, None] - values
     loss = residual * (tau[None, :] - (residual < 0))
+    if weights is not None:
+        v = _as_vector(weights, "weights")
+        if v.shape != tau.shape or (v < 0.0).any():
+            raise ValueError("weights must hold one non-negative value per level")
+        loss = loss * v
     return float(2.0 * loss.mean())
 
 
 def quantile_crps_metrics(
-    y_true: ArrayLike, quantiles: ArrayLike, levels: ArrayLike
+    y_true: ArrayLike,
+    quantiles: ArrayLike,
+    levels: ArrayLike,
+    weights: ArrayLike | None = None,
 ) -> dict[str, float]:
     """CRPS of quantile forecasts on the ``log1p`` and the original scale.
 
@@ -207,6 +289,8 @@ def quantile_crps_metrics(
         zero before scoring.
     levels : array-like of shape (n_levels,)
         Strictly increasing quantile levels in (0, 1).
+    weights : array-like of shape (n_levels,), optional
+        As for :func:`quantile_crps`.
 
     Returns
     -------
@@ -223,8 +307,8 @@ def quantile_crps_metrics(
         raise ValueError("observed sales must be non-negative")
     values = np.clip(values, 0.0, None)
     return {
-        "crps_log": quantile_crps(np.log1p(true), np.log1p(values), tau),
-        "crps": quantile_crps(true, values, tau),
+        "crps_log": quantile_crps(np.log1p(true), np.log1p(values), tau, weights),
+        "crps": quantile_crps(true, values, tau, weights),
     }
 
 

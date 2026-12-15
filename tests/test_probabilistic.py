@@ -8,6 +8,7 @@ from scipy import integrate, stats
 from vgsales.evaluation.probabilistic import (
     HISTOGRAM_COLUMNS,
     PROBABILISTIC_METRICS,
+    QUANTILE_EMPHASES,
     TEST_KEYS,
     chi_square_uniformity,
     gaussian_crps,
@@ -20,6 +21,7 @@ from vgsales.evaluation.probabilistic import (
     quantile_grid,
     quantile_pit_bins,
     quantile_pit_histogram,
+    quantile_weights,
 )
 
 
@@ -106,6 +108,53 @@ def test_crps_metrics_on_both_scales() -> None:
     )
     with pytest.raises(ValueError, match="non-negative"):
         quantile_crps_metrics(-y, quantiles, levels)
+
+
+def test_weighted_scores_decompose_the_grid_score() -> None:
+    rng = np.random.default_rng(5)
+    levels = quantile_grid(19)
+    y = rng.lognormal(sigma=1.2, size=400)
+    quantiles = np.tile(np.quantile(y, levels), (400, 1))
+    parts = {
+        emphasis: quantile_crps(
+            y, quantiles, levels, quantile_weights(levels, emphasis)
+        )
+        for emphasis in QUANTILE_EMPHASES
+    }
+    total = quantile_crps(y, quantiles, levels)
+    assert parts["lower"] + 2 * parts["center"] + parts["upper"] == pytest.approx(total)
+    assert quantile_crps(y, quantiles, levels, np.ones(19)) == pytest.approx(total)
+    both = quantile_crps_metrics(
+        y, quantiles, levels, quantile_weights(levels, "upper")
+    )
+    assert both["crps"] == pytest.approx(parts["upper"])
+
+
+def test_upper_tail_weight_detects_a_wrong_upper_tail() -> None:
+    rng = np.random.default_rng(6)
+    levels = quantile_grid(19)
+    z = 5.0 + rng.normal(size=20_000)
+    standard = stats.norm.ppf(levels)
+    right = np.tile(5.0 + standard, (z.size, 1))
+    # The second forecast is right below the median and too wide above it.
+    wrong = np.tile(5.0 + np.where(standard > 0, 1.6, 1.0) * standard, (z.size, 1))
+    loss = {
+        emphasis: quantile_crps(z, wrong, levels, quantile_weights(levels, emphasis))
+        / quantile_crps(z, right, levels, quantile_weights(levels, emphasis))
+        for emphasis in QUANTILE_EMPHASES
+    }
+    assert loss["upper"] > loss["center"] > loss["lower"] > 1.0
+
+
+def test_quantile_weights_by_hand() -> None:
+    np.testing.assert_allclose(quantile_weights([0.2, 0.5], "lower"), [0.64, 0.25])
+    np.testing.assert_allclose(quantile_weights([0.2, 0.5], "center"), [0.16, 0.25])
+    np.testing.assert_allclose(quantile_weights([0.2, 0.5], "upper"), [0.04, 0.25])
+    with pytest.raises(ValueError, match="emphasis"):
+        quantile_weights([0.5], "tails")
+    for weights in ([1.0], [1.0, -0.1]):
+        with pytest.raises(ValueError, match="non-negative value per level"):
+            quantile_crps([1.0], [[0.5, 1.5]], [0.25, 0.75], weights)
 
 
 def test_quantile_pit_bins_by_hand() -> None:

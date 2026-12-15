@@ -19,6 +19,7 @@ from vgsales.evaluation.interval_cv import (
     PIT_COLUMN,
     POINT_METRICS,
     PREDICTION_COLUMNS,
+    WEIGHTED_GRID_METRICS,
     IntervalCVResult,
     compare_intervals,
     cross_validate_intervals,
@@ -27,6 +28,7 @@ from vgsales.evaluation.interval_cv import (
     grid_pit_table,
     interval_comparison_table,
     pit_table,
+    weighted_grid_table,
 )
 from vgsales.evaluation.intervals import (
     INTERVAL_METRICS,
@@ -405,6 +407,28 @@ def test_grid_models_are_scored_on_their_own_grid(data, splitter) -> None:
     assert result.grid_pit_test()["dof"] == 9
     with pytest.raises(ValueError, match="differ"):
         cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2, n_levels=19)
+
+
+def test_weighted_grid_scores_locate_the_loss(
+    data, splitter, gaussian_result: IntervalCVResult
+) -> None:
+    X, y = data
+    result = cross_validate_intervals(GridMarginal(), X, y, splitter, alpha=0.2)
+    assert set(WEIGHTED_GRID_METRICS) <= set(result.metrics)
+    assert not set(WEIGHTED_GRID_METRICS) & set(result.point_metrics)
+    pooled = result.summary().loc["pooled"]
+    for scale in ("_log", ""):
+        parts = [pooled[f"crps_grid_{e}{scale}"] for e in ("lower", "center", "upper")]
+        total = parts[0] + 2 * parts[1] + parts[2]
+        assert total == pytest.approx(pooled[f"crps_grid{scale}"])
+    assert weighted_grid_table({"gaussian": gaussian_result}) is None
+    table = weighted_grid_table({"gaussian": gaussian_result, "grid": result})
+    assert list(table.index) == ["grid"]
+    shares = table.loc["grid", ["lower_share", "center_share", "upper_share"]]
+    assert shares.sum() == pytest.approx(1.0)
+    assert table.loc["grid", "crps_grid_upper"] == pooled["crps_grid_upper"]
+    # Sales have a heavy right tail, so the upper part dominates in units.
+    assert pooled["crps_grid_upper"] > pooled["crps_grid_lower"]
 
 
 def test_gaussian_distributions_are_scored_on_the_requested_grid(

@@ -234,6 +234,7 @@ from vgsales.evaluation.interval_cv import (
     grid_pit_table,
     interval_comparison_table,
     pit_table,
+    weighted_grid_table,
 )
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
@@ -1294,6 +1295,9 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         n_bins = config.intervals.n_levels + 1
         print(f"\nPIT shares on the quantile grid ({n_bins} bins, lowest first):")
         print(pit_summary(grid).T.to_string(float_format="{:.3f}".format))
+        print("\nquantile-weighted CRPS on the grid, by part of the distribution:")
+        weighted = weighted_grid_table(results)
+        print(weighted.T.to_string(float_format="{:.4f}".format))
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))

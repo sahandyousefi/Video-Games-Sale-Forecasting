@@ -223,7 +223,6 @@ describes the methods but does not set out the validation of the model in
 the terms that model risk guidance uses for models that inform decisions.
 This phase addresses these gaps.
 
-- [ ] 19.3 Add the quantile-weighted CRPS of Gneiting and Ranjan (2011) on the grid, with weight functions that emphasize the upper tail, the lower tail or the centre, to the scores of every predictive distribution in `vgsales intervals`.
 - [ ] 19.4a Add event forecasts: the probability that the sales of a release exceed each of a set of volume thresholds, from the distribution function of every predictive distribution, scored by the Brier score with its decomposition into miscalibration, discrimination and uncertainty from the isotonic CORP reliability diagram (Dimitriadis et al., 2021).
 - [ ] 19.4b Add an `events` configuration section and a `vgsales events` command that evaluates the event forecasts on the expanding-window folds and writes a report with reliability diagrams.
 - [ ] 19.5 Write `docs/model_validation.md`, a validation summary in the structure of the supervisory guidance on model risk management (SR 11-7): conceptual soundness, ongoing monitoring and outcomes analysis, with each element mapped to the analyses, reports and limitations of the package.
@@ -376,3 +375,4 @@ This phase addresses these gaps.
 - [x] 2026-12-14: 19.1c Add the conformal predictive distribution to the coverage simulation, with the Kolmogorov-Smirnov distance of its PIT from the uniform on exchangeable and on shifted test rows.
 - [x] 2026-12-15: 19.2a Add quantile averaging of predictive distributions on a common grid (Lichtendahl et al., 2013), with equal weights or simplex weights that minimize $\mathrm{CRPS}_K$ on out-of-fold quantiles of inner expanding-window folds over the latest training years, and the components refitted on all training rows.
 - [x] 2026-12-15: 19.2b Register quantile averaging as the interval method `quantile_average` with its components and weighting in the `intervals` configuration, and report the weights by fold in `vgsales intervals`.
+- [x] 2026-12-15: 19.3 Add the quantile-weighted CRPS of Gneiting and Ranjan (2011) on the grid, with weight functions that emphasize the upper tail, the lower tail or the centre, to the scores of every predictive distribution in `vgsales intervals`.
