@@ -941,6 +941,42 @@ def test_intervals_score_the_conformal_distribution(
     ) in markdown
 
 
+def test_intervals_report_the_weights_of_the_quantile_average(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "quantile_average.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 2\n  min_train_years: 10\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "  average_components: [gaussian, conformal_distribution]\n"
+        "  average_inner_folds: 2\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "gaussian", "quantile_average"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    assert "quantile average weights by fold:" in capsys.readouterr().out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    method = record["methods"]["quantile_average"]
+    assert method["summary"]["pooled"]["crps_grid_log"] > 0
+    for fold in method["per_fold"]:
+        weights = [
+            fold["weight_gaussian"],
+            fold["weight_conformal_distribution"],
+        ]
+        assert min(weights) >= 0.0
+        assert sum(weights) == pytest.approx(1.0)
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Quantile average weights" in markdown
+    assert "Weight of conformal_distribution" in markdown
+    assert (
+        "(components: gaussian, conformal_distribution; simplex weights that "
+        "minimize the CRPS on the grid over out-of-fold quantiles of the latest 2 "
+        "training years) (19 levels k / 20)"
+    ) in markdown
+
+
 @pytest.mark.skipif(not is_available("lightgbm"), reason="lightgbm is not installed")
 def test_intervals_score_the_quantile_grid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

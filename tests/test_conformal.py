@@ -268,6 +268,7 @@ def test_interval_methods_registry() -> None:
         "quantile_grid",
         "mlp_quantile_grid",
         "mlp_mixture",
+        "quantile_average",
         "cqr",
     )
     assert set(config.intervals.methods) <= set(INTERVAL_METHODS)

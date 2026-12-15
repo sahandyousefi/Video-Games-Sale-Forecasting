@@ -118,6 +118,7 @@ from vgsales.explain.permutation import (
 )
 from vgsales.explain.tree_shap import importance_table
 from vgsales.models.intervals import METHOD_SUMMARIES, SCALE_MODEL_METHODS
+from vgsales.models.quantile_average import WEIGHT_PREFIX
 from vgsales.monitoring.report import PREDICTION, DriftReport
 from vgsales.provenance import CONFIG, DATA, ENVIRONMENT, SHORT_LENGTH, short
 
@@ -1758,6 +1759,17 @@ DIAGNOSTIC_SECTIONS: Final = {
         "right tail is longer. With a scale model, Scale P90/P10 and the "
         "floored share describe the scale as for the normalized intervals.",
     ),
+    "quantile_average": (
+        "Quantile average weights",
+        "Weight of each component in the quantile average, by fold. Stacked "
+        "weights are non-negative, sum to one and minimize the CRPS on the "
+        "grid over out-of-fold quantiles of the latest training years; they "
+        "describe which components forecast those years best in combination, "
+        "not the rank of each component on its own, and a component may "
+        "receive no weight because another one carries the same information. "
+        "Weights that vary between folds mean that the components are close "
+        "in accuracy or that their relative accuracy changes over time.",
+    ),
 }
 
 
@@ -1831,6 +1843,9 @@ def _diagnostic_markdown(table: pd.DataFrame) -> str:
         if column in out.columns:
             values = out.pop(column)
             out[label] = ["n/a" if np.isnan(v) else fmt.format(v) for v in values]
+    for column in [c for c in out.columns if c.startswith(WEIGHT_PREFIX)]:
+        label = f"Weight of {column.removeprefix(WEIGHT_PREFIX)}"
+        out[label] = [f"{v:.3f}" for v in out.pop(column)]
     return markdown_table(out, index=False)
 
 
@@ -1980,6 +1995,17 @@ def adaptive_record(results: Mapping[str, AdaptiveConformalResult]) -> dict[str,
     )
 
 
+def _average_design(settings: Mapping[str, Any]) -> str:
+    weights = "equal weights"
+    if settings.get("average_weighting") == "stacked":
+        weights = (
+            "simplex weights that minimize the CRPS on the grid over out-of-fold "
+            f"quantiles of the latest {settings.get('average_inner_folds')} "
+            "training years"
+        )
+    return f" (components: {', '.join(settings['average_components'])}; {weights})"
+
+
 def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[str]:
     settings = metadata.get("config", {}).get("intervals", {})
     lines = []
@@ -2019,6 +2045,8 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
             summary += f" (point model: {settings['point_model']}; {scale})"
         if method == "recalibrated" and settings.get("recalibration_base"):
             summary += f" (base distribution: {settings['recalibration_base']})"
+        if method == "quantile_average" and settings.get("average_components"):
+            summary += _average_design(settings)
         if method == "mlp_mixture" and settings.get("mixture_components"):
             summary += (
                 f" ({settings['mixture_components']} components, scales floored "
@@ -2030,6 +2058,7 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
             "mlp_mixture",
             "recalibrated",
             "conformal_distribution",
+            "quantile_average",
         ) and settings.get("n_levels"):
             n_levels = settings["n_levels"]
             summary += f" ({n_levels} levels k / {n_levels + 1})"

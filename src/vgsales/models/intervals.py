@@ -54,6 +54,11 @@ all methods can be cross-validated on identical folds by
   target trained on the negative log-likelihood and quantiles on the grid
   found by bisection, with the ``models.params`` of ``mlp``
   (:mod:`vgsales.models.neural.mixture`).
+- ``quantile_average``: the average of the quantiles of
+  ``intervals.average_components``, built as above, on the grid of
+  ``intervals.n_levels`` levels, with equal weights or the simplex weights
+  that minimize the CRPS on the grid over out-of-fold rows of the latest
+  training years (:mod:`vgsales.models.quantile_average`).
 - ``cqr``: conformalized quantile regression, the ``quantile`` models fitted
   on the earlier training years and calibrated on the latest
   ``intervals.calibration_years``.
@@ -82,6 +87,7 @@ from vgsales.models.quantile import (
     make_quantile_grid,
     make_quantile_interval,
 )
+from vgsales.models.quantile_average import QuantileAverageRegressor
 from vgsales.models.recalibration import RecalibratedRegressor
 from vgsales.models.registry import make_model, missing_dependency, model_params
 from vgsales.models.student_t import StudentTRegressor
@@ -103,6 +109,7 @@ INTERVAL_METHODS: Final = (
     "quantile_grid",
     "mlp_quantile_grid",
     "mlp_mixture",
+    "quantile_average",
     "cqr",
 )
 # Methods built from intervals.point_model and intervals.scale_model.
@@ -148,6 +155,9 @@ METHOD_SUMMARIES: Final = {
     "trained on the negative log-likelihood, with quantiles on the grid found by "
     "bisection of the mixture distribution function and the median and the "
     "interval read from the grid, fitted on all training years",
+    "quantile_average": "weighted average of the quantiles of several predictive "
+    "distributions of log(1 + sales) at the levels of an equally spaced grid, "
+    "with the components refitted on all training years",
     "cqr": "conformalized quantile regression, with the quantile models fitted "
     "on the earlier training years and calibrated on the latest ones",
 }
@@ -182,6 +192,12 @@ def interval_dependency(method: str, config: Config) -> str | None:
         return missing_dependency(config.intervals.point_model, config)
     if method in ("mlp_quantile_grid", "mlp_mixture"):
         return missing_dependency("mlp")
+    if method == "quantile_average":
+        hints = (
+            interval_dependency(component, config)
+            for component in config.intervals.average_components
+        )
+        return next((hint for hint in hints if hint is not None), None)
     return missing_dependency("lightgbm")
 
 
@@ -291,6 +307,19 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
         base = make_interval_model(settings.recalibration_base, config)
         return RecalibratedRegressor(
             base, n_levels=settings.n_levels, alpha=settings.alpha
+        )
+    if method == "quantile_average":
+        grid_interval_index(settings.n_levels, settings.alpha)
+        return QuantileAverageRegressor(
+            [
+                (name, make_interval_model(name, config))
+                for name in settings.average_components
+            ],
+            method=settings.average_weighting,
+            n_levels=settings.n_levels,
+            alpha=settings.alpha,
+            inner_folds=settings.average_inner_folds,
+            min_train_years=settings.average_min_train_years,
         )
     if method == "conformal_distribution":
         grid_interval_index(settings.n_levels, settings.alpha)

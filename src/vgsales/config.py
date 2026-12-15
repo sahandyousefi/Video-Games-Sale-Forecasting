@@ -25,9 +25,9 @@ RETRANSFORMS = ("naive", "smearing")
 # forecast batch at calibration time, and quantile regression and CQR have
 # their own point forecast, so neither fits a bundle around one point model.
 BUNDLE_INTERVAL_METHODS = ("conformal", "mondrian", "normalized")
-# Interval methods with a full predictive distribution, from which the
-# decision-based evaluation reads quantiles at the critical fractiles.
-DECISION_METHODS = (
+# Interval methods with a full predictive distribution, which the quantile
+# average can combine.
+DISTRIBUTION_METHODS = (
     "gaussian",
     "student_t",
     "recalibrated",
@@ -36,6 +36,11 @@ DECISION_METHODS = (
     "mlp_quantile_grid",
     "mlp_mixture",
 )
+# Methods from which the decision-based evaluation reads quantiles at the
+# critical fractiles.
+DECISION_METHODS = (*DISTRIBUTION_METHODS, "quantile_average")
+# Weightings of the quantile average.
+AVERAGE_WEIGHTINGS = ("mean", "stacked")
 # Base distributions of the recalibrated interval method.
 RECALIBRATION_BASES = ("gaussian", "student_t")
 # Registered models whose name starts with this prefix combine the forecasts
@@ -749,7 +754,13 @@ class IntervalConfig:
     multi-quantile network and the mixture density network use the
     ``models.params`` of ``mlp``; the mixture has ``mixture_components``
     Gaussian components whose scales are floored at ``mixture_min_scale`` on
-    the modelling scale.
+    the modelling scale. The quantile average combines the quantiles of
+    ``average_components``, at least two of :data:`DISTRIBUTION_METHODS`
+    built with the settings above, with equal weights when
+    ``average_weighting`` is ``mean`` and, when it is ``stacked``, with the
+    simplex weights that minimize the grid CRPS on the out-of-fold quantiles
+    of the latest ``average_inner_folds`` training years, each inner fold
+    trained on at least ``average_min_train_years`` earlier years.
     ``bundle_method``, one of
     :data:`BUNDLE_INTERVAL_METHODS`, is the interval method of the serving
     bundle, built around the bundle's own point model with the settings
@@ -792,6 +803,14 @@ class IntervalConfig:
     mixture_components: int = 3
     mixture_min_scale: float = 0.01
     conformal_distribution_scaled: bool = True
+    average_components: tuple[str, ...] = (
+        "student_t",
+        "conformal_distribution",
+        "quantile_grid",
+    )
+    average_weighting: str = "stacked"
+    average_inner_folds: int = 3
+    average_min_train_years: int = 5
     bundle_method: str = "conformal"
     bundle_gamma: float = 0.25
     adaptive_years: int | None = 10
@@ -815,6 +834,7 @@ class IntervalConfig:
         _require_int("intervals.min_group_size", self.min_group_size, 1)
         self._check_weighted()
         self._check_scale()
+        self._check_average()
         self._check_adaptive()
         if not self.methods:
             raise ValueError("intervals.methods must name at least one method")
@@ -897,6 +917,31 @@ class IntervalConfig:
                 "intervals.conformal_distribution_scaled must be a boolean, got "
                 f"{self.conformal_distribution_scaled!r}"
             )
+
+    def _check_average(self) -> None:
+        components = tuple(self.average_components)
+        object.__setattr__(self, "average_components", components)
+        unknown = [c for c in components if c not in DISTRIBUTION_METHODS]
+        if unknown:
+            raise ValueError(
+                f"intervals.average_components {unknown} must be among "
+                f"{DISTRIBUTION_METHODS}"
+            )
+        if len(components) < 2:
+            raise ValueError(
+                "intervals.average_components must name at least two methods"
+            )
+        if len(set(components)) != len(components):
+            raise ValueError(f"intervals.average_components repeat: {components}")
+        if self.average_weighting not in AVERAGE_WEIGHTINGS:
+            raise ValueError(
+                f"intervals.average_weighting must be one of {AVERAGE_WEIGHTINGS}, "
+                f"got {self.average_weighting!r}"
+            )
+        _require_int("intervals.average_inner_folds", self.average_inner_folds, 1)
+        _require_int(
+            "intervals.average_min_train_years", self.average_min_train_years, 1
+        )
 
     def _check_weighted(self) -> None:
         categorical = tuple(self.weighted_categorical)

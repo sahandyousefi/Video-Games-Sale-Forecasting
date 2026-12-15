@@ -4,9 +4,16 @@ import pytest
 from scipy import stats
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 
+from vgsales.config import AVERAGE_WEIGHTINGS, config_from_dict
+from vgsales.data.splits import ExpandingWindowSplit
+from vgsales.evaluation.decisions import evaluate_decisions
+from vgsales.evaluation.interval_cv import GRID_METRICS, cross_validate_intervals
 from vgsales.evaluation.probabilistic import quantile_crps, quantile_grid
 from vgsales.features.prerelease import GROUP_COLUMN
-from vgsales.models.combination import COMBINED
+from vgsales.models.combination import COMBINED, METHODS
+from vgsales.models.conformal_distribution import ConformalDistributionRegressor
+from vgsales.models.gaussian import GaussianRegressor
+from vgsales.models.intervals import interval_dependency, make_interval_model
 from vgsales.models.quantile_average import (
     QuantileAverageRegressor,
     crps_simplex_weights,
@@ -30,6 +37,17 @@ class Normal(RegressorMixin, BaseEstimator):
     def predict_distribution(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         loc = X["x"].to_numpy(dtype=float) + self.shift
         return loc, np.full(len(X), self.spread)
+
+
+class Center(RegressorMixin, BaseEstimator):
+    """Point forecast equal to ``x``."""
+
+    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "Center":
+        self.fitted_ = True
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return X["x"].to_numpy(dtype=float)
 
 
 class NormalGrid(Normal):
@@ -215,3 +233,76 @@ def test_components_must_give_a_distribution() -> None:
     X, z = make_frame(n=60)
     with pytest.raises(TypeError, match="predictive distribution"):
         QuantileAverageRegressor([("a", PointOnly())]).fit(X, z)
+
+
+def test_method_is_built_from_the_interval_configuration() -> None:
+    assert METHODS == AVERAGE_WEIGHTINGS
+    settings = {
+        "point_model": "ridge",
+        "scale_model": "ridge",
+        "average_components": ["gaussian", "conformal_distribution"],
+        "average_weighting": "mean",
+        "average_inner_folds": 2,
+        "average_min_train_years": 6,
+    }
+    config = config_from_dict({"intervals": settings})
+    assert interval_dependency("quantile_average", config) is None
+    model = make_interval_model("quantile_average", config)
+    assert isinstance(model, QuantileAverageRegressor)
+    names, components = zip(*model.estimators, strict=True)
+    assert names == ("gaussian", "conformal_distribution")
+    assert isinstance(components[0], GaussianRegressor)
+    assert isinstance(components[1], ConformalDistributionRegressor)
+    assert (model.method, model.inner_folds, model.min_train_years) == ("mean", 2, 6)
+    assert (model.n_levels, model.alpha) == (19, 0.1)
+    mismatched = config_from_dict({"intervals": {**settings, "n_levels": 20}})
+    with pytest.raises(ValueError, match="does not contain the level"):
+        make_interval_model("quantile_average", mismatched)
+
+
+def test_dependency_names_the_first_missing_component(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "vgsales.models.intervals.missing_dependency",
+        lambda name, config=None: f"{name} missing" if name == "lightgbm" else None,
+    )
+    settings = {"point_model": "ridge", "scale_model": "ridge"}
+    config = config_from_dict({"intervals": settings})
+    assert interval_dependency("quantile_average", config) == "lightgbm missing"
+    with pytest.raises(ImportError, match="quantile_average"):
+        make_interval_model("quantile_average", config)
+    core = {**settings, "average_components": ["gaussian", "student_t"]}
+    config = config_from_dict({"intervals": core})
+    assert interval_dependency("quantile_average", config) is None
+
+
+def test_weights_are_reported_by_fold() -> None:
+    X, z = make_frame()
+    model = QuantileAverageRegressor(
+        [("good", Normal(0.0, 0.5)), ("biased", Normal(1.0, 0.5))],
+        method="stacked",
+        inner_folds=2,
+    )
+    cv = ExpandingWindowSplit(n_splits=3, min_train_years=8)
+    result = cross_validate_intervals(model, X, np.expm1(z), cv, alpha=0.1, n_levels=19)
+    assert result.diagnostics == ("weight_good", "weight_biased")
+    weights = result.per_fold[list(result.diagnostics)]
+    np.testing.assert_allclose(weights.sum(axis=1), 1.0)
+    assert (weights["weight_good"] > 0.9).all()
+    assert result.has_grid and set(GRID_METRICS) <= set(result.metrics)
+    assert result.summary().loc["pooled", "coverage"] == pytest.approx(0.9, abs=0.06)
+
+
+def test_average_sets_quantities_from_its_grid() -> None:
+    X, z = make_frame()
+    model = QuantileAverageRegressor([("a", Normal(0.1)), ("b", Normal(-0.1))])
+    result = evaluate_decisions(
+        {"quantile_average": model},
+        Center(),
+        X,
+        np.expm1(z),
+        ExpandingWindowSplit(n_splits=2, min_train_years=8),
+        underage_costs=(1.0, 9.0),
+    )
+    in_stock = result.summary().xs("quantile_average", level="rule")["in_stock"]
+    assert in_stock.loc[0.9] == pytest.approx(0.9, abs=0.06)
+    assert in_stock.loc[0.5] == pytest.approx(0.5, abs=0.1)

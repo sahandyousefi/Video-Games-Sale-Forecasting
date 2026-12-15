@@ -153,6 +153,8 @@ def crps_simplex_weights(
     response = (z[:, None] - center).ravel()
     upper = np.tile(tau, z.size)
     # Variables: one multiplier per cell, then the multiplier of the sum of weights.
+    # Presolve compares all pairs of duplicate columns, which arise when two
+    # components differ by a constant, and takes quadratic time.
     result = linprog(
         c=-np.append(response, 1.0),
         A_ub=np.vstack([cells, np.ones(n_models)]).T,
@@ -161,6 +163,7 @@ def crps_simplex_weights(
             [np.append(upper - 1.0, -np.inf), np.append(upper, np.inf)]
         ),
         method="highs",
+        options={"presolve": False},
     )
     if not result.success:
         raise RuntimeError(f"the weights could not be computed: {result.message}")
