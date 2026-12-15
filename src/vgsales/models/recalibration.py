@@ -68,6 +68,7 @@ from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.evaluation.probabilistic import (
     ks_uniformity,
     quantile_grid,
+    standard_cdf,
     standard_quantiles,
     student_t_pit,
 )
@@ -232,6 +233,33 @@ class RecalibratedRegressor(RegressorMixin, BaseEstimator):
         standard = standard_quantiles(self.recalibrated_levels_, df)
         quantiles = loc[:, None] + scale[:, None] * standard[None, :]
         return np.asarray(self.levels_, dtype=np.float64), quantiles
+
+    def predict_cdf(self, X: pd.DataFrame, z: ArrayLike) -> np.ndarray:
+        """Recalibrated distribution function of each row at ``z``.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Forecast rows.
+        z : array-like of shape (n_rows,) or (n_rows, n_points)
+            Points on the modelling scale.
+
+        Returns
+        -------
+        numpy.ndarray
+            :math:`\\hat R(F(z \\mid x))` with the shape of ``z``, where
+            :math:`\\hat R` inverts the interpolated quantile function of
+            the calibration PIT values. It is zero below the smallest and one
+            above the largest of them.
+        """
+        check_is_fitted(self, "recalibrated_levels_")
+        points = np.asarray(z, dtype=np.float64)
+        if points.ndim not in (1, 2) or points.shape[0] != len(X):
+            raise ValueError("z must have one row per row of X")
+        loc, scale, df = _distribution(self.estimator_, X)
+        shape = (-1,) + (1,) * (points.ndim - 1)
+        u = standard_cdf((points - loc.reshape(shape)) / scale.reshape(shape), df)
+        return np.interp(u, self.pit_, np.linspace(0.0, 1.0, self.pit_.size))
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         """Predict the recalibrated median on the modelling scale."""

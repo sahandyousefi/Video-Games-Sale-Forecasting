@@ -12,6 +12,7 @@ from vgsales.data.schema import TARGET  # noqa: E402
 from vgsales.data.splits import holdout_split  # noqa: E402
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic  # noqa: E402
 from vgsales.data.temporal import apply_release_scope  # noqa: E402
+from vgsales.evaluation.events import exceedance_probabilities  # noqa: E402
 from vgsales.features.prerelease import (  # noqa: E402
     GROUP_COLUMN,
     build_prerelease_features,
@@ -45,6 +46,19 @@ def data() -> tuple[pd.DataFrame, np.ndarray]:
 def model(data: tuple[pd.DataFrame, np.ndarray]) -> MixtureMLPRegressor:
     X, z = data
     return MixtureMLPRegressor(n_levels=9, alpha=0.2, **SMALL).fit(X, z)
+
+
+def test_event_probabilities_come_from_the_mixture(
+    data: tuple[pd.DataFrame, np.ndarray], model: MixtureMLPRegressor
+) -> None:
+    rows = data[0].head(6)
+    volumes = [0.1, 0.5, 2.0]
+    probability = exceedance_probabilities(model, rows, volumes)
+    weights, means, scales = model.predict_mixture(rows)
+    for j, volume in enumerate(volumes):
+        tails = norm.sf((np.log1p(volume) - means) / scales)
+        expected = (weights * tails).sum(axis=1)
+        np.testing.assert_allclose(probability[:, j], expected, atol=1e-12)
 
 
 def test_negative_log_likelihood_matches_the_mixture_density() -> None:

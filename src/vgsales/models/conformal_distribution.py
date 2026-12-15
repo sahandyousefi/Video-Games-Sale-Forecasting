@@ -341,6 +341,35 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         quantiles = center[:, None] + scale[:, None] * offsets[None, :]
         return np.asarray(self.levels_, dtype=np.float64), quantiles
 
+    def predict_cdf(self, X: pd.DataFrame, z: ArrayLike) -> np.ndarray:
+        """Predictive distribution function of each row at ``z``.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Forecast rows.
+        z : array-like of shape (n_rows,) or (n_rows, n_points)
+            Points on the modelling scale.
+
+        Returns
+        -------
+        numpy.ndarray
+            With the shape of ``z``: :math:`(i + 1/2) / (n + 1)` for a score
+            with :math:`i` calibration scores below it, the midpoint of the
+            range :math:`[i / (n + 1), (i + 1) / (n + 1)]` of the conformal
+            distribution, and the midpoint of the jump at a calibration score.
+        """
+        check_is_fitted(self, "scores_")
+        points = np.asarray(z, dtype=np.float64)
+        if points.ndim not in (1, 2) or points.shape[0] != len(X):
+            raise ValueError("z must have one row per row of X")
+        shape = (-1,) + (1,) * (points.ndim - 1)
+        center = self.conformal_.predict(X).reshape(shape)
+        scores = (points - center) / self.predict_scale(X).reshape(shape)
+        below = np.searchsorted(self.scores_, scores, side="left")
+        up_to = np.searchsorted(self.scores_, scores, side="right")
+        return (below + up_to + 1.0) / (2.0 * (self.n_calibration_ + 1.0))
+
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         """Predict the conformal median on the modelling scale."""
         _, quantiles = self.predict_quantile_grid(X)

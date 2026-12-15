@@ -439,6 +439,14 @@ def standard_quantiles(levels: ArrayLike, df: float) -> np.ndarray:
     return stats.t.ppf(tau, df)
 
 
+def standard_cdf(values: ArrayLike, df: float) -> np.ndarray:
+    """Distribution function of the standard t, Gaussian when ``df`` is infinite."""
+    x = np.asarray(values, dtype=np.float64)
+    if math.isinf(df):
+        return stats.norm.cdf(x)
+    return stats.t.cdf(x, df)
+
+
 def quantile_pit_bins(
     y_true: ArrayLike, quantiles: ArrayLike, levels: ArrayLike
 ) -> np.ndarray:
