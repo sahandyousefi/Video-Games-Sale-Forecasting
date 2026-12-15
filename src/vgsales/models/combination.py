@@ -125,6 +125,47 @@ def simplex_weights(predictions: ArrayLike, target: ArrayLike) -> np.ndarray:
     return weights / weights.sum()
 
 
+def inner_window_folds(
+    X: pd.DataFrame, n_folds: int, min_train_years: int
+) -> list[Fold] | None:
+    """Expanding-window folds over the latest release years of the training rows.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Pre-release feature frame with the ``release_year`` column. Titles
+        are purged across fold boundaries when it has the ``title_key``
+        column.
+    n_folds : int
+        Number of latest release years, one per fold.
+    min_train_years : int
+        Minimum number of distinct release years before the first fold.
+
+    Returns
+    -------
+    list of Fold or None
+        The folds with positional indices into ``X``, or None, with a
+        warning, when the rows span too few release years. The caller then
+        uses equal weights.
+    """
+    splitter = ExpandingWindowSplit(
+        n_splits=n_folds,
+        min_train_years=min_train_years,
+        group_column=GROUP_COLUMN if GROUP_COLUMN in X.columns else None,
+    )
+    try:
+        return splitter.folds(X)
+    except ValueError:
+        warnings.warn(
+            f"the training rows span too few release years for {n_folds} inner "
+            f"folds after {min_train_years} training years; the combination uses "
+            "equal weights",
+            UserWarning,
+            stacklevel=3,
+        )
+        return None
+
+
 def _rmse(z: np.ndarray, prediction: np.ndarray) -> float:
     return float(np.sqrt(np.mean((z - prediction) ** 2)))
 
@@ -188,24 +229,6 @@ class CombinedRegressor(RegressorMixin, BaseEstimator):
                 raise ValueError(f"{name} must be a positive integer, got {value!r}")
         return names, [estimator for _, estimator in self.estimators]
 
-    def _inner_folds(self, X: pd.DataFrame) -> list[Fold] | None:
-        splitter = ExpandingWindowSplit(
-            n_splits=self.inner_folds,
-            min_train_years=self.min_train_years,
-            group_column=GROUP_COLUMN if GROUP_COLUMN in X.columns else None,
-        )
-        try:
-            return splitter.folds(X)
-        except ValueError:
-            warnings.warn(
-                f"the training rows span too few release years for "
-                f"{self.inner_folds} inner folds after {self.min_train_years} "
-                "training years; the combination uses equal weights",
-                UserWarning,
-                stacklevel=3,
-            )
-            return None
-
     def _stack(
         self,
         X: pd.DataFrame,
@@ -213,7 +236,7 @@ class CombinedRegressor(RegressorMixin, BaseEstimator):
         names: tuple[str, ...],
         components: list[BaseEstimator],
     ) -> None:
-        folds = self._inner_folds(X)
+        folds = inner_window_folds(X, self.inner_folds, self.min_train_years)
         if folds is None:
             return
         rows, blocks = [], []
