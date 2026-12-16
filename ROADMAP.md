@@ -223,7 +223,6 @@ describes the methods but does not set out the validation of the model in
 the terms that model risk guidance uses for models that inform decisions.
 This phase addresses these gaps.
 
-- [ ] 19.6 Add `notebooks/06_conformal_distributions.ipynb`, a walkthrough of the conformal predictive distribution, quantile averaging and the event forecasts on synthetic data.
 - [ ] 19.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 
 ## Completed
@@ -376,3 +375,4 @@ This phase addresses these gaps.
 - [x] 2026-12-15: 19.4a Add event forecasts: the probability that the sales of a release exceed each of a set of volume thresholds, from the distribution function of every predictive distribution, scored by the Brier score with its decomposition into miscalibration, discrimination and uncertainty from the isotonic CORP reliability diagram (Dimitriadis et al., 2021).
 - [x] 2026-12-15: 19.4b Add an `events` configuration section and a `vgsales events` command that evaluates the event forecasts on the expanding-window folds and writes a report with reliability diagrams.
 - [x] 2026-12-15: 19.5 Write `docs/model_validation.md`, a validation summary in the structure of the supervisory guidance on model risk management (SR 11-7): conceptual soundness, ongoing monitoring and outcomes analysis, with each element mapped to the analyses, reports and limitations of the package. The document follows SR 26-2, which superseded SR 11-7 in April 2026.
+- [x] 2026-12-16: 19.6 Add `notebooks/06_conformal_distributions.ipynb`, a walkthrough of the conformal predictive distribution, quantile averaging and the event forecasts on synthetic data.
