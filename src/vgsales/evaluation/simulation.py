@@ -57,7 +57,7 @@ normalized method, whose scale model is fitted without the calibration rows,
 and within each group of the Mondrian method that receives its own quantile,
 with :math:`n_g` in place of :math:`n`. The central interval of the conformal
 predictive distribution lies between the order statistics of ranks
-:math:`k_l = \lceil (n + 1)\alpha / 2 \rceil` and
+:math:`k_l = \lfloor (n + 1)\alpha / 2 \rfloor` and
 :math:`k_u = \lceil (n + 1)(1 - \alpha / 2) \rceil` of the signed scores,
 so its coverage given the calibration set is a spacing of uniform order
 statistics, :math:`\mathrm{Beta}(k_u - k_l, n + 1 - k_u + k_l)`, with

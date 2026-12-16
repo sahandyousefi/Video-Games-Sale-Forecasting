@@ -3352,7 +3352,7 @@ def simulation_markdown(
         "standard error; SD is its spread across replications. Expected is "
         "k / (n + 1) with k = ceil((n + 1)(1 - alpha)) for the split and "
         "normalized methods on exchangeable rows, (k_u - k_l) / (n + 1) with "
-        "k_l = ceil((n + 1) alpha / 2) and k_u = ceil((n + 1)(1 - alpha / 2)) "
+        "k_l = floor((n + 1) alpha / 2) and k_u = ceil((n + 1)(1 - alpha / 2)) "
         "for the central interval of the conformal predictive distribution, "
         "and the share-weighted mean of the group values for the Mondrian "
         "method when every group has its own quantile. Expected SD is the "
