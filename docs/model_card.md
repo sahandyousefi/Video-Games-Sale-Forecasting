@@ -20,7 +20,7 @@ a known generating process, reads no extract, and its results are reported.
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
 | Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian, Student-t and recalibrated distributions, the LightGBM and network quantile grids and the mixture density network are evaluated on the development years but not served |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian, Student-t, recalibrated and conformal predictive distributions, the LightGBM and network quantile grids, the mixture density network and the quantile average of several distributions are evaluated on the development years but not served |
 | Interval level | The nominal $\alpha$ until the bundle is updated; `vgsales bundle --update-level` then moves the working level by the adaptive conformal rule of Gibbs and Candès (2021) from the uncensored releases of each later release year, with step size `intervals.bundle_gamma` (0.25), and recomputes the quantiles at that level (section 12.1) |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, the release dates of the title on other consoles, and the earlier entries of its franchise as inferred from the title; features as in section 5 |
 | Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the working level with the history of its updates, the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, SHA-256 fingerprints of the extract and the configuration, and the Python and library versions of the fit with their fingerprint (section 12.3) |
@@ -57,6 +57,9 @@ difference lies below zero.
   fractile of a predictive distribution, given the relative cost of unmet
   demand and of unsold units, with the rule chosen by its realized cost on
   the folds (`vgsales decisions`, section 9.17).
+- Estimating the probability that a release exceeds a given sales volume,
+  for example a break-even volume, from a predictive distribution whose
+  reliability was checked at that volume (`vgsales events`, section 9.25).
 
 ### 2.2 Primary users
 
@@ -107,7 +110,10 @@ recorded for every row and used to split the evaluation.
 | $\mathrm{CRPS}_3$ | both | Proper score of the lower bound, median and upper bound together, equal to the weighted interval score of Bracher et al. (2021) with one interval (section 9.8) |
 | PIT histogram, chi-square test | quantile bins | Calibration of the median and of both bounds; separates a biased median from an interval of the wrong width (section 9.8) |
 | CRPS in closed form, continuous PIT with the Kolmogorov-Smirnov test | $\log(1 + y)$ | Score and calibration of the Gaussian and Student-t predictive distributions (sections 9.9 and 9.14), with the tail ratio and the degrees of freedom of each fold |
-| $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the LightGBM and network quantile grids, the recalibrated distribution and the mixture density network with the parametric distributions at the same $K$ levels (sections 9.10, 9.15, 9.18 and 9.20) |
+| $\mathrm{CRPS}_K$, PIT on the quantile grid | both | Comparison of the LightGBM and network quantile grids, the recalibrated and conformal distributions, the mixture density network and the quantile average with the parametric distributions at the same $K$ levels (sections 9.10, 9.15, 9.18, 9.20, 9.22 and 9.23) |
+| Quantile-weighted CRPS of the lower tail, the centre and the upper tail | both | Part of the distribution in which a method earns or loses its score (Gneiting and Ranjan, 2011; section 9.24) |
+| Randomized PIT, median score, quartile skewness of the scores | PIT, $\log(1 + y)$ | Calibration of the conformal predictive distribution on later years and the bias and asymmetry of its calibration residuals (section 9.22) |
+| Brier score with miscalibration, discrimination and uncertainty, skill against climatology | event probability | Reliability and value of the probability of exceeding a volume (Dimitriadis et al., 2021; section 9.25) |
 | Kolmogorov-Smirnov distance of the calibration PIT, recalibrated levels of the bounds | PIT | Shape of the parametric distribution on its calibration years and the correction applied to it (section 9.18) |
 | Effective number of components, quartile skewness | $\log(1 + y)$ | Departure of the mixture density network from a single symmetric distribution (section 9.20) |
 | Mean yearly coverage, deviation from $\alpha$ and its bound | interval | Long-run calibration of adaptive (Gibbs and Candès, 2021) and split conformal intervals over consecutive years (section 9.11), and of the updated levels of the served bundle (section 12.1) |
@@ -132,10 +138,11 @@ seed noise.
 
 The forecast has no decision threshold of its own. Production quantities
 are scored by `vgsales decisions` at the cost ratios of
-`decisions.underage_costs` and `decisions.overage_cost`; users whose costs
-differ should rerun it with their own before relying on a rule. Users who
-act on another threshold, for example a minimum expected volume, should
-evaluate the forecast at that threshold on the holdout first.
+`decisions.underage_costs` and `decisions.overage_cost`, and probabilities
+of exceeding a volume by `vgsales events` at the volumes of
+`events.thresholds` (0.1, 0.5 and 1 million units). Users whose costs or
+volumes differ should set their own and rerun both before relying on a rule
+or a probability.
 
 ## 5. Evaluation data
 
@@ -194,18 +201,20 @@ also lists the holdout coverage by release year.
 
 Coverage of each interval method by release year, genre and console
 generation on the cross-validation folds, with Wilson intervals and a
-reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram of
-each method, the CRPS and PIT of the Gaussian and Student-t distributions
-and of the quantile grids, the tail ratio of the parametric distributions
-and the degrees of freedom of the Student-t fit, the calibration PIT
-distance and the recalibrated levels of the bounds of the recalibrated
-method, the effective number of components and the quartile skewness of
-the mixture density network, and, for normalized intervals, the spread of
-the predicted scale. The same report compares adaptive and split conformal
-intervals year by year over the last `intervals.adaptive_years` (10)
-development years, and reports the coverage and interval score of every
-method by bin of its point forecast with a chi-square test of equal
-coverage across the bins.
+reliability figure, together with $\mathrm{CRPS}_3$ and the PIT histogram
+of each method, the CRPS and PIT of the Gaussian and Student-t
+distributions and of the quantile grids, the tail ratio of the parametric
+distributions and the degrees of freedom of the Student-t fit, the
+calibration PIT distance and the recalibrated levels of the bounds of the
+recalibrated method, the randomized PIT and the median score of the
+conformal distribution, the effective number of components and the quartile
+skewness of the mixture density network, the weights of the quantile
+average, the quantile-weighted scores of every distribution, and, for
+normalized intervals, the spread of the predicted scale. The same report
+compares adaptive and split conformal intervals year by year over the last
+`intervals.adaptive_years` (10) development years, and reports the coverage
+and interval score of every method by bin of its point forecast with a
+chi-square test of equal coverage across the bins.
 
 | Method | Mean coverage | Deviation from $\alpha$ | Bound | RMS deviation by year | Width (log) |
 |---|---|---|---|---|---|
@@ -311,29 +320,36 @@ rows, Student-t noise with 5 degrees of freedom and three groups of
 residual scale 0.5, 1 and 2, at the default configuration and seed. The
 numbers describe the implementations on a known generating process, not the
 market. Coverage is the mean over replications with its 95% Monte Carlo
-interval; the expected coverage $k / (n + 1)$ and its spread across
-replications apply on exchangeable rows only.
+interval; the expected coverage, $k / (n + 1)$ or
+$(k_u - k_l) / (n + 1)$ for the central interval of the conformal predictive
+distribution (section 9.22), and its spread across replications apply on
+exchangeable rows only.
 
 | Test rows | Method | Coverage (95% interval) | Expected | SD | Expected SD |
 |---|---|---|---|---|---|
 | Exchangeable | Split | 0.899 (0.897, 0.900) | 0.900 | 0.017 | 0.018 |
 | Exchangeable | Mondrian | 0.904 (0.902, 0.905) | 0.903 | 0.017 | n/a |
 | Exchangeable | Normalized | 0.901 (0.899, 0.902) | 0.900 | 0.017 | 0.018 |
+| Exchangeable | Conformal distribution | 0.901 (0.900, 0.902) | 0.900 | 0.016 | 0.018 |
 | Scale shift 1.5 | Split | 0.815 (0.813, 0.817) | n/a | 0.024 | n/a |
 | Scale shift 1.5 | Mondrian | 0.788 (0.786, 0.790) | n/a | 0.026 | n/a |
 | Scale shift 1.5 | Normalized | 0.796 (0.793, 0.799) | n/a | 0.031 | n/a |
+| Scale shift 1.5 | Conformal distribution | 0.796 (0.794, 0.799) | n/a | 0.030 | n/a |
 
 On exchangeable rows the coverage of every method agrees with its expected
 value within Monte Carlo error. Within the groups, split intervals of
 constant width covered 0.987, 0.902 and 0.675 of the rows of the groups of
 scale 0.5, 1 and 2, and Mondrian intervals 0.903, 0.902 and 0.907. A 50%
 increase of the residual scale of the test rows lowered coverage by 8 to 12
-points for every method. In the sequential design, with the residual scale
-growing by 5% per year, split conformal intervals covered 0.881 of the rows
-on average over 20 years and adaptive intervals 0.893, 0.897 and 0.898 with
-step sizes 0.1, 0.25 and 0.5, every replication within the long-run bound.
-Source: `vgsales simulate`, `coverage_simulation.md` in the `simulation`
-subdirectory of the report directory.
+points for every method. The PIT values of the conformal predictive
+distribution, pooled over the replications in ten equal bins, had shares
+between 0.099 and 0.101 on exchangeable rows; under the shift the two outer
+bins held 0.176 and 0.173 of the rows. In the sequential design, with the
+residual scale growing by 5% per year, split conformal intervals covered
+0.881 of the rows on average over 20 years and adaptive intervals 0.893,
+0.897 and 0.898 with step sizes 0.1, 0.25 and 0.5, every replication within
+the long-run bound. Source: `vgsales simulate`, `coverage_simulation.md` in
+the `simulation` subdirectory of the report directory.
 
 ### 7.13 Backtests of interval misses
 
@@ -349,6 +365,18 @@ order (section 9.19). Sources: `vgsales intervals`,
 `reports/interval_comparison.md`, for every method on the out-of-fold rows,
 and `vgsales bundle`, `reports/bundle_<name>.md`, for the served method on
 the holdout.
+
+### 7.14 Event forecasts
+
+| Volume | Method | Events | Event rate | Brier | Skill | Miscalibration | Discrimination | Uncertainty |
+|---|---|---|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | | | | |
+
+Probabilities that a release sells more than each volume, on the pooled
+validation releases of the folds, with the skill against the event frequency
+of the training years, signed-rank tests of the fold scores and reliability
+diagrams (section 9.25). Source: `vgsales events`,
+`reports/event_forecasts.md`.
 
 ## 8. Ethical considerations
 
@@ -459,6 +487,20 @@ the holdout.
     that fractile, so the choice does not rest on the linear cost. When the
     curves cross, compare the rules over the range of quantities where the
     costs of the business are concentrated before choosing one.
+18. Prefer the conformal predictive distribution when the parametric PIT
+    tests reject and its own does not: its calibration assumes no family. A
+    median score of the same sign in every fold shows a point model that is
+    biased on later years, which a refit on recent years should reduce. The
+    quantiles at the outermost levels rest on a few calibration releases and
+    should not set quantities on their own.
+19. Use the quantile average when its $\mathrm{CRPS}_K$ on the folds is below
+    that of its best component. When its weights concentrate on one
+    component, use that component, which is simpler to explain.
+20. Use the probability of exceeding a volume only where `vgsales events`
+    shows a positive skill at that volume and a reliability curve inside its
+    consistency band. At volumes that few releases reach, neither can be
+    established, and a probability below the outermost level of the grid (5%
+    by default) reflects the assumed form of the tail.
 
 ## References
 
@@ -478,6 +520,10 @@ e1008618.
 Christoffersen, P. F. (1998). Evaluating interval forecasts. International
 Economic Review, 39(4), 841-862.
 
+Dimitriadis, T., Gneiting, T., and Jordan, A. I. (2021). Stable reliability
+diagrams for probabilistic classifiers. Proceedings of the National Academy
+of Sciences, 118(8), e2016191118.
+
 Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
 Journal of the American Statistical Association, 78(383), 605-610.
 
@@ -495,6 +541,10 @@ Journal of Forecasting, 27(2), 197-207.
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
+
+Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
+threshold- and quantile-weighted scoring rules. Journal of Business and
+Economic Statistics, 29(3), 411-422.
 
 Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
 deep learning using calibrated regression. Proceedings of the 35th

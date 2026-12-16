@@ -1205,6 +1205,12 @@ $$
 with $a = k$ and $b = n + 1 - k$. The same holds for the normalized method,
 whose scale model is fitted without the calibration rows, and within each
 Mondrian group that receives its own quantile, with $n_g$ in place of $n$.
+The conformal predictive distribution of section 9.22 is simulated with the
+point and scale models of the normalized method. Its central interval lies
+between the order statistics of ranks $k_l = \lfloor (n + 1)\alpha/2 \rfloor$
+and $k_u = \lceil (n + 1)(1 - \alpha/2) \rceil$ of the signed scores, so the
+formulas apply with $a = k_u - k_l$. Its randomized PIT values are pooled over
+the replications in ten bins, which have equal shares on exchangeable rows.
 The simulation reports the mean coverage over replications with its Monte
 Carlo interval next to $k / (n + 1)$, and the spread across replications
 next to its theoretical value.
@@ -1250,7 +1256,8 @@ quantile function of the predictive distribution of $z$.
 and rule on every expanding-window fold:
 
 - each distribution in `decisions.methods` (`gaussian`, `student_t`,
-  `recalibrated`, `quantile_grid`, `mlp_quantile_grid` or `mlp_mixture`)
+  `recalibrated`, `conformal_distribution`, `quantile_grid`,
+  `mlp_quantile_grid`, `mlp_mixture` or `quantile_average`)
   orders $e^{Q_z(\tau \mid x)} - 1$. Between the levels of a grid the
   quantile is interpolated linearly on the log scale, and outside them it
   is held at the outermost level;
@@ -1537,6 +1544,206 @@ matplotlib is installed. A rule that dominates `point` is preferable to it
 for every cost structure in the class at that fractile, not only for the
 linear cost. Dominance on one sample is an empirical statement, not a test.
 
+### 9.22 Conformal predictive distributions
+
+The parametric, recalibrated and quantile-based distributions of the preceding
+sections carry no finite-sample guarantee, and the conformal intervals of
+sections 9.2 to 9.7 guarantee the coverage of one central interval only. A
+conformal predictive system (Vovk et al., 2019) gives a full predictive
+distribution whose probability integral transform is uniform in finite
+samples when the calibration and forecast releases are exchangeable.
+`models.conformal_distribution` implements the split version (Vovk et al.,
+2020). The point model $\hat\mu$ and the scale model
+$\hat\sigma$ of section 9.7 are fitted on the proper training set
+$\mathcal{D}_1$, and the calibration years $\mathcal{D}_2$ give the signed,
+standardized residuals
+
+$$
+e_i = \frac{z_i - \hat\mu(x_i)}{\hat\sigma(x_i)}, \qquad
+i \in \mathcal{D}_2,
+$$
+
+with $\hat\sigma \equiv 1$ when `intervals.conformal_distribution_scaled` is
+false. Let $e_{(1)} \le \dots \le e_{(n)}$ be the sorted scores and $j$ the
+number of them below the score of a new release. Under exchangeability and
+with continuous scores, $j$ is uniform on $\{0, \dots, n\}$, so
+$P(z \le \hat\mu(x) + \hat\sigma(x) e_{(k)}) = k / (n + 1)$. The quantile at
+level $\tau$ is
+
+$$
+q_\tau(x) = \hat\mu(x) + \hat\sigma(x)\, e_{(k_\tau)}, \qquad
+k_\tau = \begin{cases}
+\lfloor (n + 1)\tau \rfloor, & \tau < 1/2, \\
+\lceil (n + 1)\tau \rceil, & \tau \ge 1/2,
+\end{cases}
+$$
+
+which rounds the rank outwards, so that each tail has at most its nominal
+probability. The central interval $[q_{\alpha/2}, q_{1 - \alpha/2}]$ has
+expected coverage $(k_{1 - \alpha/2} - k_{\alpha/2}) / (n + 1) \ge 1 - \alpha$.
+A quantile is finite when $1 \le k_\tau \le n$, so the grid of $K$ levels
+needs $n \ge K$ calibration rows. With $b$ calibration scores below the score
+of a release, $c$ equal to it and $U$ uniform on $(0, 1)$, the randomized PIT
+of the release,
+
+$$
+u = \frac{b + U (c + 1)}{n + 1},
+$$
+
+is exactly uniform under exchangeability, with or without ties.
+
+The distribution takes the empirical shape of the calibration residuals, so
+it is skewed when they are, and its median is the point forecast shifted by
+the median score, which removes a median bias on the calibration years. The
+guarantee is marginal over releases: the scale model changes how the spread
+varies between releases, not the validity. It is also marginal over
+calibration sets. Given one set, the distribution function deviates from the
+identity by the error of the empirical distribution of $n$ scores, of order
+$n^{-1/2}$. The difference from recalibration (section 9.18) is that no
+parametric family is fitted first and that the ranks account for the finite
+number of scores.
+
+The method is registered as `conformal_distribution`, scored by
+$\mathrm{CRPS}_K$, the binned PIT on the grid and the Kolmogorov-Smirnov test
+of the randomized PIT, and available to `vgsales decisions` and `vgsales
+events`. For every fold `vgsales intervals` reports the number of
+calibration rows, the median score and the quartile skewness of the scores.
+The coverage simulation of section 9.16 includes it, with its PIT shares on
+exchangeable and on shifted rows.
+
+### 9.23 Quantile averages of predictive distributions
+
+The scores rank the predictive distributions, but a forecast need not use
+only one. For $M$ distributions with quantile functions $q_m(\tau \mid x)$,
+the quantile average (Lichtendahl et al., 2013),
+
+$$
+q_c(\tau \mid x) = \sum_{m=1}^{M} w_m\, q_m(\tau \mid x), \qquad
+w_m \ge 0, \quad \sum_{m=1}^{M} w_m = 1,
+$$
+
+is computed by `models.quantile_average` at the levels of the common grid. As
+a weighted average of non-decreasing functions of $\tau$ it does not cross.
+The alternative is the linear pool $\sum_m w_m F_m$, which has the same mean
+and a variance at least as large, because it adds the disagreement between
+the component means to their average variance. A linear pool of calibrated
+distributions is therefore overdispersed (Gneiting and Ranjan, 2013). The
+pinball loss is convex in the quantile, so for every outcome
+
+$$
+\mathrm{CRPS}_K(q_c, z) \le \sum_{m=1}^{M} w_m\, \mathrm{CRPS}_K(q_m, z):
+$$
+
+the average never scores worse than its components do on average, although it
+can score worse than the best of them.
+
+The components are `intervals.average_components` (`student_t`,
+`conformal_distribution` and `quantile_grid`). With
+`intervals.average_weighting: mean` the weights are equal. With `stacked`,
+the default, they minimize $\mathrm{CRPS}_K$ on out-of-fold quantiles
+$\tilde q_{imk}$ of the latest `intervals.average_inner_folds` (3) training
+years $\mathcal{O}$, one inner expanding-window fold per year with titles
+purged,
+
+$$
+\hat w = \arg\min_{w \in \Delta_M} \sum_{i \in \mathcal{O}}
+\sum_{k=1}^{K} \rho_{\tau_k}\left(z_i
+- \sum_{m=1}^{M} w_m \tilde q_{imk}\right),
+$$
+
+with $\Delta_M$ the probability simplex. This is a quantile regression with
+constrained coefficients common to all levels, hence a linear programme
+(Koenker and Bassett, 1978). Its dual has $M$ constraints and one bounded
+variable per row and level; it is solved with HiGHS and the weights are its
+multipliers. The components are then refitted on all training rows. When
+fewer than `intervals.average_min_train_years` (5) years precede the first
+inner fold, the weights are equal. The weights are estimated on components
+trained on fewer years than the final fit, and the average has no coverage
+guarantee, even when a component has one. The method is registered as
+`quantile_average`, and `vgsales intervals` reports the weights of every fold.
+
+### 9.24 Scores of the tails
+
+$\mathrm{CRPS}_K$ weights all levels equally, while the cost of a planning
+error often lies in the upper tail. Restricting the evaluation to releases
+with large sales is not an alternative: a score conditional on the outcome is
+improper and rewards forecasts that are too high. Gneiting and Ranjan (2011)
+weight the levels instead,
+
+$$
+\mathrm{CRPS}_K^{v}(F_i, z_i) = \frac{2}{K} \sum_{k=1}^{K} v(\tau_k)\,
+\rho_{\tau_k}(z_i - q_{ik}),
+$$
+
+which is proper for every non-negative $v$. `vgsales intervals` reports
+$v(\tau) = (1 - \tau)^2$ for the lower tail, $\tau(1 - \tau)$ for the centre
+and $\tau^2$ for the upper tail, on both scales. Since
+$(1 - \tau)^2 + 2\tau(1 - \tau) + \tau^2 = 1$, the lower score, twice the
+central score and the upper score add up to $\mathrm{CRPS}_K$, and the report
+gives their shares. Two distributions with a similar total can differ in the
+part of the distribution where they earn it.
+
+### 9.25 Event forecasts
+
+A planning question is often about an event, such as whether a release will
+sell more than one million units. Every predictive distribution answers it
+for any volume $t \ge 0$ (`evaluation.events`),
+
+$$
+p_i(t) = P(y_i > t \mid x_i) = 1 - F_i\left(\log(1 + t)\right).
+$$
+
+$F_i$ is evaluated in closed form for the Gaussian, Student-t and mixture
+distributions, through the recalibration map for the recalibrated
+distribution, and from the rank of the threshold among the calibration scores
+for the conformal distribution. For quantiles on a grid the levels are
+interpolated linearly between consecutive quantiles, and the tails beyond the
+outermost levels are completed with exponential tails of $z$ that pass
+through the two outermost quantiles,
+
+$$
+1 - F(z) = (1 - \tau_K)\, e^{-(z - q_K)/\beta}, \quad z > q_K, \qquad
+\beta = \frac{q_K - q_{K-1}}
+{\log\left((1 - \tau_{K-1}) / (1 - \tau_K)\right)},
+$$
+
+with the mirror image below $q_1$. An exponential tail of $z$ is a Pareto tail
+of $1 + y$ with index $1/\beta$. Probabilities below $1 - \tau_K$ (0.05 on the
+default grid) rest on this form and not on an estimated quantile.
+
+With $o_i = \mathbf{1}\{y_i > t\}$, the forecasts are scored by the Brier
+(1950) score $S(p) = n^{-1} \sum_i (p_i - o_i)^2$. Its integral over
+$\log(1 + t)$, $t \ge 0$, is the CRPS of $z$ except for the part of $F_i$ below
+zero sales, so the score at one volume is the contribution of that volume to
+the CRPS. The reference `climatology` forecasts the
+share of the training rows of the fold above $t$, which was known at the
+time, and the skill is $1 - S(p) / S(p_{\text{clim}})$. The CORP approach
+(Dimitriadis et al., 2021) estimates the event probability given the forecast
+by isotonic regression of the $o_i$ on the $p_i$, which needs no choice of
+bins. With $\hat p_i$ the fitted values and $r$ the event rate,
+
+$$
+S(p) = \underbrace{S(p) - S(\hat p)}_{\text{miscalibration}}
+- \underbrace{\left(S(r) - S(\hat p)\right)}_{\text{discrimination}}
++ \underbrace{r(1 - r)}_{\text{uncertainty}} .
+$$
+
+The first two terms are non-negative. Both are biased upwards when events are
+few, since the regression is fitted on the rows it scores. The reliability
+diagram plots $\hat p_i$ against $p_i$ with a pointwise consistency band: the
+range of the diagram, at level `events.band_level` (0.9), over
+`events.n_resamples` (200) samples of outcomes drawn from the forecasts. The
+draws are independent, so the band is too narrow when the releases of a year
+share shocks.
+
+`vgsales events` evaluates the distributions of `events.methods` at the
+volumes of `events.thresholds` (0.1, 0.5 and 1 million units) on the
+expanding-window folds. It reports the scores on the pooled validation
+releases, the signed-rank tests of section 7.3 of the fold scores against
+climatology and, when matplotlib is installed, the reliability diagrams. The
+scores of different volumes are not comparable, because the uncertainty term
+depends on the event rate; the skill at each volume is.
+
 ## 10. Explanations
 
 `vgsales explain` computes TreeSHAP values (Lundberg and Lee, 2017) of the
@@ -1800,6 +2007,23 @@ that lists them.
     pooled validation releases of the folds, and dominance on them is not
     tested. The class of scoring functions it covers keeps the assumptions
     of item 14: one fractile per decision and recorded sales as demand.
+20. Conformal predictive distribution. The calibration of section 9.22 is
+    marginal and needs exchangeable calibration and forecast years, so a
+    change between years shifts its PIT as it shifts conformal coverage. The
+    outermost grid quantiles rest on a few extreme scores: with $n$
+    calibration rows the levels 0.05 and 0.95 are the scores of rank near
+    $n/20$ from either end, and no finite quantile exists beyond
+    $n / (n + 1)$.
+21. Quantile average. The stacked weights of section 9.23 are fitted on
+    three recent years and vary between outer folds, like those of item 11.
+    The average is not recalibrated, so errors that its components share
+    remain.
+22. Event forecasts. Events at high volumes are rare, so the skill and the
+    decomposition of section 9.25 rest on a few releases at the highest
+    threshold, and probabilities beyond the outermost quantiles follow from
+    the assumed form of the tail. Releases near the data snapshot are still
+    accumulating sales, so an event can be recorded as absent because it has
+    not occurred yet.
 
 ## 14. Results
 
@@ -1815,9 +2039,10 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t and recalibrated distributions, LightGBM and network quantile grids, the mixture density network, adaptive conformal coverage by year, coverage across the range of the forecast and backtests of the interval misses | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast and backtests of the interval misses | `vgsales intervals` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
+| Probabilities of exceeding fixed volumes, with Brier skill, decomposition and reliability diagrams | `vgsales events` | `reports/event_forecasts.md` |
 | Serving bundle, holdout coverage and backtests | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
@@ -1863,6 +2088,9 @@ Breiman, L. (1996). Stacked regressions. Machine Learning, 24(1), 49-64.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
+Brier, G. W. (1950). Verification of forecasts expressed in terms of
+probability. Monthly Weather Review, 78(1), 1-3.
+
 Chen, T. and Guestrin, C. (2016). XGBoost: A scalable tree boosting system.
 Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge
 Discovery and Data Mining.
@@ -1890,6 +2118,10 @@ Royal Statistical Society: Series A, 147(2), 278-292.
 
 Demšar, J. (2006). Statistical comparisons of classifiers over multiple data
 sets. Journal of Machine Learning Research, 7, 1-30.
+
+Dimitriadis, T., Gneiting, T., and Jordan, A. I. (2021). Stable reliability
+diagrams for probabilistic classifiers. Proceedings of the National Academy
+of Sciences, 118(8), e2016191118.
 
 Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
 Journal of the American Statistical Association, 78(383), 605-610.
@@ -1931,6 +2163,9 @@ and minimum CRPS estimation. Monthly Weather Review, 133(5), 1098-1118.
 Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
 threshold- and quantile-weighted scoring rules. Journal of Business and
 Economic Statistics, 29(3), 411-422.
+
+Gneiting, T. and Ranjan, R. (2013). Combining predictive distributions.
+Electronic Journal of Statistics, 7, 1747-1782.
 
 Goldstein, A., Kapelner, A., Bleich, J., and Pitkin, E. (2015). Peeking
 inside the black box: Visualizing statistical learning with plots of
@@ -1995,6 +2230,10 @@ Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
 American Statistical Association, 113(523), 1094-1111.
 
+Lichtendahl, K. C., Grushka-Cockayne, Y., and Winkler, R. L. (2013). Is it
+better to average probabilities or quantiles? Management Science, 59(7),
+1594-1611.
+
 Loshchilov, I. and Hutter, F. (2019). Decoupled weight decay regularization.
 International Conference on Learning Representations.
 
@@ -2048,6 +2287,14 @@ Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.
+
+Vovk, V., Petej, I., Nouretdinov, I., Manokhin, V., and Gammerman, A. (2020).
+Computationally efficient versions of conformal predictive distributions.
+Neurocomputing, 397, 292-308.
+
+Vovk, V., Shen, J., Manokhin, V., and Xie, M. (2019). Nonparametric predictive
+distributions based on conformal prediction. Machine Learning, 108(3),
+445-474.
 
 Wilcoxon, F. (1945). Individual comparisons by ranking methods. Biometrics
 Bulletin, 1(6), 80-83.

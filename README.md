@@ -72,9 +72,10 @@ excluded by construction and covered by tests.
 | Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment; champion and challenger compared on the holdout by a paired bootstrap over titles; seed stability, feature group ablation and monotonicity checks | Wilcoxon (1945); Holm (1979); Efron and Tibshirani (1993) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
 | Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals, and across the range of the forecast with a chi-square test; interval score; likelihood ratio backtests of the miss rate and of clustered misses in order of release | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007); Kupiec (1995); Christoffersen (1998) |
-| Predictive distributions | Gaussian and Student-t distributions of log sales with a fitted scale, the Student-t degrees of freedom estimated by maximum likelihood on recent years, and their recalibration by the empirical quantile function of the PIT on recent years; quantile grids from LightGBM and from a multi-quantile entity-embedding network with non-crossing outputs; a mixture density network on the same embeddings; CRPS in closed form and on the grid, PIT histograms with uniformity tests | Harvey (1976); Lange et al. (1989); Kuleshov et al. (2018); Koenker and Bassett (1978); Bishop (1994); Gneiting and Raftery (2007); Jordan et al. (2019) |
+| Predictive distributions | Gaussian and Student-t distributions of log sales with a fitted scale, the Student-t degrees of freedom estimated by maximum likelihood on recent years, and their recalibration by the empirical quantile function of the PIT on recent years; quantile grids from LightGBM and from a multi-quantile entity-embedding network with non-crossing outputs; a mixture density network on the same embeddings; split conformal predictive distributions with a finite-sample calibrated PIT under exchangeability; quantile averages with equal or stacked weights; CRPS in closed form, on the grid and weighted towards the tails, PIT histograms with uniformity tests | Harvey (1976); Lange et al. (1989); Kuleshov et al. (2018); Koenker and Bassett (1978); Bishop (1994); Vovk et al. (2020); Lichtendahl et al. (2013); Gneiting and Raftery (2007); Gneiting and Ranjan (2011); Jordan et al. (2019) |
+| Event forecasts | Probability that a release exceeds a sales volume from every predictive distribution, scored on the folds by the Brier score against the event frequency of the training years, with its CORP decomposition and reliability diagrams | Brier (1950); Dimitriadis et al. (2021) |
 | Decision costs | Production quantities at the critical fractile of each predictive distribution, scored by the realized newsvendor cost on the folds against the point forecast with and without a one-sided conformal markup; Murphy diagrams and dominance over every scoring function consistent for the quantile | Arrow et al. (1951); Gneiting (2011); Ehm et al. (2016) |
-| Coverage simulation | Monte Carlo coverage of split, Mondrian, normalized and adaptive conformal intervals on data with a known generating process, against the finite-sample expectation $k / (n + 1)$, with and without a shift of the residual scale | Vovk (2012); Gibbs and Candès (2021) |
+| Coverage simulation | Monte Carlo coverage of split, Mondrian, normalized and adaptive conformal intervals and of the conformal predictive distribution on data with a known generating process, against the finite-sample expectation, with and without a shift of the residual scale | Vovk (2012); Gibbs and Candès (2021) |
 | Slate forecasts | Monte Carlo distribution of the total units of the releases of one year, with a year effect shared by those releases whose variance is a moment estimate from out-of-sample residuals | Searle et al. (1992) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
@@ -121,6 +122,7 @@ backtests of the interval misses.
 | Interval methods and predictive distributions on the folds, coverage across the range of the forecast, backtests of the interval misses, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
 | Totals of the releases of each validation year, with and without a shared year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles by the predictive distributions, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
+| Probability of exceeding fixed sales volumes, with Brier skill, decomposition and reliability diagrams | `vgsales events` | `reports/event_forecasts.md` |
 | Finite-sample coverage of the conformal methods on simulated data | `vgsales simulate` | `reports/simulation/coverage_simulation.md` |
 | Working level of a saved bundle updated from the sales of later release years | `vgsales bundle --update-level` | `reports/bundle_levels_<name>.md` |
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
@@ -188,6 +190,7 @@ vgsales seeds --tuned                            # spread of scores across seeds
 vgsales intervals                                # interval methods, distributions, adaptive conformal
 vgsales slate                                    # slate totals with a shared year effect
 vgsales decisions                                # newsvendor costs at critical fractiles
+vgsales events                                   # probabilities of exceeding sales volumes
 vgsales bundle --model lightgbm --tuned          # serving bundle with holdout coverage
 vgsales explain --holdout                        # SHAP and permutation importance
 vgsales series                                   # monthly segment forecasters
@@ -198,10 +201,12 @@ vgsales simulate                                 # coverage simulation, reads no
 The forecast combinations evaluated with the other models are set in the
 `combination` section, and the interval methods, the number of levels of the
 quantile grid, the base distribution of the recalibrated method, the
-number of mixture components and the step sizes of adaptive conformal
-inference in the `intervals` section. The `decisions` section sets the
-distributions and the costs of the decision evaluation and the number of
-thresholds of its Murphy diagrams, and the `simulation` section the
+number of mixture components, the components and weighting of the quantile
+average and the step sizes of adaptive conformal inference in the
+`intervals` section. The `decisions` section sets the distributions and the
+costs of the decision evaluation and the number of thresholds of its Murphy
+diagrams, the `events` section the distributions and the sales volumes of
+the event forecasts, and the `simulation` section the
 generating process and the number of replications of the coverage
 simulation. Cross-validation scores of tuned models are optimistic, because
 the folds that select the parameters are the folds that score them; the
@@ -296,8 +301,12 @@ distributions by the newsvendor cost of the production quantities they set.
 [`notebooks/05_recalibration.ipynb`](notebooks/05_recalibration.ipynb)
 recalibrates the parametric distributions, backtests the interval misses in
 order of release, fits the mixture density network and compares the
-quantity rules in Murphy diagrams. All five fall back to the synthetic
-generator when the extract is absent.
+quantity rules in Murphy diagrams.
+[`notebooks/06_conformal_distributions.ipynb`](notebooks/06_conformal_distributions.ipynb)
+builds the conformal predictive distribution, averages it with other
+distributions and reads event probabilities and reliability diagrams from
+them. All six fall back to the synthetic generator when the extract is
+absent.
 
 ```bash
 make check   # ruff check, ruff format --check and pytest
@@ -316,7 +325,7 @@ bundle inside it and queries the service.
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology, model card and model validation summary
-|-- notebooks/                 original notebook, EDA, modelling, interval, decision and recalibration walkthroughs
+|-- notebooks/                 original notebook, EDA, modelling, interval, decision, recalibration and conformal distribution walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
 |   |-- cli.py                 command-line entry point
@@ -326,9 +335,9 @@ bundle inside it and queries the service.
 |   |-- tracking.py            optional MLflow tracking
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release and franchise features, windows
-|   |-- models/                baselines, boosting, combinations, quantile, conformal, parametric, recalibrated and mixture distributions, neural/
+|   |-- models/                baselines, boosting, combinations, quantile, conformal, parametric, recalibrated and mixture distributions, quantile averages, neural/
 |   |-- tuning/                search spaces and Optuna search
-|   |-- evaluation/            metrics, cross-validation, intervals, distributions, coverage, backtests, decisions, reports
+|   |-- evaluation/            metrics, cross-validation, intervals, distributions, coverage, backtests, decisions, events, reports
 |   |-- explain/               TreeSHAP, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
 |   `-- serving/               model bundle and FastAPI service
@@ -356,14 +365,17 @@ The Student-t distribution allows heavy tails but, like the Gaussian, is
 symmetric on the log scale. Recalibration corrects the shape of a
 distribution on its calibration years marginally, not release by release,
 and the mixture density network is not calibrated on recent years. The
-backtests rely on asymptotic distributions and have little power against
-weak clustering of misses. The decision evaluation uses linear costs that
-are the same for every release, and recorded sales stand in for demand,
-which a stock-out would cap; the Murphy diagrams extend the comparison to
-other costs at the same fractile but describe one sample without a test.
-The coverage simulation checks the implementations on one generating
-process, not the market. Section 13 of the methodology discusses each
-point.
+calibration of the conformal predictive distribution is marginal and needs
+exchangeable years, and a quantile average has no guarantee of its own.
+Probabilities of exceeding high volumes rest on few events and on the
+assumed form of the tail. The backtests rely on asymptotic distributions
+and have little power against weak clustering of misses. The decision
+evaluation uses linear costs that are the same for every release, and
+recorded sales stand in for demand, which a stock-out would cap; the Murphy
+diagrams extend the comparison to other costs at the same fractile but
+describe one sample without a test. The coverage simulation checks the
+implementations on one generating process, not the market. Section 13 of
+the methodology discusses each point.
 
 ## References
 
@@ -383,6 +395,9 @@ Breiman, L. (1996). Stacked regressions. Machine Learning, 24(1), 49-64.
 
 Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
 
+Brier, G. W. (1950). Verification of forecasts expressed in terms of
+probability. Monthly Weather Review, 78(1), 1-3.
+
 Chen, T. and Guestrin, C. (2016). XGBoost: A scalable tree boosting system.
 KDD 2016.
 
@@ -392,6 +407,10 @@ encoder-decoder for statistical machine translation. EMNLP 2014.
 
 Christoffersen, P. F. (1998). Evaluating interval forecasts. International
 Economic Review, 39(4), 841-862.
+
+Dimitriadis, T., Gneiting, T., and Jordan, A. I. (2021). Stable reliability
+diagrams for probabilistic classifiers. Proceedings of the National Academy
+of Sciences, 118(8), e2016191118.
 
 Duan, N. (1983). Smearing estimate: A nonparametric retransformation method.
 Journal of the American Statistical Association, 78(383), 605-610.
@@ -413,6 +432,10 @@ Journal of Forecasting, 27(2), 197-207.
 Gneiting, T. and Raftery, A. E. (2007). Strictly proper scoring rules,
 prediction, and estimation. Journal of the American Statistical Association,
 102(477), 359-378.
+
+Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
+threshold- and quantile-weighted scoring rules. Journal of Business and
+Economic Statistics, 29(3), 411-422.
 
 Guo, C. and Berkhahn, F. (2016). Entity embeddings of categorical variables.
 arXiv:1604.06737.
@@ -450,6 +473,10 @@ Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
 American Statistical Association, 113(523), 1094-1111.
 
+Lichtendahl, K. C., Grushka-Cockayne, Y., and Winkler, R. L. (2013). Is it
+better to average probabilities or quantiles? Management Science, 59(7),
+1594-1611.
+
 Lundberg, S. M. and Lee, S.-I. (2017). A unified approach to interpreting
 model predictions. NeurIPS 2017.
 
@@ -470,6 +497,10 @@ Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
 
 Vovk, V., Gammerman, A., and Shafer, G. (2005). Algorithmic Learning in a
 Random World. Springer.
+
+Vovk, V., Petej, I., Nouretdinov, I., Manokhin, V., and Gammerman, A. (2020).
+Computationally efficient versions of conformal predictive distributions.
+Neurocomputing, 397, 292-308.
 
 Wilcoxon, F. (1945). Individual comparisons by ranking methods. Biometrics
 Bulletin, 1(6), 80-83.
