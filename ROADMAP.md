@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, model_set, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology, model card and model validation summary
@@ -238,7 +238,6 @@ outcomes later (finding F7). Probabilities of very large volumes rest on an
 assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
-- [ ] 20.1b Add a `model_set` configuration section, and report the model confidence set of the models in `vgsales evaluate` and of the interval methods by their interval score in `vgsales intervals`.
 - [ ] 20.2a Add bounds on the interval miss rate under right-censoring (Manski, 2003): recorded sales above the upper bound settle a miss, while recorded sales below it leave the outcome open, so the miss rate of a set of releases is partially identified.
 - [ ] 20.2b Report the bounds on all holdout rows, by release year, in `vgsales bundle`, next to the coverage of the uncensored rows.
 - [ ] 20.3a Add an optional forecast log to the service: one JSON line per forecast with a request identifier, the time, the request, the forecast with its interval and working level, and the fingerprints of the bundle.
@@ -402,3 +401,4 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [x] 2026-12-16: 19.6 Add `notebooks/06_conformal_distributions.ipynb`, a walkthrough of the conformal predictive distribution, quantile averaging and the event forecasts on synthetic data.
 - [x] 2026-12-16: 19.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md` and `README.md`.
 - [x] 2026-12-16: 20.1a Add the model confidence set (Hansen et al., 2011): the set of models that contains the best one with a given probability, obtained by sequential elimination with the $T_{\max}$ statistic on the out-of-fold losses of every model, with a bootstrap that resamples title groups.
+- [x] 2026-12-16: 20.1b Add a `model_set` configuration section, and report the model confidence set of the models in `vgsales evaluate` and of the interval methods by their interval score in `vgsales intervals`.

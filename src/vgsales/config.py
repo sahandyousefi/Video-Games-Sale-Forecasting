@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from vgsales.data.schema import assert_no_leakage
-from vgsales.evaluation.metrics import METRIC_NAMES, PRIMARY_METRIC
+from vgsales.evaluation.metrics import METRIC_NAMES, PRIMARY_METRIC, ROW_LOSS_METRICS
 from vgsales.models.forecasting import FORECASTER_NAMES
 
 if TYPE_CHECKING:
@@ -481,6 +481,36 @@ class ChallengerConfig:
         if not 0.0 < level < 1.0:
             raise ValueError(f"challenger.level must lie in (0, 1), got {level}")
         object.__setattr__(self, "level", float(level))
+
+
+@dataclass(frozen=True)
+class ModelSetConfig:
+    """Model confidence sets of ``vgsales evaluate`` and ``vgsales intervals``.
+
+    The set contains the best model with probability ``1 - alpha``
+    (:mod:`vgsales.evaluation.model_set`). Title groups are resampled
+    ``n_resamples`` times. Point models are compared by ``metric``, one of
+    :data:`vgsales.evaluation.metrics.ROW_LOSS_METRICS`, and interval methods
+    by their interval score on the log scale.
+    """
+
+    alpha: float = 0.1
+    n_resamples: int = 2000
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        alpha = self.alpha
+        if isinstance(alpha, bool) or not isinstance(alpha, int | float):
+            raise TypeError(f"model_set.alpha must be a number, got {alpha!r}")
+        if not 0.0 < alpha < 1.0:
+            raise ValueError(f"model_set.alpha must lie in (0, 1), got {alpha}")
+        object.__setattr__(self, "alpha", float(alpha))
+        _require_int("model_set.n_resamples", self.n_resamples, 2)
+        if self.metric not in ROW_LOSS_METRICS:
+            raise ValueError(
+                f"model_set.metric must be one of {ROW_LOSS_METRICS}, "
+                f"got {self.metric!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -1293,6 +1323,7 @@ class Config:
     series: SeriesConfig = field(default_factory=SeriesConfig)
     tuning: TuningConfig = TuningConfig()
     recency: RecencyConfig = RecencyConfig()
+    model_set: ModelSetConfig = ModelSetConfig()
     challenger: ChallengerConfig = ChallengerConfig()
     combination: CombinationConfig = CombinationConfig()
     stability: StabilityConfig = StabilityConfig()
@@ -1339,6 +1370,7 @@ _SECTIONS: dict[str, type] = {
     "series": SeriesConfig,
     "tuning": TuningConfig,
     "recency": RecencyConfig,
+    "model_set": ModelSetConfig,
     "challenger": ChallengerConfig,
     "combination": CombinationConfig,
     "stability": StabilityConfig,
@@ -1376,10 +1408,10 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
     raw : dict
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
-        ``challenger``, ``combination``, ``stability``, ``monotone``,
-        ``ablation``, ``intervals``, ``slate``, ``decisions``, ``events``,
-        ``simulation``, ``explain``, ``drift``, ``tracking`` and ``output``.
-        Missing keys take their default values.
+        ``model_set``, ``challenger``, ``combination``, ``stability``,
+        ``monotone``, ``ablation``, ``intervals``, ``slate``, ``decisions``,
+        ``events``, ``simulation``, ``explain``, ``drift``, ``tracking`` and
+        ``output``. Missing keys take their default values.
 
     Returns
     -------

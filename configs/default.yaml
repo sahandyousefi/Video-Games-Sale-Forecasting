@@ -170,6 +170,17 @@ recency:
   candidates: [2, 4, 8, 16]
   metric: rmsle
 
+model_set:
+  # Model confidence sets (Hansen et al., 2011) of `vgsales evaluate` and
+  # `vgsales intervals`: the models that cannot be told apart from the best
+  # one at confidence 1 - alpha, from n_resamples bootstrap replicates of the
+  # title groups of the out-of-fold rows. Point models are compared by metric
+  # (rmsle, mae_log, rmse or mae) and interval methods by their interval score
+  # on the log scale. With --smearing both retransformations are compared.
+  alpha: 0.1
+  n_resamples: 2000
+  metric: rmsle
+
 challenger:
   # `vgsales challenge` fits the champion (null: models.train, the model of
   # the serving bundle) and the challenger on all development years, scores

@@ -44,6 +44,8 @@ LOG_METRICS: Final = ("rmsle", "mae_log", "medae_log", "r2_log")
 ORIGINAL_METRICS: Final = ("rmse", "mae", "medae", "r2")
 METRIC_NAMES: Final = (*LOG_METRICS, *ORIGINAL_METRICS)
 GREATER_IS_BETTER: Final = frozenset({"r2_log", "r2"})
+# Metrics that are the mean of a loss per row, or the square root of one.
+ROW_LOSS_METRICS: Final = ("rmsle", "mae_log", "rmse", "mae")
 
 
 def _as_pair(y_true: ArrayLike, y_pred: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
@@ -172,3 +174,36 @@ def regression_metrics(
         raise ValueError("observed sales must be non-negative")
     pred = np.clip(pred, 0.0, None)
     return {name: METRICS[name](true, pred) for name in metrics}
+
+
+def row_losses(
+    y_true: ArrayLike, y_pred: ArrayLike, metric: str = PRIMARY_METRIC
+) -> np.ndarray:
+    """Loss of every row whose mean gives ``metric``.
+
+    Parameters
+    ----------
+    y_true, y_pred : array-like of float
+        As for :func:`regression_metrics`; predictions are clipped at zero.
+    metric : str, default "rmsle"
+        Name from :data:`ROW_LOSS_METRICS`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Squared errors for ``rmsle`` and ``rmse``, whose mean is the square
+        of the metric, and absolute errors for ``mae_log`` and ``mae``.
+
+    Raises
+    ------
+    ValueError
+        If ``metric`` is not a mean over rows or the inputs are invalid.
+    """
+    if metric not in ROW_LOSS_METRICS:
+        raise ValueError(f"metric must be one of {ROW_LOSS_METRICS}, got {metric!r}")
+    true, pred = _as_pair(y_true, y_pred)
+    true, pred = _as_sales_pair(true, np.clip(pred, 0.0, None))
+    if metric in LOG_METRICS:
+        true, pred = np.log1p(true), np.log1p(pred)
+    error = pred - true
+    return error**2 if metric.startswith("rms") else np.abs(error)

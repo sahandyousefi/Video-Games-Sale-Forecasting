@@ -47,6 +47,7 @@ def test_evaluate_on_synthetic_data(capsys: pytest.CaptureFixture[str]) -> None:
         assert name in out
     assert "rmsle_pooled" in out
     assert "paired Wilcoxon signed-rank tests of per-fold rmsle" in out
+    assert "90% model confidence set by rmsle (2000 resamples of" in out
 
 
 def test_evaluate_model_subset_and_custom_config(
@@ -57,6 +58,7 @@ def test_evaluate_model_subset_and_custom_config(
     out = capsys.readouterr().out
     assert "ridge" in out
     assert "group_median" not in out
+    assert "model confidence set" not in out
     folds = out.split("folds:")[1].split("cross-validation scores")[0]
     assert len(folds.strip().splitlines()) == 1 + 3
 
@@ -102,6 +104,8 @@ def test_evaluate_compares_combinations_with_their_components(
             row["val_start"] for row in models["ridge"]["per_fold"]
         ]
     assert "combination_stacked" in record["paired_tests"]["tests"]
+    assert set(record["model_set"]["table"]) == set(models)
+    assert record["model_set"]["metric"] == "rmsle"
     assert "stacked weights of combination_stacked by fold" in out
     assert "stacked weights of combination_mean" not in out
     weights = pd.DataFrame(record["combination_weights"])
@@ -740,6 +744,9 @@ def test_intervals_compare_mondrian_and_pooled_conformal(
     assert "mondrian" in table and "conformal" in table
     record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
     assert list(record["methods"]) == ["conformal", "mondrian"]
+    assert "90% model confidence set by interval_score_log" in table
+    assert set(record["model_set"]["table"]) == {"conformal", "mondrian"}
+    assert record["model_set"]["metric"] == "interval_score_log"
     generations = {
         row["platform_generation"] for row in record["coverage_by_generation"]
     }
@@ -747,6 +754,8 @@ def test_intervals_compare_mondrian_and_pooled_conformal(
     markdown = (reports / "interval_comparison.md").read_text("utf-8")
     assert "categories: platform_generation" in markdown
     assert "## Coverage by console generation" in markdown
+    assert "## Model confidence set" in markdown
+    assert "interval score on the log scale" in markdown
 
 
 def test_intervals_report_the_calibration_weights(

@@ -605,6 +605,30 @@ def test_invalid_challenger_section(raw: dict, error: type) -> None:
         config_from_dict({"challenger": raw})
 
 
+def test_model_set_section() -> None:
+    model_set = load_config().model_set
+    assert (model_set.alpha, model_set.n_resamples) == (0.1, 2000)
+    assert model_set.metric == "rmsle"
+    custom = config_from_dict({"model_set": {"alpha": 0.25, "metric": "mae"}})
+    assert (custom.model_set.alpha, custom.model_set.metric) == (0.25, "mae")
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"alpha": 0.0}, ValueError),
+        ({"alpha": True}, TypeError),
+        ({"n_resamples": 1}, ValueError),
+        ({"n_resamples": 10.0}, TypeError),
+        ({"metric": "r2_log"}, ValueError),
+        ({"level": 0.9}, ValueError),
+    ],
+)
+def test_invalid_model_set_section(raw: dict, error: type) -> None:
+    with pytest.raises(error, match="model_set"):
+        config_from_dict({"model_set": raw})
+
+
 def test_combination_section_defaults() -> None:
     combination = load_config().combination
     assert combination.components == ("ridge", "lightgbm", "catboost")

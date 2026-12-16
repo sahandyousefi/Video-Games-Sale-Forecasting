@@ -125,11 +125,17 @@ def pinball_loss(y_true: ArrayLike, y_quantile: ArrayLike, tau: float) -> float:
     return float(np.mean(residual * (tau - (residual < 0))))
 
 
-def _score(true: np.ndarray, low: np.ndarray, high: np.ndarray, alpha: float) -> float:
+def _row_scores(
+    true: np.ndarray, low: np.ndarray, high: np.ndarray, alpha: float
+) -> np.ndarray:
     penalty = (2.0 / alpha) * (
         (low - true) * (true < low) + (true - high) * (true > high)
     )
-    return float(np.mean(high - low + penalty))
+    return high - low + penalty
+
+
+def _score(true: np.ndarray, low: np.ndarray, high: np.ndarray, alpha: float) -> float:
+    return float(np.mean(_row_scores(true, low, high, alpha)))
 
 
 def coverage(y_true: ArrayLike, lower: ArrayLike, upper: ArrayLike) -> float:
@@ -159,6 +165,23 @@ def interval_score(
     """
     alpha = _check_level(alpha, "alpha")
     return _score(*_as_interval(y_true, lower, upper), alpha)
+
+
+def log_interval_scores(
+    y_true: ArrayLike, lower: ArrayLike, upper: ArrayLike, alpha: float
+) -> np.ndarray:
+    """Interval score of every row on the ``log1p`` scale.
+
+    Parameters are as for :func:`interval_score`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Scores whose mean is ``interval_score_log`` of :func:`interval_metrics`.
+    """
+    alpha = _check_level(alpha, "alpha")
+    true, low, high = (np.log1p(v) for v in _as_interval(y_true, lower, upper))
+    return _row_scores(true, low, high, alpha)
 
 
 def interval_metrics(

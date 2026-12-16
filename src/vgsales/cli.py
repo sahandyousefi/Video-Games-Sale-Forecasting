@@ -4,9 +4,12 @@
 cross-validation on the development years, all on the same folds. It is the
 model selection step and never reads the holdout. Configured models whose
 optional library is not installed are skipped with a note; models named with
-``--models`` must be available. With ``--smearing``, or with
-``target.retransform: smearing``, every model is scored with both the naive
-and the smeared retransformation of its forecasts, from the same fits.
+``--models`` must be available. Besides the paired tests of the fold scores it
+reports the model confidence set of the out-of-fold forecasts, the models that
+cannot be told apart from the best one (``model_set`` section). With
+``--smearing``, or with ``target.retransform: smearing``, every model is scored
+with both the naive and the smeared retransformation of its forecasts, from
+the same fits.
 
 ``vgsales train`` fits one model on all development years, scores it once on
 the holdout of the latest release years and saves the fitted estimator. Its
@@ -51,11 +54,12 @@ The GRU is skipped with a note when PyTorch is not installed.
 
 ``vgsales intervals`` compares the configured prediction interval methods
 on the same expanding-window folds, reports their coverage, width and
-interval score, and their coverage by release year, by genre, by console
-generation and by equal-size bins of the point forecast, with a test of
-equal coverage across these bins, the Kupiec and Christoffersen backtests of
-the out-of-fold misses in order of release month, and a reliability figure of
-up to three methods when matplotlib is installed. For weighted conformal
+interval score with the model confidence set of the methods by that score,
+and their coverage by release year, by genre, by console generation and by
+equal-size bins of the point forecast, with a test of equal coverage across
+these bins, the Kupiec and Christoffersen backtests of the out-of-fold misses
+in order of release month, and a reliability figure of up to three methods
+when matplotlib is installed. For weighted conformal
 intervals it also reports the effective calibration size and the share of
 unbounded rows of each fold. Over the last ``intervals.adaptive_years``
 development years it compares adaptive conformal intervals, whose level is
@@ -253,6 +257,12 @@ from vgsales.evaluation.interval_cv import (
 )
 from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
+from vgsales.evaluation.model_set import (
+    ModelConfidenceSet,
+    interval_losses,
+    model_confidence_set,
+    point_losses,
+)
 from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
 from vgsales.evaluation.murphy import MAX_FIGURE_FORECASTS, plot_murphy_diagrams
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
@@ -540,6 +550,30 @@ def _print_weights(weights: pd.DataFrame) -> None:
         print(weight_matrix(weights, name).to_string(float_format="{:.4f}".format))
 
 
+def _model_set(
+    losses: pd.DataFrame, X: pd.DataFrame, metric: str, config: Config
+) -> ModelConfidenceSet | None:
+    """Model confidence set of the columns of ``losses``, None for a single one."""
+    if losses.shape[1] < 2:
+        return None
+    settings = config.model_set
+    result = model_confidence_set(
+        losses,
+        X[GROUP_COLUMN].loc[losses.index],
+        alpha=settings.alpha,
+        n_resamples=settings.n_resamples,
+        seed=config.seed,
+        metric=metric,
+    )
+    print(
+        f"\n{1 - result.alpha:.0%} model confidence set by {metric} "
+        f"({result.n_resamples} resamples of {result.n_groups} title groups):"
+    )
+    columns = ["relative_loss", "statistic", "step", "p_value", "in_set"]
+    print(result.table.loc[:, columns].to_string(float_format="{:.4f}".format))
+    return result
+
+
 def _print_retransformation(results: Mapping[str, Any]) -> None:
     columns = ["rmsle_pooled", "rmse_pooled", "mean_error", "total_ratio"]
     columns.append("smearing_factor_mean")
@@ -588,6 +622,10 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
             )
             columns = ["n_better", "n_folds", "median_diff", "p_value", "p_holm"]
             print(paired.loc[:, columns].to_string(float_format="{:.4f}".format))
+        metric = config.model_set.metric
+        model_set = _model_set(point_losses(results, metric), X, metric, config)
+        if model_set is not None:
+            tracker.log_text(model_set.table.to_csv(), "model_set.csv")
         if not weights.empty:
             _print_weights(weights)
             tracker.log_text(weights.to_csv(index=False), "combination_weights.csv")
@@ -600,7 +638,7 @@ def _evaluate(args: argparse.Namespace, config: Config) -> int:
                 metadata["tuned_params"] = tuned
             if run_id is not None:
                 metadata["mlflow_run_id"] = run_id
-            paths = write_cv_report(results, directory, metadata, weights)
+            paths = write_cv_report(results, directory, metadata, weights, model_set)
             _log_reports(tracker, paths)
             print("\nwrote " + ", ".join(str(path) for path in paths))
     _print_run(run_id, config)
@@ -1284,6 +1322,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
         "(sales in millions of units):"
     )
     print(table.to_string(float_format="{:.4f}".format))
+    model_set = _model_set(interval_losses(results), X, "interval_score_log", config)
     by_year = coverage_table(results, X[RELEASE_YEAR])
     by_genre = coverage_table(results, X["genre"])
     by_generation = coverage_table(results, platform_generation(X["console"]))
@@ -1338,6 +1377,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
             adaptive,
             by_forecast,
             backtests,
+            model_set,
         )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))

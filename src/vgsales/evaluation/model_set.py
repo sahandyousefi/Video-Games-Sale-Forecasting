@@ -45,8 +45,10 @@ its removal, 1 for the last one. Model :math:`m` belongs to the set at level
 :math:`1 - \alpha` if and only if :math:`\hat p_m \ge \alpha`, so one run gives
 the set at every level.
 
-The mean losses are the pooled scores of the models, the mean squared log
-error for RMSLE, so the order of the models is that of the pooled metric.
+The losses are the squared or absolute errors of the out-of-fold forecasts
+(:func:`point_losses`), whose mean is the pooled metric or its square, or the
+interval scores of the out-of-fold intervals (:func:`interval_losses`). The
+order of the models is therefore that of the pooled metric.
 
 The bootstrap describes the sampling of titles given the fitted fold models
 and the release years of the folds. It leaves out the variation of the fits
@@ -66,13 +68,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
 
 from vgsales.evaluation.bootstrap import group_codes
+from vgsales.evaluation.cv import CVResult, check_same_folds
+from vgsales.evaluation.intervals import log_interval_scores
+from vgsales.evaluation.metrics import PRIMARY_METRIC, row_losses
+
+if TYPE_CHECKING:
+    from vgsales.evaluation.interval_cv import IntervalCVResult
 
 MODEL_SET_COLUMNS: Final = (
     "mean_loss",
@@ -104,6 +112,8 @@ class ModelConfidenceSet:
         One minus the confidence level of the set.
     n_rows, n_groups, n_resamples : int
         Out-of-fold rows, title groups and bootstrap replicates.
+    metric : str
+        Name of the metric the losses belong to.
     """
 
     table: pd.DataFrame
@@ -111,6 +121,7 @@ class ModelConfidenceSet:
     n_rows: int
     n_groups: int
     n_resamples: int
+    metric: str = "loss"
 
     @property
     def members(self) -> tuple[str, ...]:
@@ -177,6 +188,7 @@ def model_confidence_set(
     alpha: float = 0.1,
     n_resamples: int = 2000,
     seed: int | None = 0,
+    metric: str = "loss",
 ) -> ModelConfidenceSet:
     """Model confidence set from the losses of several models on the same rows.
 
@@ -192,6 +204,8 @@ def model_confidence_set(
         Number of bootstrap replicates.
     seed : int or None, default 0
         Seed of the resampling.
+    metric : str, default "loss"
+        Name of the metric the losses belong to, kept in the result.
 
     Returns
     -------
@@ -246,4 +260,60 @@ def model_confidence_set(
         n_rows=len(frame),
         n_groups=n_groups,
         n_resamples=int(n_resamples),
+        metric=metric,
     )
+
+
+def point_losses(
+    results: Mapping[str, CVResult], metric: str = PRIMARY_METRIC
+) -> pd.DataFrame:
+    """Out-of-fold losses of several models on the same rows.
+
+    Parameters
+    ----------
+    results : mapping of str to CVResult
+        Cross-validation results computed on the same folds.
+    metric : str, default "rmsle"
+        Name from :data:`vgsales.evaluation.metrics.ROW_LOSS_METRICS`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One column per model, indexed by the labels of the validation rows.
+    """
+    check_same_folds(results)
+    return pd.DataFrame(
+        {
+            name: pd.Series(
+                row_losses(
+                    result.predictions["y_true"], result.predictions["y_pred"], metric
+                ),
+                index=result.predictions.index,
+            )
+            for name, result in results.items()
+        }
+    )
+
+
+def interval_losses(results: Mapping[str, IntervalCVResult]) -> pd.DataFrame:
+    """Out-of-fold interval scores of several methods on the ``log1p`` scale.
+
+    Parameters
+    ----------
+    results : mapping of str to IntervalCVResult
+        Interval results computed on the same folds at the same level.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One column per method, indexed by the labels of the validation rows.
+    """
+    check_same_folds(results)
+    columns = {}
+    for name, result in results.items():
+        rows = result.predictions
+        scores = log_interval_scores(
+            rows["y_true"], rows["lower"], rows["upper"], result.alpha
+        )
+        columns[name] = pd.Series(scores, index=rows.index)
+    return pd.DataFrame(columns)

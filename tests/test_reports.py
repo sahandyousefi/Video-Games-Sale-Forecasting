@@ -29,6 +29,7 @@ from vgsales.evaluation.bootstrap import paired_bootstrap
 from vgsales.evaluation.coverage import coverage_by_forecast, coverage_table
 from vgsales.evaluation.cv import CVResult, compare_models, cross_validate
 from vgsales.evaluation.interval_cv import compare_intervals, pit_table
+from vgsales.evaluation.model_set import model_confidence_set, point_losses
 from vgsales.evaluation.reports import (
     CV_JSON,
     CV_MARKDOWN,
@@ -195,6 +196,28 @@ def test_cv_report_with_smearing_adds_a_retransformation_section(
     assert set(record["retransformation"]) == {"ridge", "ridge+smearing"}
     assert record["retransformation"]["ridge"]["smearing_factor_mean"] == 1.0
     assert "## Retransformation" not in cv_markdown(setup[0], metadata)
+
+
+def test_cv_report_with_a_model_confidence_set(
+    setup: tuple[dict[str, CVResult], dict],
+) -> None:
+    results, metadata = setup
+    losses = point_losses(results)
+    model_set = model_confidence_set(
+        losses, np.arange(len(losses)), n_resamples=200, metric="rmsle"
+    )
+    text = cv_markdown(results, metadata, model_set=model_set)
+    section = text.split("## Model confidence set")[1]
+    assert f"90% set: {', '.join(model_set.members)}." in section
+    assert "squared log error" in section
+    pooled = results["ridge"].summary().loc["pooled", "rmsle"]
+    row = next(line for line in section.splitlines() if line.startswith("| ridge"))
+    assert row.startswith(f"| ridge | {pooled:.4f} |")
+    record = cv_record(results, metadata, model_set=model_set)["model_set"]
+    assert record["members"] == list(model_set.members)
+    assert set(record["table"]) == {"dummy", "ridge"}
+    json.dumps(record, allow_nan=False)
+    assert "Model confidence set" not in cv_markdown(results, metadata)
 
 
 def test_real_source_has_no_synthetic_note(

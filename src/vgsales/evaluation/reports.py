@@ -97,6 +97,7 @@ from vgsales.evaluation.interval_cv import (
     weighted_grid_table,
 )
 from vgsales.evaluation.metrics import GREATER_IS_BETTER, PRIMARY_METRIC
+from vgsales.evaluation.model_set import ModelConfidenceSet
 from vgsales.evaluation.monotonicity import (
     UNCONSTRAINED,
     MonotoneComparison,
@@ -160,6 +161,7 @@ _LABELS = {
     "r2": "R^2",
     "mase": "MASE",
     "skill": "Skill",
+    "interval_score_log": "Interval score log",
 }
 
 
@@ -390,10 +392,76 @@ def _paired_section(table: pd.DataFrame) -> list[str]:
     return ["## Paired comparison", text, markdown_table(out)]
 
 
+_LOSS_NAMES: Final = {
+    "rmsle": "squared log error",
+    "mae_log": "absolute log error",
+    "rmse": "squared error",
+    "mae": "absolute error",
+    "interval_score_log": "interval score on the log scale",
+}
+
+
+def _model_set_section(result: ModelConfidenceSet, subject: str) -> list[str]:
+    """Section on a model confidence set; ``subject`` names what is compared."""
+    table = result.table
+    squared = result.metric in ("rmsle", "rmse")
+    label = _LABELS.get(result.metric, result.metric)
+    pooled = np.sqrt(table["mean_loss"]) if squared else table["mean_loss"]
+    last = table["step"] == len(table)
+    out = pd.DataFrame(index=table.index.rename(subject.removesuffix("s")))
+    out[f"{label} pooled"] = pooled
+    out["step"] = [
+        "last" if is_last else str(step)
+        for step, is_last in zip(table["step"], last, strict=True)
+    ]
+    out["t"] = table["statistic"]
+    out["p (step)"] = table["step_p_value"]
+    out["p (set)"] = table["p_value"]
+    out["in set"] = ["yes" if member else "no" for member in table["in_set"]]
+    level = f"{1.0 - result.alpha:.0%}"
+    loss = _LOSS_NAMES.get(result.metric, result.metric)
+    text = (
+        f"The model confidence set (Hansen et al., 2011) holds the {subject} "
+        "that the data do not separate from the best one: it contains the best "
+        f"with {level} confidence. The loss of a release is the {loss}. "
+        "Each step tests whether the remaining entries have equal expected "
+        "loss and removes the one with the largest standardized mean loss "
+        "relative to their average (t). The steps run to the last entry; p "
+        "(step) is the p-value of the test at which an entry is removed and p "
+        "(set) the largest p-value up to that step, so an entry belongs to the "
+        f"set when p (set) is at least {result.alpha:g}. The p-values come "
+        f"from {result.n_resamples} bootstrap replicates of the "
+        f"{result.n_groups} title groups of the {result.n_rows} out-of-fold "
+        "rows. They describe the sampling of titles within the validation "
+        "years, not changes of the ranking from year to year."
+    )
+    return [
+        "## Model confidence set",
+        text,
+        f"{level} set: {', '.join(result.members)}.",
+        markdown_table(out),
+    ]
+
+
+def model_set_record(result: ModelConfidenceSet) -> dict[str, Any]:
+    """Collect a model confidence set in a JSON-ready dict."""
+    record = {
+        "metric": result.metric,
+        "alpha": result.alpha,
+        "n_rows": result.n_rows,
+        "n_groups": result.n_groups,
+        "n_resamples": result.n_resamples,
+        "members": list(result.members),
+        "table": result.table.to_dict(orient="index"),
+    }
+    return to_jsonable(record)
+
+
 def cv_markdown(
     results: Mapping[str, CVResult],
     metadata: Mapping[str, Any] | None = None,
     weights: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> str:
     """Render the cross-validation comparison as a markdown document.
 
@@ -407,6 +475,8 @@ def cv_markdown(
     weights : pandas.DataFrame, optional
         Weights of the stacked combinations by fold, from
         :meth:`vgsales.evaluation.combination.WeightRecorder.table`.
+    model_set : ModelConfidenceSet, optional
+        Model confidence set of the pooled out-of-fold forecasts.
 
     Returns
     -------
@@ -435,6 +505,8 @@ def cv_markdown(
     paired = paired_tests(results)
     if paired is not None:
         sections += _paired_section(paired)
+    if model_set is not None:
+        sections += _model_set_section(model_set, "models")
     if has_smearing(results):
         sections += _retransformation_section(results)
     if weights is not None and not weights.empty:
@@ -482,11 +554,12 @@ def cv_record(
     results: Mapping[str, CVResult],
     metadata: Mapping[str, Any] | None = None,
     weights: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, per-fold scores and aggregates in a JSON-ready dict.
 
-    ``weights`` is as for :func:`cv_markdown` and is stored by row under
-    ``combination_weights``.
+    ``weights`` and ``model_set`` are as for :func:`cv_markdown` and are
+    stored under ``combination_weights``, by row, and ``model_set``.
     """
     models = {
         name: {
@@ -503,6 +576,8 @@ def cv_record(
             "test": "wilcoxon_signed_rank",
             "tests": paired.to_dict(orient="index"),
         }
+    if model_set is not None:
+        record["model_set"] = model_set_record(model_set)
     if has_smearing(results):
         record["retransformation"] = retransformation_table(results).to_dict(
             orient="index"
@@ -527,10 +602,11 @@ def write_cv_report(
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
     weights: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> tuple[Path, Path]:
     """Write ``cv_metrics.json`` and ``cv_comparison.md`` to ``directory``.
 
-    ``weights`` is as for :func:`cv_markdown`.
+    ``weights`` and ``model_set`` are as for :func:`cv_markdown`.
 
     Returns
     -------
@@ -539,9 +615,10 @@ def write_cv_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    record = cv_record(results, metadata, weights)
+    record = cv_record(results, metadata, weights, model_set)
     json_path = _write(directory / CV_JSON, _dump(record))
-    md_path = _write(directory / CV_MARKDOWN, cv_markdown(results, metadata, weights))
+    markdown = cv_markdown(results, metadata, weights, model_set)
+    md_path = _write(directory / CV_MARKDOWN, markdown)
     return json_path, md_path
 
 
@@ -2152,6 +2229,7 @@ def interval_markdown(
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
     backtests: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> str:
     """Render the interval comparison as a markdown document.
 
@@ -2176,6 +2254,8 @@ def interval_markdown(
     backtests : pandas.DataFrame, optional
         Backtests of the pooled out-of-fold misses from
         :func:`vgsales.evaluation.backtest.backtest_table`.
+    model_set : ModelConfidenceSet, optional
+        Model confidence set of the methods by their interval scores.
 
     Returns
     -------
@@ -2214,6 +2294,7 @@ def interval_markdown(
         "point prediction of each method. Methods are sorted by pooled "
         "interval score on the log scale.",
         markdown_table(_interval_score_table(results)),
+        *([] if model_set is None else _model_set_section(model_set, "methods")),
         "## Probabilistic calibration",
         "Probability integral transform (PIT) of the pooled out-of-fold rows. "
         "The three quantiles of a row divide the levels into four bins, and "
@@ -2458,6 +2539,7 @@ def interval_record(
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
     backtests: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> dict[str, Any]:
     """Collect metadata, interval scores and coverage tables in a JSON-ready dict."""
     methods = {
@@ -2506,6 +2588,8 @@ def interval_record(
         }
     if backtests is not None:
         record["backtests"] = backtests.reset_index().to_dict(orient="records")
+    if model_set is not None:
+        record["model_set"] = model_set_record(model_set)
     if adaptive:
         record["adaptive"] = adaptive_record(adaptive)
     return to_jsonable(record)
@@ -2521,14 +2605,16 @@ def write_interval_report(
     adaptive: Mapping[str, AdaptiveConformalResult] | None = None,
     by_forecast: pd.DataFrame | None = None,
     backtests: pd.DataFrame | None = None,
+    model_set: ModelConfidenceSet | None = None,
 ) -> tuple[Path, Path]:
     """Write ``interval_metrics.json`` and ``interval_comparison.md``.
 
     ``by_generation`` adds the coverage by console generation to both files,
     ``adaptive`` the year-by-year adaptive conformal results,
     ``by_forecast`` the coverage by bins of the point forecast with the test
-    of equal coverage across bins and ``backtests`` the Kupiec and
-    Christoffersen tests of the pooled out-of-fold misses.
+    of equal coverage across bins, ``backtests`` the Kupiec and
+    Christoffersen tests of the pooled out-of-fold misses and ``model_set``
+    the model confidence set of the methods.
 
     Returns
     -------
@@ -2537,7 +2623,7 @@ def write_interval_report(
     """
     metadata = {"created": _now(), **(metadata or {})}
     directory = Path(directory)
-    extras = (by_generation, adaptive, by_forecast, backtests)
+    extras = (by_generation, adaptive, by_forecast, backtests, model_set)
     record = interval_record(results, by_year, by_genre, metadata, *extras)
     json_path = _write(directory / INTERVALS_JSON, _dump(record))
     markdown = interval_markdown(results, by_year, by_genre, metadata, *extras)

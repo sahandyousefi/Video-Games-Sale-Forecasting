@@ -3,8 +3,19 @@ from itertools import pairwise
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.dummy import DummyRegressor
 
-from vgsales.evaluation.model_set import MODEL_SET_COLUMNS, model_confidence_set
+from vgsales.data.splits import ExpandingWindowSplit
+from vgsales.evaluation.cv import compare_models
+from vgsales.evaluation.interval_cv import compare_intervals
+from vgsales.evaluation.metrics import ROW_LOSS_METRICS, row_losses
+from vgsales.evaluation.model_set import (
+    MODEL_SET_COLUMNS,
+    interval_losses,
+    model_confidence_set,
+    point_losses,
+)
+from vgsales.models.conformal import SplitConformalRegressor
 
 
 def losses(means: dict[str, float], n: int, seed: int) -> pd.DataFrame:
@@ -110,3 +121,50 @@ def test_the_set_keeps_equally_good_models_at_its_level() -> None:
 def test_invalid_inputs_are_rejected(frame, groups, options, message) -> None:
     with pytest.raises(ValueError, match=message):
         model_confidence_set(frame, groups, **options)
+
+
+@pytest.fixture(scope="module")
+def panel() -> tuple[pd.DataFrame, np.ndarray, ExpandingWindowSplit]:
+    rng = np.random.default_rng(0)
+    years = np.repeat(np.arange(2005, 2017), 30)
+    X = pd.DataFrame({"release_year": years}, index=np.arange(years.size) + 1000)
+    y = np.expm1(rng.gamma(2.0, 0.2, years.size))
+    return X, y, ExpandingWindowSplit(n_splits=3, min_train_years=5)
+
+
+def test_point_losses_average_to_the_pooled_metrics(panel) -> None:
+    X, y, cv = panel
+    results = compare_models(
+        {"mean": DummyRegressor(), "median": DummyRegressor(strategy="median")},
+        X,
+        y,
+        cv,
+    )
+    for metric in ROW_LOSS_METRICS:
+        frame = point_losses(results, metric)
+        assert list(frame.index) == list(results["mean"].predictions.index)
+        power = 2 if metric in ("rmsle", "rmse") else 1
+        for name, result in results.items():
+            pooled = result.summary().loc["pooled", metric]
+            assert frame[name].mean() == pytest.approx(pooled**power)
+
+
+def test_interval_losses_average_to_the_pooled_score(panel) -> None:
+    X, y, cv = panel
+    models = {
+        name: SplitConformalRegressor(DummyRegressor(strategy=name), alpha=0.1)
+        for name in ("mean", "median")
+    }
+    results = compare_intervals(models, X, y, cv, alpha=0.1)
+    frame = interval_losses(results)
+    for name, result in results.items():
+        assert frame[name].mean() == pytest.approx(
+            result.pooled()["interval_score_log"]
+        )
+
+
+def test_row_losses_reject_metrics_that_are_not_means() -> None:
+    with pytest.raises(ValueError, match="r2_log"):
+        row_losses([1.0, 2.0], [1.0, 2.0], "r2_log")
+    # Negative predictions are raised to zero, as for the metrics.
+    assert row_losses([0.0], [-1.0], "mae")[0] == 0.0
