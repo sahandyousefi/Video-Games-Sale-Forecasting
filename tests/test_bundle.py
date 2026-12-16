@@ -554,6 +554,7 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     backtests = out.split("holdout backtests of the interval misses:")[1]
     assert "lr_uc" in backtests
     assert "uncensored" in backtests.split("\n\n")[0]
+    assert "bounds on the holdout miss rate" in out
 
     path = tmp_path / "models" / "ridge_bundle.joblib"
     bundle = ModelBundle.load(path)
@@ -596,6 +597,16 @@ def test_bundle_command_saves_the_bundle_and_reports_holdout_coverage(
     assert tests["uncensored"]["n"] == int(uncensored.sum())
     assert "## Backtests of interval misses" in markdown
     assert "| Rows | Releases | Misses |" in markdown
+
+    bounds = {row["release_year"]: row for row in record["miss_bounds"]}
+    assert list(bounds) == ["all", *years]
+    censored = dataset.censored[dataset.test_idx]
+    above = (y_test > predicted["upper"]).to_numpy()
+    assert bounds["all"]["n_censored"] == int(censored.sum()) > 0
+    assert bounds["all"]["open"] == int((censored & ~above).sum())
+    assert bounds["all"]["recorded"] == pytest.approx(1 - covered.mean())
+    assert bounds["all"]["settled"] >= tests["uncensored"]["misses"]
+    assert "## Miss rate under right-censoring" in markdown
 
 
 def test_bundle_command_with_explicit_model_and_output(

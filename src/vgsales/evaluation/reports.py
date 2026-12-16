@@ -3968,12 +3968,56 @@ def _bundle_backtest_section(backtests: pd.DataFrame, alpha: float) -> list[str]
     ]
 
 
+def _miss_bounds_section(bounds: pd.DataFrame, alpha: float) -> list[str]:
+    """Section on the miss rate when recent sales are still accumulating."""
+    out = pd.DataFrame(index=bounds.index.rename("Release year"))
+    for column, label in (
+        ("n", "Releases"),
+        ("n_censored", "Censored"),
+        ("settled", "Settled misses"),
+        ("open", "Open"),
+        ("recorded", "Miss rate as recorded"),
+    ):
+        out[label] = bounds[column]
+    for name, label in (
+        ("miss", "Miss rate bounds"),
+        ("below", "Below"),
+        ("above", "Above"),
+        ("limit", "95% limits"),
+    ):
+        out[label] = [
+            f"{low:.3f} to {high:.3f}"
+            for low, high in zip(
+                bounds[f"{name}_low"], bounds[f"{name}_high"], strict=True
+            )
+        ]
+    out[f"p (rate at most {alpha:g})"] = bounds["p_value"].map(_format_p)
+    return [
+        "## Miss rate under right-censoring",
+        "The recorded sales of a release inside the censoring window are a lower "
+        "bound of its lifetime sales. Recorded sales above the interval settle a "
+        "miss; every other censored release is open, since later sales can move "
+        "it into the interval or past it. The miss rate is therefore only known "
+        "to lie between the share of settled misses and that share plus the "
+        "share of open releases (Manski, 2003), and the shares below and above "
+        "the interval have bounds of their own. The rate as recorded, which the "
+        "coverage above uses, lies within the bounds. The limits add sampling "
+        "error by the exact method of Clopper and Pearson (1934). The p-value "
+        f"tests a miss rate of at most {alpha:g} with the settled misses, so a "
+        "small value is evidence of undercoverage whatever the open releases "
+        "turn out to sell, while a large one is not evidence of calibration. "
+        "Releases are treated as independent.",
+        markdown_table(out),
+    ]
+
+
 def bundle_markdown(
     summary: Mapping[str, Any],
     scores: Mapping[str, Mapping[str, float]],
     by_year: pd.DataFrame,
     metadata: Mapping[str, Any] | None = None,
     backtests: pd.DataFrame | None = None,
+    bounds: pd.DataFrame | None = None,
 ) -> str:
     """Render the calibration and holdout scores of a bundle as markdown.
 
@@ -3992,6 +4036,9 @@ def bundle_markdown(
     backtests : pandas.DataFrame, optional
         Backtests of the holdout misses indexed by row subset, with the
         fields of :class:`vgsales.evaluation.backtest.IntervalBacktest`.
+    bounds : pandas.DataFrame, optional
+        Bounds on the holdout miss rate of all rows and by release year from
+        :func:`vgsales.evaluation.censoring.miss_bounds_table`.
 
     Returns
     -------
@@ -4028,6 +4075,8 @@ def bundle_markdown(
         "nominal level measure the drift between them.",
         markdown_table(_labelled(years, _YEAR_COLUMNS)),
     ]
+    if bounds is not None:
+        sections += _miss_bounds_section(bounds, summary["alpha"])
     if backtests is not None:
         sections += _bundle_backtest_section(backtests, summary["alpha"])
     return "\n\n".join(sections) + "\n"
@@ -4040,11 +4089,13 @@ def write_bundle_report(
     directory: str | Path,
     metadata: Mapping[str, Any] | None = None,
     backtests: pd.DataFrame | None = None,
+    bounds: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
     """Write ``bundle_<model>.json`` and ``bundle_<model>.md`` to ``directory``.
 
     ``backtests`` adds the Kupiec and Christoffersen tests of the holdout
-    misses to both files.
+    misses to both files, and ``bounds`` the bounds on the miss rate under
+    right-censoring.
 
     Returns
     -------
@@ -4061,10 +4112,12 @@ def write_bundle_report(
     }
     if backtests is not None:
         content["backtests"] = backtests.reset_index().to_dict("records")
+    if bounds is not None:
+        content["miss_bounds"] = bounds.reset_index().to_dict("records")
     record = to_jsonable(content)
     name = summary["model"]
     json_path = _write(directory / f"bundle_{name}.json", _dump(record))
-    markdown = bundle_markdown(summary, scores, by_year, metadata, backtests)
+    markdown = bundle_markdown(summary, scores, by_year, metadata, backtests, bounds)
     md_path = _write(directory / f"bundle_{name}.md", markdown)
     return json_path, md_path
 

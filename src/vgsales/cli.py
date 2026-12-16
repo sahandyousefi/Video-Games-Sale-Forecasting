@@ -36,8 +36,10 @@ fitted on the earlier development years, with split conformal, Mondrian or
 normalized conformal intervals (``intervals.bundle_method``, or
 ``--interval-method``) calibrated on the latest
 ``intervals.calibration_years``. It scores the bundle once on the holdout,
-with the coverage of its intervals by release year and the backtests of its
-misses in order of release month, and saves it for the prediction service.
+with the coverage of its intervals by release year, the bounds on their miss
+rate that hold whatever the right-censored releases go on to sell, and the
+backtests of the misses in order of release month, and saves it for the
+prediction service.
 ``vgsales bundle --update-level`` fits nothing: it loads a saved bundle
 (``--bundle``), takes the uncensored releases of the release years after its
 fitting years and its latest update, applies the adaptive conformal update
@@ -224,6 +226,7 @@ from vgsales.evaluation.backtest import (
     release_order,
 )
 from vgsales.evaluation.bootstrap import BootstrapComparison, paired_bootstrap
+from vgsales.evaluation.censoring import miss_bounds_table
 from vgsales.evaluation.combination import WeightRecorder, weight_matrix
 from vgsales.evaluation.coverage import (
     FORECAST_BIN,
@@ -836,6 +839,16 @@ def _print_backtests(table: pd.DataFrame, heading: str) -> None:
     print(columns.to_string(float_format="{:.3f}".format))
 
 
+def _print_miss_bounds(table: pd.DataFrame, alpha: float) -> None:
+    print(
+        "\nbounds on the holdout miss rate, recorded sales of censored releases "
+        f"as lower bounds (nominal {alpha:g}):"
+    )
+    columns = ["n", "n_censored", "settled", "open", "recorded"]
+    columns += ["miss_low", "miss_high", "limit_low", "limit_high", "p_value"]
+    print(table.loc[:, columns].to_string(float_format="{:.3f}".format))
+
+
 def _print_bundle(bundle: ModelBundle) -> None:
     first_year = bundle.features.release_years[0]
     cal_start, cal_end = bundle.calibration_years
@@ -984,6 +997,10 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
         print("\nholdout coverage by release year (Wilson 95% interval):")
         columns = ["n", "coverage", "coverage_low", "coverage_high"]
         print(by_year.loc[:, columns].to_string(float_format="{:.3f}".format))
+        bounds = miss_bounds_table(
+            intervals, censored, X_test[RELEASE_YEAR], bundle.alpha
+        )
+        _print_miss_bounds(bounds, bundle.alpha)
         backtests = _bundle_backtests(
             X_test, y_test, predictions, censored, bundle.alpha, config.seed
         )
@@ -999,7 +1016,7 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
                 metadata["mlflow_run_id"] = run_id
             summary = bundle.summary()
             paths = write_bundle_report(
-                summary, scores, by_year, directory, metadata, backtests
+                summary, scores, by_year, directory, metadata, backtests, bounds
             )
             _log_reports(tracker, paths)
             print("wrote " + ", ".join(str(path) for path in paths))

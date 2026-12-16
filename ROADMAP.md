@@ -238,7 +238,6 @@ outcomes later (finding F7). Probabilities of very large volumes rest on an
 assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
-- [ ] 20.2b Report the bounds on all holdout rows, by release year, in `vgsales bundle`, next to the coverage of the uncensored rows.
 - [ ] 20.3a Add an optional forecast log to the service: one JSON line per forecast with a request identifier, the time, the request, the forecast with its interval and working level, and the fingerprints of the bundle.
 - [ ] 20.3b Add a `vgsales reconcile` command that joins a forecast log with a later extract and reports the errors, the coverage and the backtests of the served forecasts.
 - [ ] 20.4a Add a generalized Pareto tail (Pickands, 1975; McNeil and Frey, 2000) fitted to the calibration scores of the conformal predictive distribution above a high threshold, with profile likelihood intervals of the shape parameter.
@@ -246,6 +245,7 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [ ] 20.5 Pin the library versions of the service image with a constraints file that the container job of the CI installs and checks.
 - [ ] 20.6 Add `notebooks/07_model_risk.ipynb`, a walkthrough of the model confidence set, the coverage bounds, the forecast log and the tail model on synthetic data.
 - [ ] 20.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+- [ ] 20.8 Set the penalty of the classifier of the weighted conformal method without the `C` argument of `LogisticRegression`, which scikit-learn 1.10 deprecates and 1.14 removes, on all supported versions.
 
 ## Completed
 
@@ -402,3 +402,4 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [x] 2026-12-16: 20.1a Add the model confidence set (Hansen et al., 2011): the set of models that contains the best one with a given probability, obtained by sequential elimination with the $T_{\max}$ statistic on the out-of-fold losses of every model, with a bootstrap that resamples title groups.
 - [x] 2026-12-16: 20.1b Add a `model_set` configuration section, and report the model confidence set of the models in `vgsales evaluate` and of the interval methods by their interval score in `vgsales intervals`.
 - [x] 2026-12-16: 20.2a Add bounds on the interval miss rate under right-censoring (Manski, 2003): recorded sales above the upper bound settle a miss, while recorded sales below it leave the outcome open, so the miss rate of a set of releases is partially identified.
+- [x] 2026-12-16: 20.2b Report the bounds on all holdout rows, by release year, in `vgsales bundle`, next to the coverage of the uncensored rows.
