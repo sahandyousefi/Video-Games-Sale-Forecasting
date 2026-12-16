@@ -224,6 +224,32 @@ the terms that model risk guidance uses for models that inform decisions.
 This phase addresses these gaps.
 
 
+## Phase 20: Model confidence sets, outcome tracking and extreme tails
+
+`docs/model_validation.md` lists open findings, and this phase addresses
+those that the package can resolve. Models are compared with the best one by
+signed-rank tests over five folds, whose smallest p-value is 0.0625, so the
+tests cannot separate the models, although the folds hold hundreds of
+releases. The holdout coverage of recent releases treats their recorded sales
+as final, although they are a lower bound of the lifetime sales (finding F4);
+a lower bound settles some of the misses and leaves the others open. The
+service keeps no record of its forecasts, so they cannot be compared with
+outcomes later (finding F7). Probabilities of very large volumes rest on an
+assumed exponential tail. Library versions are recorded but not pinned
+(finding F9).
+
+- [ ] 20.1a Add the model confidence set (Hansen et al., 2011): the set of models that contains the best one with a given probability, obtained by sequential elimination with the $T_{\max}$ statistic on the out-of-fold losses of every model, with a bootstrap that resamples title groups.
+- [ ] 20.1b Add a `model_set` configuration section, and report the model confidence set of the models in `vgsales evaluate` and of the interval methods by their interval score in `vgsales intervals`.
+- [ ] 20.2a Add bounds on the interval miss rate under right-censoring (Manski, 2003): recorded sales above the upper bound settle a miss, while recorded sales below it leave the outcome open, so the miss rate of a set of releases is partially identified.
+- [ ] 20.2b Report the bounds on all holdout rows, by release year, in `vgsales bundle`, next to the coverage of the uncensored rows.
+- [ ] 20.3a Add an optional forecast log to the service: one JSON line per forecast with a request identifier, the time, the request, the forecast with its interval and working level, and the fingerprints of the bundle.
+- [ ] 20.3b Add a `vgsales reconcile` command that joins a forecast log with a later extract and reports the errors, the coverage and the backtests of the served forecasts.
+- [ ] 20.4a Add a generalized Pareto tail (Pickands, 1975; McNeil and Frey, 2000) fitted to the calibration scores of the conformal predictive distribution above a high threshold, with profile likelihood intervals of the shape parameter.
+- [ ] 20.4b Use the fitted tail for the exceedance probabilities of `vgsales events` beyond the outermost scores, and compare it with the exponential tail on the folds.
+- [ ] 20.5 Pin the library versions of the service image with a constraints file that the container job of the CI installs and checks.
+- [ ] 20.6 Add `notebooks/07_model_risk.ipynb`, a walkthrough of the model confidence set, the coverage bounds, the forecast log and the tail model on synthetic data.
+- [ ] 20.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
