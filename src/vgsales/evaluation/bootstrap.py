@@ -159,7 +159,15 @@ def _check_settings(metrics: Sequence[str], n_resamples: int, level: float) -> N
         raise ValueError(f"level must lie in (0, 1), got {level}")
 
 
-def _group_codes(groups: ArrayLike, n_rows: int) -> tuple[np.ndarray, int]:
+def group_codes(groups: ArrayLike, n_rows: int) -> tuple[np.ndarray, int]:
+    """Integer code of the group of every row, and the number of groups.
+
+    Raises
+    ------
+    ValueError
+        If ``groups`` is not aligned with the rows, has missing labels or
+        holds fewer than two groups.
+    """
     labels = pd.Series(np.asarray(groups, dtype=object).ravel())
     if len(labels) != n_rows:
         raise ValueError(
@@ -272,7 +280,7 @@ def paired_bootstrap(
     true = np.asarray(y_true, dtype=np.float64).ravel()
     a = np.asarray(champion, dtype=np.float64).ravel()
     b = np.asarray(challenger, dtype=np.float64).ravel()
-    codes, n_groups = _group_codes(groups, true.size)
+    codes, n_groups = group_codes(groups, true.size)
 
     rng = np.random.default_rng(seed)
     index = np.arange(true.size)
