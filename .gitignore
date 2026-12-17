@@ -20,6 +20,7 @@ data/raw/
 data/interim/
 data/processed/
 /models/
+/logs/
 mlruns/
 mlartifacts/
 mlflow.db

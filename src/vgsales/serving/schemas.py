@@ -117,7 +117,7 @@ class ErrorDetail(BaseModel):
 
 
 class ErrorResponse(BaseModel):
-    """Body of a 422 response."""
+    """Body of a 422 or 503 response."""
 
     detail: list[ErrorDetail]
 
@@ -157,7 +157,8 @@ class HealthResponse(BaseModel):
     of the extract and of the configuration the bundle was built from, and
     ``environment`` holds the Python and library versions of its fit with
     their digest ``environment_fingerprint``; all are null for bundles that
-    do not record them.
+    do not record them. ``forecasts_logged`` is true when the service records
+    its forecasts in a forecast log.
     """
 
     status: Literal["ok"] = "ok"
@@ -176,3 +177,4 @@ class HealthResponse(BaseModel):
     config_fingerprint: str | None = None
     environment_fingerprint: str | None = None
     environment: dict[str, Any] | None = None
+    forecasts_logged: bool = False

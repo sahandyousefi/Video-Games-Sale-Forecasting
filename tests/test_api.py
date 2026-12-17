@@ -1,4 +1,5 @@
 import dataclasses
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,15 @@ from vgsales import __version__
 from vgsales.config import config_from_dict
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
-from vgsales.serving.api import BUNDLE_VARIABLE, app_from_env, create_app
+from vgsales.serving.api import (
+    BUNDLE_VARIABLE,
+    LOG_VARIABLE,
+    REQUEST_ID_HEADER,
+    app_from_env,
+    create_app,
+)
 from vgsales.serving.bundle import InvalidRequest, ModelBundle, fit_bundle
+from vgsales.serving.forecast_log import ForecastLog
 
 
 @pytest.fixture(scope="module")
@@ -370,3 +378,83 @@ def test_serve_command_runs_uvicorn(
 
     assert cli.main(["serve", "--bundle", str(tmp_path / "none.joblib")]) == 1
     assert "model bundle not found" in capsys.readouterr().err
+
+
+def log_records(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_forecasts_are_logged_before_they_are_returned(
+    updated: ModelBundle, tmp_path: Path
+) -> None:
+    path = tmp_path / "forecasts.jsonl"
+    client = TestClient(create_app(updated, path))
+    assert client.get("/health").json()["forecasts_logged"] is True
+    single = client.post("/predict", json=release(updated))
+    releases = [release(updated), release(updated, title="  Second   Title ")]
+    batch = client.post("/predict/batch", json={"releases": releases})
+    assert client.post("/predict", json={"title": "Orbit"}).status_code == 422
+
+    first, *others = log_records(path)
+    assert first["request_id"] == single.headers[REQUEST_ID_HEADER]
+    assert {r["request_id"] for r in others} == {batch.headers[REQUEST_ID_HEADER]}
+    assert [r["row"] for r in others] == [0, 1]
+    assert first["endpoint"] == "/predict"
+    assert first["request"] == release(updated)
+    assert first["forecast"] == single.json()["forecast"]
+    assert [r["forecast"] for r in others] == batch.json()["forecasts"]
+    assert first["working_level"] == pytest.approx(updated.level)
+    assert first["bundle"]["level_updates"] == 2
+
+
+def test_without_a_log_nothing_is_recorded(
+    client: TestClient, bundle: ModelBundle
+) -> None:
+    assert client.get("/health").json()["forecasts_logged"] is False
+    response = client.post("/predict", json=release(bundle))
+    assert REQUEST_ID_HEADER not in response.headers
+
+
+def test_unrecorded_forecasts_are_not_returned(
+    bundle: ModelBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(create_app(bundle, tmp_path / "forecasts.jsonl"))
+
+    def fail(self: ForecastLog, data: bytes) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(ForecastLog, "_write", fail)
+    response = client.post("/predict", json=release(bundle))
+    assert response.status_code == 503
+    assert response.json()["detail"] == [
+        {
+            "field": None,
+            "row": None,
+            "message": "the forecast could not be recorded",
+            "type": "forecast_log",
+        }
+    ]
+
+
+def test_forecast_log_from_the_environment_and_the_command_line(
+    bundle: ModelBundle,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = bundle.save(tmp_path / "bundle.joblib")
+    log = tmp_path / "logs" / "forecasts.jsonl"
+    monkeypatch.setenv(BUNDLE_VARIABLE, str(path))
+    monkeypatch.setenv(LOG_VARIABLE, str(log))
+    assert TestClient(app_from_env()).post("/predict", json=release(bundle)).is_success
+    assert len(log_records(log)) == 1
+
+    uvicorn = pytest.importorskip("uvicorn")
+    apps = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: apps.append(app))
+    argv = ["serve", "--bundle", str(path), "--forecast-log"]
+    assert cli.main([*argv, str(log)]) == 0
+    assert f"logging forecasts to {log}" in capsys.readouterr().out
+    assert apps[0].state.forecast_log.path == log
+    assert cli.main([*argv, str(tmp_path)]) == 1
+    assert "vgsales: error" in capsys.readouterr().err

@@ -21,28 +21,37 @@ the request schema (field types and ranges) or in the bundle (for example a
 title that is empty after text normalisation). In a batch, ``row`` is the
 position of the release that failed.
 
+With a log file the service records every forecast before it returns it
+(:mod:`vgsales.serving.forecast_log`) and names the request in the
+``X-Request-ID`` header of the response. A forecast that cannot be recorded
+is not returned: the request is answered with status 503, so the log holds
+every forecast that a client has received. Rejected requests are not logged.
+
 The application is built around one bundle loaded at start-up. With
 uvicorn, ``create_app`` serves a bundle already in memory, and
 ``app_from_env`` loads the bundle named by the ``VGSALES_BUNDLE``
-environment variable (``uvicorn --factory vgsales.serving.api:app_from_env``).
+environment variable (``uvicorn --factory vgsales.serving.api:app_from_env``)
+and logs to the file named by ``VGSALES_FORECAST_LOG``, if set.
 FastAPI and uvicorn are installed with ``pip install "vgsales[serve]"``.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from vgsales import __version__
 from vgsales.provenance import CONFIG, DATA, ENVIRONMENT
 from vgsales.serving.bundle import HALF_WIDTH, InvalidRequest, ModelBundle
+from vgsales.serving.forecast_log import ForecastLog
 from vgsales.serving.schemas import (
     BatchRequest,
     BatchResponse,
@@ -55,11 +64,20 @@ from vgsales.serving.schemas import (
     ReleaseRequest,
 )
 
+logger = logging.getLogger(__name__)
+
 BUNDLE_VARIABLE: Final = "VGSALES_BUNDLE"
+LOG_VARIABLE: Final = "VGSALES_FORECAST_LOG"
+REQUEST_ID_HEADER: Final = "X-Request-ID"
 # The name of the 422 constant differs across Starlette releases.
 UNPROCESSABLE: Final = 422
+UNAVAILABLE: Final = 503
 ERROR_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
-    UNPROCESSABLE: {"model": ErrorResponse, "description": "Invalid request"}
+    UNPROCESSABLE: {"model": ErrorResponse, "description": "Invalid request"},
+    UNAVAILABLE: {
+        "model": ErrorResponse,
+        "description": "The forecast could not be recorded in the forecast log",
+    },
 }
 
 
@@ -152,6 +170,29 @@ def _forecasts(
     return forecasts
 
 
+def _record(
+    log: ForecastLog,
+    endpoint: str,
+    requests: Sequence[ReleaseRequest],
+    forecasts: Sequence[Forecast],
+) -> str:
+    """Log the forecasts of a request and return its identifier."""
+    try:
+        return log.append(
+            endpoint,
+            [request.model_dump(mode="json") for request in requests],
+            [forecast.model_dump(mode="json") for forecast in forecasts],
+        )
+    except OSError as error:
+        logger.error("forecast log: %s", error)
+        detail = ErrorDetail(
+            message="the forecast could not be recorded", type="forecast_log"
+        )
+        raise HTTPException(
+            status_code=UNAVAILABLE, detail=[detail.model_dump()]
+        ) from error
+
+
 async def _schema_error_handler(
     request: Request, error: RequestValidationError
 ) -> JSONResponse:
@@ -159,19 +200,29 @@ async def _schema_error_handler(
     return JSONResponse(status_code=UNPROCESSABLE, content=body.model_dump())
 
 
-def create_app(bundle: ModelBundle) -> FastAPI:
+def create_app(bundle: ModelBundle, log_path: str | Path | None = None) -> FastAPI:
     """Build the service around a loaded bundle.
 
     Parameters
     ----------
     bundle : ModelBundle
         Bundle that answers every request.
+    log_path : str or Path, optional
+        Forecast log to append to. Without it no forecast is recorded.
 
     Returns
     -------
     fastapi.FastAPI
-        The application, with the bundle in ``app.state.bundle``.
+        The application, with the bundle in ``app.state.bundle`` and the
+        :class:`vgsales.serving.forecast_log.ForecastLog`, or None, in
+        ``app.state.forecast_log``.
+
+    Raises
+    ------
+    OSError
+        If the forecast log cannot be opened for writing.
     """
+    log = None if log_path is None else ForecastLog(log_path, bundle)
     app = FastAPI(
         title="vgsales",
         version=__version__,
@@ -179,7 +230,20 @@ def create_app(bundle: ModelBundle) -> FastAPI:
         "(millions of units) with conformal prediction intervals.",
     )
     app.state.bundle = bundle
+    app.state.forecast_log = log
     app.add_exception_handler(RequestValidationError, _schema_error_handler)
+
+    def answer(
+        endpoint: str,
+        requests: Sequence[ReleaseRequest],
+        response: Response,
+        batch: bool,
+    ) -> list[Forecast]:
+        forecasts = _forecasts(bundle, requests, batch=batch)
+        if log is not None:
+            request_id = _record(log, endpoint, requests, forecasts)
+            response.headers[REQUEST_ID_HEADER] = request_id
+        return forecasts
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -201,25 +265,27 @@ def create_app(bundle: ModelBundle) -> FastAPI:
             config_fingerprint=bundle.fingerprints.get(CONFIG),
             environment_fingerprint=bundle.fingerprints.get(ENVIRONMENT),
             environment=bundle.environment or None,
+            forecasts_logged=log is not None,
         )
 
     @app.post("/predict", response_model=PredictResponse, responses=ERROR_RESPONSES)
-    def predict(request: ReleaseRequest) -> PredictResponse:
-        (forecast,) = _forecasts(bundle, [request], batch=False)
+    def predict(request: ReleaseRequest, response: Response) -> PredictResponse:
+        forecasts = answer("/predict", [request], response, batch=False)
         return PredictResponse(
             model=bundle.model_name,
             bundle_version=bundle.version,
             interval_method=bundle.interval_method,
-            forecast=forecast,
+            forecast=forecasts[0],
         )
 
     @app.post("/predict/batch", response_model=BatchResponse, responses=ERROR_RESPONSES)
-    def predict_batch(request: BatchRequest) -> BatchResponse:
+    def predict_batch(request: BatchRequest, response: Response) -> BatchResponse:
+        forecasts = answer("/predict/batch", request.releases, response, batch=True)
         return BatchResponse(
             model=bundle.model_name,
             bundle_version=bundle.version,
             interval_method=bundle.interval_method,
-            forecasts=_forecasts(bundle, request.releases, batch=True),
+            forecasts=forecasts,
         )
 
     return app
@@ -228,14 +294,19 @@ def create_app(bundle: ModelBundle) -> FastAPI:
 def app_from_env() -> FastAPI:
     """Build the service around the bundle at ``$VGSALES_BUNDLE``.
 
+    Forecasts are logged to ``$VGSALES_FORECAST_LOG`` when it is set.
+
     Raises
     ------
     RuntimeError
         If the variable is not set.
     FileNotFoundError
         If the bundle does not exist.
+    OSError
+        If the forecast log cannot be opened for writing.
     """
     path = os.environ.get(BUNDLE_VARIABLE)
     if not path:
         raise RuntimeError(f"set {BUNDLE_VARIABLE} to the path of a model bundle")
-    return create_app(ModelBundle.load(Path(path)))
+    log_path = os.environ.get(LOG_VARIABLE) or None
+    return create_app(ModelBundle.load(Path(path)), log_path)

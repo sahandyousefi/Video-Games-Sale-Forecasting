@@ -32,7 +32,7 @@ release years that the model has not seen.
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, Kupiec and Christoffersen backtests of interval misses, bounds on the miss rate under right-censoring, rolling-origin evaluation, holdout bootstrap of model differences, model confidence sets, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, Murphy diagrams and forecast dominance of quantile forecasts, event forecasts with their Brier score decomposition and reliability diagrams, reports and their index
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
-|   `-- serving/               model bundle with adaptive level updates and FastAPI application
+|   `-- serving/               model bundle with adaptive level updates, forecast log and FastAPI application
 |-- tests/                     unit and integration tests on synthetic data
 |-- Dockerfile
 |-- LICENSE
@@ -238,7 +238,6 @@ outcomes later (finding F7). Probabilities of very large volumes rest on an
 assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
-- [ ] 20.3a Add an optional forecast log to the service: one JSON line per forecast with a request identifier, the time, the request, the forecast with its interval and working level, and the fingerprints of the bundle.
 - [ ] 20.3b Add a `vgsales reconcile` command that joins a forecast log with a later extract and reports the errors, the coverage and the backtests of the served forecasts.
 - [ ] 20.4a Add a generalized Pareto tail (Pickands, 1975; McNeil and Frey, 2000) fitted to the calibration scores of the conformal predictive distribution above a high threshold, with profile likelihood intervals of the shape parameter.
 - [ ] 20.4b Use the fitted tail for the exceedance probabilities of `vgsales events` beyond the outermost scores, and compare it with the exponential tail on the folds.
@@ -403,3 +402,4 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [x] 2026-12-16: 20.1b Add a `model_set` configuration section, and report the model confidence set of the models in `vgsales evaluate` and of the interval methods by their interval score in `vgsales intervals`.
 - [x] 2026-12-16: 20.2a Add bounds on the interval miss rate under right-censoring (Manski, 2003): recorded sales above the upper bound settle a miss, while recorded sales below it leave the outcome open, so the miss rate of a set of releases is partially identified.
 - [x] 2026-12-16: 20.2b Report the bounds on all holdout rows, by release year, in `vgsales bundle`, next to the coverage of the uncensored rows.
+- [x] 2026-12-17: 20.3a Add an optional forecast log to the service: one JSON line per forecast with a request identifier, the time, the request, the forecast with its interval and working level, and the fingerprints of the bundle.

@@ -5,6 +5,10 @@
 # are pickled, so they must be built with the library versions of the image:
 # `make docker-bundle` fits one inside the image. Boosting models need the gbm
 # extras (make docker-build EXTRAS=serve,gbm).
+#
+# VGSALES_FORECAST_LOG names a file to which the service appends its forecasts.
+# It is unset by default and must lie on a mounted volume, since the container
+# file system is lost with the container (make docker-run LOG_DIR=logs).
 
 ARG PYTHON_VERSION=3.12
 

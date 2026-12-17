@@ -9,6 +9,8 @@ BUNDLE ?= models/ridge_bundle.joblib
 # Extra arguments of `vgsales bundle` in docker-bundle, e.g. --model lightgbm.
 BUNDLE_ARGS ?=
 PORT ?= 8000
+# Directory mounted for the forecast log in docker-run; empty runs without one.
+LOG_DIR ?=
 
 # `make reproduce` runs the pipeline on data.raw_path and writes the reports
 # to REPORT_DIR. SYNTHETIC=<n_titles> runs it on the synthetic generator
@@ -20,6 +22,9 @@ MODEL_DIR ?= models
 CHAMPION ?= ridge
 TUNED ?=
 SOURCE_ARGS = $(if $(SYNTHETIC),--synthetic $(SYNTHETIC)) --report-dir $(REPORT_DIR)
+DOCKER_LOG_ARGS = $(if $(LOG_DIR),--user "$$(id -u):$$(id -g)" \
+	-v "$(abspath $(LOG_DIR)):/app/logs" \
+	-e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
 .PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
@@ -132,7 +137,8 @@ docker-bundle:
 		--output /app/models/$(notdir $(BUNDLE)) $(BUNDLE_ARGS)
 
 docker-run:
-	docker run --rm -p $(PORT):8000 \
+	$(if $(LOG_DIR),mkdir -p $(LOG_DIR))
+	docker run --rm -p $(PORT):8000 $(DOCKER_LOG_ARGS) \
 		-v "$(abspath $(BUNDLE)):/app/models/bundle.joblib:ro" $(IMAGE)
 
 clean:

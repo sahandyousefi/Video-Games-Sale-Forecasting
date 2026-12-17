@@ -48,7 +48,10 @@ of its working level one year at a time with step size
 the levels.
 
 ``vgsales serve`` answers HTTP requests for forecasts and intervals from a
-saved bundle (:mod:`vgsales.serving.api`); it needs the serve extras.
+saved bundle (:mod:`vgsales.serving.api`); it needs the serve extras. With
+``--forecast-log`` it appends every forecast, with its request and the
+identity of the bundle, to a JSON lines file
+(:mod:`vgsales.serving.forecast_log`).
 
 ``vgsales series`` aggregates the tracked titles into monthly series by
 segment and compares the configured series forecasters from rolling origins.
@@ -1037,9 +1040,12 @@ def _serve(args: argparse.Namespace, config: Config) -> int:
     default = Path(config.output.model_dir) / f"{config.models.train}_bundle.joblib"
     path = args.bundle or default
     bundle = ModelBundle.load(path)
+    app = create_app(bundle, args.forecast_log)
     print(f"serving {bundle.model_name} from {path} on http://{args.host}:{args.port}")
+    if args.forecast_log is not None:
+        print(f"logging forecasts to {args.forecast_log}")
     level = "info" if args.verbose else "warning"
-    uvicorn.run(create_app(bundle), host=args.host, port=args.port, log_level=level)
+    uvicorn.run(app, host=args.host, port=args.port, log_level=level)
     return 0
 
 
@@ -2383,6 +2389,12 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--port", type=int, default=8000, help="port (default: %(default)s)"
     )
+    serve.add_argument(
+        "--forecast-log",
+        type=Path,
+        metavar="PATH",
+        help="append every forecast to this JSON lines file (default: no log)",
+    )
     serve.add_argument("-v", "--verbose", action="store_true", help="log requests")
     serve.set_defaults(handler=_serve)
 
@@ -2616,7 +2628,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         return args.handler(args, config)
-    except (FileNotFoundError, ImportError, ValueError, TypeError) as error:
+    except (OSError, ImportError, ValueError, TypeError) as error:
         if args.verbose:
             raise
         print(f"vgsales: error: {error}", file=sys.stderr)
