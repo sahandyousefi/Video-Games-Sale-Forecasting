@@ -13,6 +13,7 @@ import yaml
 from vgsales.data.schema import assert_no_leakage
 from vgsales.evaluation.metrics import METRIC_NAMES, PRIMARY_METRIC, ROW_LOSS_METRICS
 from vgsales.models.forecasting import FORECASTER_NAMES
+from vgsales.models.tail import PARETO, TAIL_MODELS
 
 if TYPE_CHECKING:
     from vgsales.evaluation.simulation import SimulationDesign
@@ -776,6 +777,10 @@ class IntervalConfig:
     conformal predictive distribution places the signed calibration
     residuals of ``point_model`` around its forecast, divided by the scale of
     the normalized method when ``conformal_distribution_scaled`` is True.
+    Beyond the largest residual its exceedance probabilities follow
+    ``conformal_distribution_tail``, one of
+    :data:`vgsales.models.tail.TAIL_MODELS` fitted to the
+    largest ``tail_share`` of the residuals, or stay constant when it is None.
     Predictive distributions, of the parametric methods and of LightGBM
     quantile regression, the multi-quantile network, the recalibrated and
     the conformal distributions on a grid, are scored on the grid of ``n_levels`` levels
@@ -833,6 +838,8 @@ class IntervalConfig:
     mixture_components: int = 3
     mixture_min_scale: float = 0.01
     conformal_distribution_scaled: bool = True
+    conformal_distribution_tail: str | None = PARETO
+    tail_share: float = 0.1
     average_components: tuple[str, ...] = (
         "student_t",
         "conformal_distribution",
@@ -947,6 +954,18 @@ class IntervalConfig:
                 "intervals.conformal_distribution_scaled must be a boolean, got "
                 f"{self.conformal_distribution_scaled!r}"
             )
+        tail = self.conformal_distribution_tail
+        if tail is not None and tail not in TAIL_MODELS:
+            raise ValueError(
+                "intervals.conformal_distribution_tail must be null or one of "
+                f"{TAIL_MODELS}, got {tail!r}"
+            )
+        share = self.tail_share
+        if isinstance(share, bool) or not isinstance(share, int | float):
+            raise TypeError(f"intervals.tail_share must be a number, got {share!r}")
+        if not 0.0 < share <= 0.5:
+            raise ValueError(f"intervals.tail_share must lie in (0, 0.5], got {share}")
+        object.__setattr__(self, "tail_share", float(share))
 
     def _check_average(self) -> None:
         components = tuple(self.average_components)

@@ -361,6 +361,13 @@ intervals:
   # residuals by the scale model of the normalized method (true) or uses the
   # signed residuals as they are (false).
   conformal_distribution_scaled: true
+  # Exceedance probabilities of conformal_distribution beyond its largest
+  # calibration residual, used by `vgsales events`: a generalized Pareto tail
+  # (pareto) or its exponential special case (exponential), fitted to the
+  # largest tail_share of the residuals (at least 10 of them), or a constant
+  # (null).
+  conformal_distribution_tail: pareto
+  tail_share: 0.1
   # Components of the quantile_average method, at least two of gaussian,
   # student_t, recalibrated, conformal_distribution, quantile_grid,
   # mlp_quantile_grid and mlp_mixture, and their weighting: mean (equal

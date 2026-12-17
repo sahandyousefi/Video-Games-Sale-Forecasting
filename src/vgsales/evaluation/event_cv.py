@@ -23,12 +23,17 @@ skill is relative to climatology at the same volume.
 The fold Brier scores of each distribution and of climatology are compared by
 the signed-rank test of :mod:`vgsales.evaluation.significance`, which is
 descriptive with few folds.
+
+For the conformal predictive distribution with a tail model, the tail of every
+fold is kept with the scores of its validation releases, from which the
+generalized Pareto and the exponential tail are compared
+(:mod:`vgsales.evaluation.tails`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -54,6 +59,7 @@ from vgsales.evaluation.events import (
     reliability_curve,
 )
 from vgsales.evaluation.significance import signed_rank_test
+from vgsales.evaluation.tails import FoldTail, TailEvaluation, fold_tail
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -104,12 +110,15 @@ class EventEvaluation:
         Predictive distributions, followed by :data:`CLIMATOLOGY`.
     thresholds : tuple of float
         Volumes in millions of units.
+    tails : mapping of str to TailEvaluation
+        Tail models by fold of the methods that have one.
     """
 
     forecasts: pd.DataFrame
     folds: pd.DataFrame
     methods: tuple[str, ...]
     thresholds: tuple[float, ...]
+    tails: Mapping[str, TailEvaluation] = field(default_factory=dict)
 
     def _cell(self, method: str, threshold: float) -> pd.DataFrame:
         frame = self.forecasts
@@ -287,15 +296,17 @@ def evaluate_events(
     target = check_target(y, len(X))
     folds = resolve_folds(cv, X)
     frames = []
+    tails: dict[str, list[FoldTail]] = {}
     for k, fold in enumerate(folds):
         X_val, y_val = X.iloc[fold.val_idx], target[fold.val_idx]
         rates = (target[fold.train_idx][:, None] > np.asarray(volumes)).mean(axis=0)
-        probabilities = {
-            name: exceedance_probabilities(
-                fit_fold_model(estimator, X, target, fold, "log1p")[0], X_val, volumes
-            )
-            for name, estimator in distributions.items()
-        }
+        probabilities = {}
+        for name, estimator in distributions.items():
+            model, _ = fit_fold_model(estimator, X, target, fold, "log1p")
+            probabilities[name] = exceedance_probabilities(model, X_val, volumes)
+            tail = fold_tail(k, model, X_val, y_val, volumes)
+            if tail is not None:
+                tails.setdefault(name, []).append(tail)
         probabilities[CLIMATOLOGY] = np.tile(rates, (len(X_val), 1))
         for name, values in probabilities.items():
             for j, volume in enumerate(volumes):
@@ -314,6 +325,10 @@ def evaluate_events(
         folds=describe_folds(folds),
         methods=(*distributions, CLIMATOLOGY),
         thresholds=volumes,
+        tails={
+            name: TailEvaluation(folds=tuple(parts), thresholds=volumes)
+            for name, parts in tails.items()
+        },
     )
 
 

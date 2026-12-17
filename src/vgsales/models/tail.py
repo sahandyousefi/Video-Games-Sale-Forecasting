@@ -70,7 +70,18 @@ while the releases of one year share market conditions.
 **Exceedance probabilities.** With :math:`k` of the :math:`n` scores above
 :math:`u`, the conformal distribution gives :math:`P(E > u) = (k + 1) / (n +
 1)`, so the tail is :math:`P(E > e) = \frac{k + 1}{n + 1} S(e - u)` for
-:math:`e \ge u`.
+:math:`e \ge u`. The conformal distribution itself is completed only beyond the
+largest score :math:`e_{(n)}`, where it leaves the probability open between 0
+and :math:`1 / (n + 1)`, by
+
+.. math::
+
+    P(E > e) = \frac{1}{n + 1} \, \frac{S(e - u)}{S(e_{(n)} - u)},
+    \qquad e > e_{(n)} .
+
+This value lies in the open range for every :math:`\hat\xi` and
+:math:`\hat\beta`, so the choice of the tail does not affect the finite-sample
+validity of the conformal distribution.
 
 References
 ----------
@@ -98,6 +109,9 @@ from numpy.typing import ArrayLike
 from scipy.optimize import brentq, minimize_scalar
 from scipy.stats import chi2
 
+PARETO: Final = "pareto"
+EXPONENTIAL: Final = "exponential"
+TAIL_MODELS: Final = (PARETO, EXPONENTIAL)
 MIN_EXCEEDANCES: Final = 10
 SHAPE_BOUNDS: Final = (-0.5, 5.0)
 # Shapes closer to zero are evaluated as the exponential limit.
@@ -264,6 +278,24 @@ class ParetoTail:
         if (excess < 0.0).any():
             raise ValueError("the tail model applies at or above its threshold only")
         return self.mass * excess_survival(excess, self.shape, self.scale)
+
+    def sf_beyond_maximum(self, scores: ArrayLike) -> np.ndarray:
+        """Exceedance probability of scores at or above the largest one.
+
+        Returns
+        -------
+        numpy.ndarray
+            :math:`S(e - u) / ((n + 1) S(e_{(n)} - u))`, which falls from
+            :math:`1 / (n + 1)` at the largest score to zero.
+        """
+        values = np.asarray(scores, dtype=np.float64)
+        if (values < self.maximum).any():
+            raise ValueError("scores must not lie below the largest fitted score")
+        at_maximum = excess_survival(
+            self.maximum - self.threshold, self.shape, self.scale
+        )
+        beyond = excess_survival(values - self.threshold, self.shape, self.scale)
+        return beyond / at_maximum / (self.n + 1)
 
     def quantile(self, levels: ArrayLike) -> np.ndarray:
         """Quantile of the scores at levels of at least ``1 - mass``.

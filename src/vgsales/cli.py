@@ -95,8 +95,9 @@ of the expanding-window folds sells more than each volume in
 ``events.methods``. It scores the probabilities by the Brier score, its
 decomposition into miscalibration, discrimination and uncertainty and the
 skill against the event frequency of the training years, and draws the
-reliability diagrams when matplotlib is installed. It never reads the
-holdout.
+reliability diagrams when matplotlib is installed. For the conformal predictive
+distribution it compares the generalized Pareto tail of the calibration scores
+with the exponential one on the validation years. It never reads the holdout.
 
 ``vgsales simulate`` reads no extract. It runs the Monte Carlo coverage
 simulation of :mod:`vgsales.evaluation.simulation` with the ``simulation``
@@ -327,6 +328,7 @@ from vgsales.evaluation.rolling import (
 from vgsales.evaluation.simulation import ALL_ROWS, simulate_coverage
 from vgsales.evaluation.slate import evaluate_slates
 from vgsales.evaluation.stability import seed_sequence, stability_run, stability_table
+from vgsales.evaluation.tails import TailEvaluation
 from vgsales.explain.local import (
     LocalExplanation,
     explain_row,
@@ -1581,6 +1583,17 @@ def _reliability_figure(
     return path
 
 
+def _print_tails(method: str, tails: TailEvaluation) -> None:
+    columns = ["fold", "n", "n_exceedances", "shape", "shape_low", "shape_high"]
+    fits = tails.fits().loc[:, [*columns, "p_exponential", "floored_share"]]
+    print(f"\ngeneralized Pareto tail of the scores of {method}, by fold:")
+    print(fits.to_string(index=False, float_format="{:.3f}".format))
+    print("\nvalidation scores above the tail quantiles, all folds:")
+    print(tails.quantile_backtests().to_string(float_format="{:.4f}".format))
+    print("\nevents beyond the largest calibration score, by tail model:")
+    print(tails.events_beyond_maximum().to_string(float_format="{:.3f}".format))
+
+
 def _events(args: argparse.Namespace, config: Config) -> int:
     if config.target.transform != "log1p":
         raise ValueError("event forecasts need target.transform: log1p")
@@ -1595,6 +1608,8 @@ def _events(args: argparse.Namespace, config: Config) -> int:
     print(result.summary().to_string(float_format="{:.4f}".format))
     print("\nmethod minus climatology, signed-rank tests of the fold Brier scores:")
     print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    for method, tails in result.tails.items():
+        _print_tails(method, tails)
     directory = _report_dir(args, config, source)
     if directory is not None:
         directory = Path(directory)

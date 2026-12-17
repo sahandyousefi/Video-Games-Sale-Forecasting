@@ -71,6 +71,22 @@ years. The distribution is known through its quantiles on the grid
 which requires :math:`n \ge K` calibration rows and must contain the levels
 of the central interval.
 
+Beyond the largest score the distribution only states that the exceedance
+probability lies between 0 and :math:`1 / (n + 1)`. By default
+:meth:`ConformalDistributionRegressor.predict_cdf` takes the midpoint of this
+range however far the point lies, so the probability of a very large volume does
+not decrease with the volume. With ``tail`` the range is filled by a tail model
+fitted to the largest scores (:mod:`vgsales.models.tail`): the generalized
+Pareto distribution, or its exponential special case. The quantiles on the grid
+do not depend on it, since they are calibration scores. The lower tail keeps the
+midpoint.
+
+With a scale model the largest scores can come from releases whose predicted
+scale lies at its floor, where an ordinary residual is divided by a small number.
+The tail then describes the floor rather than the sales.
+:attr:`ConformalDistributionRegressor.tail_floored_share_` is the share of such
+releases among the scores that the tail is fitted to.
+
 References
 ----------
 Vovk, V., Shen, J., Manokhin, V. and Xie, M. (2019). Nonparametric predictive
@@ -98,6 +114,7 @@ from vgsales.evaluation.probabilistic import quantile_grid
 from vgsales.models.conformal import SplitConformalRegressor, calibration_split
 from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import grid_interval_index
+from vgsales.models.tail import PARETO, TAIL_MODELS, ParetoTail, fit_tail
 
 QUARTILES: Final = (0.25, 0.5, 0.75)
 CONFORMAL_DISTRIBUTION_DIAGNOSTICS: Final = (
@@ -210,6 +227,11 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         residual of the proper training set.
     random_state : int, optional
         Seed of the uniform draws of the randomized PIT.
+    tail : {"pareto", "exponential"}, optional
+        Tail model of the exceedance probabilities beyond the largest score.
+        When None they are constant.
+    tail_share : float, default 0.1
+        Share of the scores to which the tail model is fitted.
 
     Attributes
     ----------
@@ -230,6 +252,12 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         upper bound.
     n_calibration_ : int
         Number of calibration rows :math:`n`.
+    tail_ : ParetoTail or None
+        Generalized Pareto tail of the scores, with the mean excess of the
+        exponential one; None without a tail model.
+    tail_floored_share_ : float
+        Share of the scores above the threshold of the tail whose predicted
+        scale lies at its floor; NaN without a tail or a scale model.
     """
 
     def __init__(
@@ -242,6 +270,8 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         scale_folds: int | None = 3,
         scale_floor: float = 0.05,
         random_state: int | None = None,
+        tail: str | None = None,
+        tail_share: float = 0.1,
     ) -> None:
         self.estimator = estimator
         self.scale_estimator = scale_estimator
@@ -251,6 +281,8 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         self.scale_folds = scale_folds
         self.scale_floor = scale_floor
         self.random_state = random_state
+        self.tail = tail
+        self.tail_share = tail_share
 
     def _make_conformal(self) -> SplitConformalRegressor:
         if self.scale_estimator is None:
@@ -286,9 +318,14 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         Raises
         ------
         ValueError
-            If the grid lacks the interval levels, or the calibration set has
-            fewer rows than the grid has levels.
+            If the grid lacks the interval levels, the calibration set has
+            fewer rows than the grid has levels, or the tail model is unknown
+            or cannot be fitted.
         """
+        if self.tail is not None and self.tail not in TAIL_MODELS:
+            raise ValueError(
+                f"tail must be None or one of {TAIL_MODELS}, got {self.tail!r}"
+            )
         if not isinstance(X, pd.DataFrame) or RELEASE_YEAR not in X.columns:
             raise ValueError(f"X must be a DataFrame with a '{RELEASE_YEAR}' column")
         self.interval_index_ = grid_interval_index(self.n_levels, self.alpha)
@@ -297,8 +334,17 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         conformal = self._make_conformal().fit(X, z)
         # The same deterministic split as inside the conformal model's fit.
         _, cal_idx = calibration_split(X, self.calibration_years)
-        scores = np.sort(self._standardize(conformal, X.iloc[cal_idx], z[cal_idx]))
+        unsorted = self._standardize(conformal, X.iloc[cal_idx], z[cal_idx])
+        scores = np.sort(unsorted)
         self.ranks_ = conformal_ranks(scores.size, levels)
+        self.tail_ = None if self.tail is None else fit_tail(scores, self.tail_share)
+        self.tail_floored_share_ = float("nan")
+        if self.tail_ is not None and isinstance(
+            conformal, NormalizedConformalRegressor
+        ):
+            largest = X.iloc[cal_idx].loc[unsorted > self.tail_.threshold]
+            at_floor = conformal.predict_scale(largest) <= conformal.scale_floor_
+            self.tail_floored_share_ = float(at_floor.mean())
         self.conformal_ = conformal
         self.estimator_ = conformal.estimator_
         self.scores_ = scores
@@ -307,6 +353,37 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         self.n_features_in_ = X.shape[1]
         self.feature_names_in_ = np.asarray(X.columns, dtype=object)
         return self
+
+    def standardize(self, X: pd.DataFrame, z: ArrayLike) -> np.ndarray:
+        """Scores :math:`(z - \\hat\\mu(x)) / \\hat\\sigma(x)` of points ``z``.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Forecast rows.
+        z : array-like of shape (n_rows,) or (n_rows, n_points)
+            Points on the modelling scale.
+
+        Returns
+        -------
+        numpy.ndarray
+            Scores with the shape of ``z``.
+        """
+        check_is_fitted(self, "scores_")
+        points = np.asarray(z, dtype=np.float64)
+        if points.ndim not in (1, 2) or points.shape[0] != len(X):
+            raise ValueError("z must have one row per row of X")
+        shape = (-1,) + (1,) * (points.ndim - 1)
+        center = self.conformal_.predict(X).reshape(shape)
+        return (points - center) / self.predict_scale(X).reshape(shape)
+
+    @property
+    def served_tail(self) -> ParetoTail | None:
+        """Tail used by :meth:`predict_cdf`, with zero shape if exponential."""
+        check_is_fitted(self, "scores_")
+        if self.tail_ is None or self.tail == PARETO:
+            return self.tail_
+        return self.tail_.exponential()
 
     @staticmethod
     def _scale(conformal: SplitConformalRegressor, X: pd.DataFrame) -> np.ndarray:
@@ -358,17 +435,17 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
             with :math:`i` calibration scores below it, the midpoint of the
             range :math:`[i / (n + 1), (i + 1) / (n + 1)]` of the conformal
             distribution, and the midpoint of the jump at a calibration score.
+            Beyond the largest score the tail model replaces the midpoint.
         """
-        check_is_fitted(self, "scores_")
-        points = np.asarray(z, dtype=np.float64)
-        if points.ndim not in (1, 2) or points.shape[0] != len(X):
-            raise ValueError("z must have one row per row of X")
-        shape = (-1,) + (1,) * (points.ndim - 1)
-        center = self.conformal_.predict(X).reshape(shape)
-        scores = (points - center) / self.predict_scale(X).reshape(shape)
+        scores = self.standardize(X, z)
         below = np.searchsorted(self.scores_, scores, side="left")
         up_to = np.searchsorted(self.scores_, scores, side="right")
-        return (below + up_to + 1.0) / (2.0 * (self.n_calibration_ + 1.0))
+        cdf = (below + up_to + 1.0) / (2.0 * (self.n_calibration_ + 1.0))
+        tail = self.served_tail
+        if tail is not None:
+            beyond = scores > self.scores_[-1]
+            cdf[beyond] = 1.0 - tail.sf_beyond_maximum(scores[beyond])
+        return cdf
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         """Predict the conformal median on the modelling scale."""
@@ -401,7 +478,7 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         z = np.asarray(y, dtype=np.float64)
         if z.shape != (len(X),):
             raise ValueError(f"y must hold {len(X)} values")
-        new_scores = self._standardize(self.conformal_, X, z)
+        new_scores = self.standardize(X, z)
         return conformal_pit(self.scores_, new_scores, self.random_state)
 
     def interval_diagnostics(self, X: pd.DataFrame) -> dict[str, float]:

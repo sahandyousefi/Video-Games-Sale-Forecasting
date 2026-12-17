@@ -337,6 +337,8 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             scale_folds=settings.scale_folds,
             scale_floor=settings.scale_floor,
             random_state=config.seed,
+            tail=settings.conformal_distribution_tail,
+            tail_share=settings.tail_share,
         )
     if method in ("gaussian", "student_t"):
         distribution = GaussianRegressor if method == "gaussian" else StudentTRegressor

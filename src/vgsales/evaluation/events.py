@@ -19,7 +19,8 @@ defines it (:func:`predict_log_cdf`):
 - for the recalibrated distribution, as the recalibration map applied to the
   base distribution function;
 - for the conformal predictive distribution, from the rank of the threshold
-  among the calibration scores;
+  among the calibration scores and, beyond the largest score, from the tail
+  model fitted to them (:mod:`vgsales.models.tail`);
 - for quantiles on a grid, by linear interpolation of the levels between
   consecutive quantiles on the modelling scale.
 

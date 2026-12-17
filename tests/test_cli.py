@@ -1625,6 +1625,43 @@ def test_events_score_the_exceedance_probabilities(
     assert "target.transform: log1p" in capsys.readouterr().err
 
 
+def test_events_compare_the_tail_models(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "events.yaml"
+    settings = (
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "events:\n  methods: [conformal_distribution]\n"
+        "  thresholds: [0.1, 5.0]\n  n_resamples: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+    )
+    path.write_text(settings, encoding="utf-8")
+    reports = tmp_path / "reports"
+    argv = ["events", "--config", str(path), "--synthetic", "2000"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "generalized Pareto tail of the scores of conformal_distribution" in out
+    record = json.loads((reports / "event_forecasts.json").read_text("utf-8"))
+    tails = record["tails"]["conformal_distribution"]
+    assert [row["fold"] for row in tails["fits"]] == [0, 1, 2]
+    assert len(tails["quantiles"]) == 4 * 2
+    (low, high) = tails["events_beyond_maximum"]
+    assert low["beyond"] <= high["beyond"]
+    markdown = (reports / "event_forecasts.md").read_text("utf-8")
+    assert "## Tail models of conformal_distribution" in markdown
+    assert "has a generalized Pareto tail beyond its largest" in markdown
+    assert "Pickands, J. (1975)" in markdown
+
+    path.write_text(
+        settings + "  conformal_distribution_tail: null\n", encoding="utf-8"
+    )
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    assert "generalized Pareto" not in capsys.readouterr().out
+    markdown = (reports / "event_forecasts.md").read_text("utf-8")
+    assert "## Tail models" not in markdown
+    assert "Pickands" not in markdown
+
+
 def test_simulate_writes_the_coverage_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

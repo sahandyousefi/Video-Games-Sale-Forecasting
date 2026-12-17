@@ -348,6 +348,8 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.mixture_components == 3
     assert cfg.intervals.mixture_min_scale == pytest.approx(0.01)
     assert cfg.intervals.conformal_distribution_scaled is True
+    assert cfg.intervals.conformal_distribution_tail == "pareto"
+    assert cfg.intervals.tail_share == pytest.approx(0.1)
     assert cfg.intervals.average_components == (
         "student_t",
         "conformal_distribution",
@@ -432,6 +434,9 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"mixture_min_scale": float("inf")}}, ValueError),
         ({"intervals": {"mixture_min_scale": "0.01"}}, TypeError),
         ({"intervals": {"conformal_distribution_scaled": 1}}, TypeError),
+        ({"intervals": {"conformal_distribution_tail": "gamma"}}, ValueError),
+        ({"intervals": {"tail_share": 0.6}}, ValueError),
+        ({"intervals": {"tail_share": "0.1"}}, TypeError),
         ({"intervals": {"average_components": ["gaussian"]}}, ValueError),
         ({"intervals": {"average_components": ["gaussian", "cqr"]}}, ValueError),
         (

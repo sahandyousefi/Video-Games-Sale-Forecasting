@@ -1696,7 +1696,11 @@ $$
 $F_i$ is evaluated in closed form for the Gaussian, Student-t and mixture
 distributions, through the recalibration map for the recalibrated
 distribution, and from the rank of the threshold among the calibration scores
-for the conformal distribution. For quantiles on a grid the levels are
+for the conformal distribution. Beyond the largest of its $n$ scores the
+conformal distribution leaves the exceedance probability open between 0 and
+$1 / (n + 1)$, and a tail model fitted to the largest scores
+(`intervals.conformal_distribution_tail`, `models.tail`) fills this range. For
+quantiles on a grid the levels are
 interpolated linearly between consecutive quantiles, and the tails beyond the
 outermost levels are completed with exponential tails of $z$ that pass
 through the two outermost quantiles,

@@ -354,6 +354,7 @@ def test_interval_methods_registry() -> None:
         assert getattr(distribution, key) == getattr(normalized, key)
     assert distribution.n_levels == normalized_config.intervals.n_levels
     assert distribution.random_state == normalized_config.seed
+    assert (distribution.tail, distribution.tail_share) == ("pareto", 0.1)
     unscaled = config_from_dict(
         {"intervals": {**settings, "conformal_distribution_scaled": False}}
     )

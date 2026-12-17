@@ -223,3 +223,64 @@ def test_both_tails_of_the_central_interval_are_valid() -> None:
     above = np.mean(new > scores[:, high - 1])
     assert below == pytest.approx(low / (n + 1), abs=0.005)
     assert above == pytest.approx(1 - high / (n + 1), abs=0.005)
+
+
+def test_tail_model_completes_the_distribution_beyond_the_largest_score() -> None:
+    X, y = make_frame(skewed=True)
+    rows = X.head(4)
+    models = {
+        tail: ConformalDistributionRegressor(OnX(), tail=tail).fit(X, y)
+        for tail in (None, "pareto", "exponential")
+    }
+    plain = models[None]
+    n, largest = plain.n_calibration_, plain.scores_[-1]
+    center = plain.conformal_.predict(rows)
+    steps = np.array([-0.5, -1e-9, 1e-9, 0.5, 2.0, 20.0])
+    points = center[:, None] + largest + steps[None, :]
+    constant = 1.0 - plain.predict_cdf(rows, points)
+    np.testing.assert_allclose(constant[:, 2:], 0.5 / (n + 1))
+    for tail in ("pareto", "exponential"):
+        model = models[tail]
+        exceedance = 1.0 - model.predict_cdf(rows, points)
+        np.testing.assert_allclose(exceedance[:, :2], constant[:, :2])
+        # Continuous at the largest score and inside the conformal range.
+        np.testing.assert_allclose(exceedance[:, 2], 1.0 / (n + 1), rtol=1e-6)
+        assert (np.diff(exceedance, axis=1) <= 1e-12).all()
+        assert (exceedance[:, 2:] <= 1.0 / (n + 1) + 1e-12).all()
+        assert (exceedance[:, 5] < 0.2 / (n + 1)).all()
+        np.testing.assert_allclose(
+            model.predict_quantile_grid(rows)[1], plain.predict_quantile_grid(rows)[1]
+        )
+    # The noise is exponential with mean 0.5 and has no memory.
+    beyond = 1.0 - models["exponential"].predict_cdf(rows, points[:, 4])
+    np.testing.assert_allclose(beyond, np.exp(-2.0 / 0.5) / (n + 1), rtol=0.5)
+    assert models["exponential"].served_tail.shape == 0.0
+    assert models["pareto"].served_tail is models["pareto"].tail_
+    assert plain.served_tail is None
+    assert np.isnan(models["pareto"].tail_floored_share_)
+
+
+def test_tail_reports_the_scores_at_the_scale_floor() -> None:
+    X, y = make_frame(heteroscedastic=True)
+
+    class Zero(OnAbsX):
+        """Scale model that falls to the floor on half of the rows."""
+
+        def predict(self, X: pd.DataFrame) -> np.ndarray:
+            return np.where(X["x"] > 0, super().predict(X), -1.0)
+
+    regular = ConformalDistributionRegressor(OnX(), OnAbsX(), tail="pareto").fit(X, y)
+    floored = ConformalDistributionRegressor(OnX(), Zero(), tail="pareto").fit(X, y)
+    assert regular.tail_floored_share_ == 0.0
+    assert floored.tail_floored_share_ == 1.0
+
+
+def test_tail_settings_are_checked() -> None:
+    X, y = make_frame(n=300)
+    with pytest.raises(ValueError, match="tail must be None or one of"):
+        ConformalDistributionRegressor(OnX(), tail="gamma").fit(X, y)
+    with pytest.raises(ValueError, match="share must lie"):
+        ConformalDistributionRegressor(OnX(), tail="pareto", tail_share=0.9).fit(X, y)
+    model = ConformalDistributionRegressor(OnX()).fit(X, y)
+    with pytest.raises(ValueError, match="one row per row"):
+        model.standardize(X, y[:-1])
