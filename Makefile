@@ -11,6 +11,7 @@ BUNDLE_ARGS ?=
 PORT ?= 8000
 # Directory mounted for the forecast log in docker-run; empty runs without one.
 LOG_DIR ?=
+FORECAST_LOG ?= logs/forecasts.jsonl
 
 # `make reproduce` runs the pipeline on data.raw_path and writes the reports
 # to REPORT_DIR. SYNTHETIC=<n_titles> runs it on the synthetic generator
@@ -27,7 +28,7 @@ DOCKER_LOG_ARGS = $(if $(LOG_DIR),--user "$$(id -u):$$(id -g)" \
 	-e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve reconcile series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -59,6 +60,10 @@ bundle:
 
 serve:
 	$(PYTHON) -m vgsales serve
+
+# Scores the forecasts logged by the service with the extract at data.raw_path.
+reconcile:
+	$(PYTHON) -m vgsales reconcile --log $(FORECAST_LOG)
 
 series:
 	$(PYTHON) -m vgsales series

@@ -31,6 +31,10 @@ can be lost when the machine fails.
 The log names planned releases, their publishers and their forecasts, which
 are confidential before an announcement. It needs the access rights and the
 retention period of such data.
+
+:func:`read_forecast_log` reads the records back as a frame with one row per
+forecast, for the comparison with observed sales in
+:mod:`vgsales.evaluation.reconciliation`.
 """
 
 from __future__ import annotations
@@ -43,12 +47,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+import pandas as pd
+
 from vgsales.provenance import CONFIG, DATA, ENVIRONMENT
 
 if TYPE_CHECKING:
     from vgsales.serving.bundle import ModelBundle
 
 LOG_FORMAT: Final = 1
+REQUEST_FIELDS: Final = (
+    "title",
+    "console",
+    "genre",
+    "publisher",
+    "developer",
+    "release_date",
+    "critic_score",
+)
+FORECAST_FIELDS: Final = ("prediction", "lower", "upper", "nominal_coverage")
 
 
 def bundle_identity(bundle: ModelBundle) -> dict[str, Any]:
@@ -175,3 +191,81 @@ class ForecastLog:
             raise OSError(
                 f"wrote {written} of {len(data)} bytes to the forecast log {self.path}"
             )
+
+
+def _flatten(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Flatten one log record; raises when a required field is absent."""
+    request, forecast, bundle = (
+        record[key] for key in ("request", "forecast", "bundle")
+    )
+    return {
+        "request_id": str(record["request_id"]),
+        "row": int(record["row"]),
+        "time": pd.Timestamp(record["time"]).tz_convert("UTC"),
+        **{key: request[key] for key in REQUEST_FIELDS},
+        "release_date": pd.Timestamp(request["release_date"]),
+        **{key: float(forecast[key]) for key in FORECAST_FIELDS},
+        "working_level": float(record["working_level"]),
+        "model": str(bundle["model"]),
+        "interval_method": str(bundle["interval_method"]),
+        "bundle_version": str(bundle["version"]),
+        "bundle_created": str(bundle["created"]),
+        "level_updates": int(bundle["level_updates"]),
+        "last_fitting_year": int(bundle["fitting_years"][1]),
+    }
+
+
+def read_forecast_log(path: str | Path) -> tuple[pd.DataFrame, int]:
+    """Read a forecast log written by :class:`ForecastLog`.
+
+    Parameters
+    ----------
+    path : str or Path
+        Log file.
+
+    Returns
+    -------
+    forecasts : pandas.DataFrame
+        One row per record in the order of the file: the request identifier
+        and row, the UTC ``time``, the fields of the request, the point
+        forecast, interval and nominal coverage, the working level, and the
+        model, interval method, package version, creation time, number of
+        level updates and last fitting year of the bundle.
+    n_invalid : int
+        Number of non-empty lines that hold no complete record, such as a
+        record cut short by a crash. They are left out.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``path`` is not a file.
+    ValueError
+        If a record has another format than :data:`LOG_FORMAT`, or the file
+        holds no record.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"forecast log not found: {path}")
+    rows, n_invalid = [], 0
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+                layout = record["format"]
+            except (ValueError, TypeError, KeyError):
+                n_invalid += 1
+                continue
+            if layout != LOG_FORMAT:
+                raise ValueError(
+                    f"{path}, line {number}: record format {layout!r}, this "
+                    f"version reads format {LOG_FORMAT}"
+                )
+            try:
+                rows.append(_flatten(record))
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+                n_invalid += 1
+    if not rows:
+        raise ValueError(f"{path} holds no forecast records")
+    return pd.DataFrame(rows), n_invalid

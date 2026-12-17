@@ -256,7 +256,8 @@ def test_make_reproduce_runs_the_pipeline_in_order(tmp_path: Path) -> None:
         "drift",
         "index",
     ]
-    pipeline = [command for _, command, _ in PIPELINE if command != "tune"]
+    apart = {"tune", "reconcile"}
+    pipeline = [command for _, command, _ in PIPELINE if command not in apart]
     assert pipeline == commands[:-1]
     assert "--synthetic 500" in result.stdout
     assert f"{tmp_path / 'models'}/synthetic_lightgbm_bundle.joblib" in result.stdout

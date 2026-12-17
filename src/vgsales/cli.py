@@ -123,6 +123,16 @@ rows whose features are computed by a serving bundle. With a bundle (from
 also compares the predicted sales. ``--fail-on`` turns a moderate or major
 shift into exit status 3, for scheduled monitoring jobs.
 
+``vgsales reconcile`` joins a forecast log of the service (``--log``) with the
+observed sales of a later extract by title and console, and scores the last
+forecast of every release made up to its release date: point errors, interval
+coverage by release year, bounds on the miss rate under right-censoring,
+backtests of the misses and scores by bundle
+(:mod:`vgsales.evaluation.reconciliation`). Forecasts of releases from the
+fitting years of their bundle are left out. ``--include-late`` admits
+forecasts made after the release date, for a replay of past releases, and
+``--output`` writes every logged forecast with its status and outcome as CSV.
+
 ``vgsales recency`` cross-validates the configured models with exponential
 recency weights at every candidate half-life and with equal weights, on the
 same expanding-window folds, and reports the half-life with the best fold
@@ -224,7 +234,6 @@ from vgsales.evaluation.adaptive import (
 )
 from vgsales.evaluation.backtest import (
     BACKTEST_COLUMNS,
-    backtest_intervals,
     backtest_table,
     release_order,
 )
@@ -261,7 +270,6 @@ from vgsales.evaluation.interval_cv import (
     pit_table,
     weighted_grid_table,
 )
-from vgsales.evaluation.intervals import interval_metrics
 from vgsales.evaluation.metrics import PRIMARY_METRIC, regression_metrics
 from vgsales.evaluation.model_set import (
     ModelConfidenceSet,
@@ -272,6 +280,11 @@ from vgsales.evaluation.model_set import (
 from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
 from vgsales.evaluation.murphy import MAX_FIGURE_FORECASTS, plot_murphy_diagrams
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
+from vgsales.evaluation.reconciliation import (
+    reconcile,
+    subset_backtests,
+    subset_scores,
+)
 from vgsales.evaluation.report_index import collect_reports, write_index
 from vgsales.evaluation.reports import (
     SIMULATION_SOURCE,
@@ -293,6 +306,7 @@ from vgsales.evaluation.reports import (
     write_level_report,
     write_monotone_report,
     write_recency_report,
+    write_reconciliation_report,
     write_series_report,
     write_shap_report,
     write_simulation_report,
@@ -362,6 +376,7 @@ from vgsales.monitoring.report import (
 )
 from vgsales.provenance import DATA, file_digest, provenance, short
 from vgsales.serving.bundle import ModelBundle, fit_bundle
+from vgsales.serving.forecast_log import read_forecast_log
 from vgsales.tracking import (
     Tracker,
     log_cv_result,
@@ -792,59 +807,15 @@ def _challenge(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
-def _bundle_scores(
-    y_true: np.ndarray, predictions: pd.DataFrame, censored: np.ndarray, alpha: float
-) -> dict[str, dict[str, float]]:
-    subsets = {"all": np.ones(len(y_true), dtype=bool)}
-    if (~censored).any():
-        subsets["uncensored"] = ~censored
-    scores = {}
-    for subset, mask in subsets.items():
-        rows = predictions.loc[mask]
-        scores[subset] = {
-            **interval_metrics(y_true[mask], rows["lower"], rows["upper"], alpha),
-            **regression_metrics(y_true[mask], rows["prediction"]),
-        }
-    return scores
-
-
-def _bundle_backtests(
-    X: pd.DataFrame,
-    y_true: np.ndarray,
-    predictions: pd.DataFrame,
-    censored: np.ndarray,
-    alpha: float,
-    seed: int,
-) -> pd.DataFrame:
-    subsets = {"all": np.ones(len(y_true), dtype=bool)}
-    if (~censored).sum() >= 2:
-        subsets["uncensored"] = ~censored
-    order = release_order(X).to_numpy()
-    rows = {}
-    for subset, mask in subsets.items():
-        test = backtest_intervals(
-            y_true[mask],
-            predictions["lower"].to_numpy()[mask],
-            predictions["upper"].to_numpy()[mask],
-            alpha,
-            order=order[mask],
-            seed=seed,
-        )
-        rows[subset] = test.to_dict()
-    table = pd.DataFrame.from_dict(rows, orient="index")
-    table.index.name = "rows"
-    return table
-
-
 def _print_backtests(table: pd.DataFrame, heading: str) -> None:
     print(f"\n{heading}:")
     columns = table.loc[:, list(BACKTEST_COLUMNS)]
     print(columns.to_string(float_format="{:.3f}".format))
 
 
-def _print_miss_bounds(table: pd.DataFrame, alpha: float) -> None:
+def _print_miss_bounds(table: pd.DataFrame, alpha: float, rows: str) -> None:
     print(
-        "\nbounds on the holdout miss rate, recorded sales of censored releases "
+        f"\nbounds on the {rows} miss rate, recorded sales of censored releases "
         f"as lower bounds (nominal {alpha:g}):"
     )
     columns = ["n", "n_censored", "settled", "open", "recorded"]
@@ -988,7 +959,7 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
         X_test, y_test = dataset.holdout()
         predictions = bundle.predict_features(X_test)
         censored = dataset.censored[dataset.test_idx]
-        scores = _bundle_scores(y_test, predictions, censored, bundle.alpha)
+        scores = subset_scores(y_test, predictions, censored, bundle.alpha)
         log_holdout_scores(tracker, scores)
         columns = ["coverage", "below", "above", "width_log", "interval_score_log"]
         columns += ["rmsle", "mae_log"]
@@ -1003,9 +974,14 @@ def _bundle(args: argparse.Namespace, config: Config) -> int:
         bounds = miss_bounds_table(
             intervals, censored, X_test[RELEASE_YEAR], bundle.alpha
         )
-        _print_miss_bounds(bounds, bundle.alpha)
-        backtests = _bundle_backtests(
-            X_test, y_test, predictions, censored, bundle.alpha, config.seed
+        _print_miss_bounds(bounds, bundle.alpha, "holdout")
+        backtests = subset_backtests(
+            y_test,
+            predictions,
+            censored,
+            release_order(X_test),
+            bundle.alpha,
+            config.seed,
         )
         _print_backtests(backtests, "holdout backtests of the interval misses")
 
@@ -1151,6 +1127,40 @@ def _drift(args: argparse.Namespace, config: Config) -> int:
         if report.table["status"].isin(failing).any():
             print(f"drift at or above {args.fail_on}: exit status {DRIFT_FAILURE}")
             return DRIFT_FAILURE
+    return 0
+
+
+def _reconcile(args: argparse.Namespace, config: Config) -> int:
+    log, n_invalid = read_forecast_log(args.log)
+    dataset, source = _dataset(args, config)
+    print(f"vgsales {__version__}; source: {source}; forecast log: {args.log}")
+    result = reconcile(log, dataset, include_late=args.include_late)
+    print(f"\n{len(log)} forecasts by status ({n_invalid} unreadable lines):")
+    for status, count in result.counts().items():
+        print(f"  {status:<11} {count}")
+    if result.alpha is None:
+        print("\nno logged forecast can be scored with this extract")
+    else:
+        scores = pd.DataFrame(result.scores()).T
+        columns = ["coverage", "below", "above", "interval_score_log"]
+        columns += ["rmsle", "mae_log"]
+        print("\nscores of the served forecasts (sales in millions of units):")
+        print(scores.loc[:, columns].to_string(float_format="{:.4f}".format))
+        _print_miss_bounds(result.bounds(), result.alpha, "served")
+        backtests = result.backtests(config.seed)
+        if backtests is not None:
+            _print_backtests(backtests, "backtests of the interval misses")
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        result.rows.to_csv(args.output, index=False)
+        print(f"\nsaved {args.output}")
+    directory = _report_dir(args, config, source)
+    if directory is not None:
+        metadata = _metadata(config, dataset, source)
+        metadata |= {"forecast_log": str(args.log), "n_invalid": n_invalid}
+        metadata["fingerprints"]["forecast_log"] = file_digest(args.log)
+        paths = write_reconciliation_report(result, directory, metadata, config.seed)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
     return 0
 
 
@@ -2420,6 +2430,29 @@ def _parser() -> argparse.ArgumentParser:
         help=f"exit with status {DRIFT_FAILURE} when a column reaches this level",
     )
     drift.set_defaults(handler=_drift)
+
+    outcomes = commands.add_parser(
+        "reconcile",
+        parents=[common],
+        help="score the forecasts of a service log with the sales of a later extract",
+    )
+    outcomes.add_argument(
+        "--log",
+        type=Path,
+        required=True,
+        help="forecast log written by `vgsales serve --forecast-log`",
+    )
+    outcomes.add_argument(
+        "--include-late",
+        action="store_true",
+        help="also score forecasts made after the release date",
+    )
+    outcomes.add_argument(
+        "--output",
+        type=Path,
+        help="CSV of every logged forecast with its status and outcome",
+    )
+    outcomes.set_defaults(handler=_reconcile)
 
     series = commands.add_parser(
         "series",

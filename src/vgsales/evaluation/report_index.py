@@ -30,7 +30,8 @@ from vgsales.evaluation.reports import markdown_table
 INDEX_MARKDOWN: Final = "index.md"
 FIGURE_DIR: Final = "figures"
 FIGURE_SUFFIXES: Final = (".png", ".svg", ".pdf")
-# Pipeline order of the reports, as run by `make reproduce`.
+# Pipeline order of the reports, as run by `make reproduce`, with the reports of
+# `tune` and `reconcile`, which run apart from it.
 PIPELINE: Final = (
     ("cv_comparison", "evaluate", "cv_metrics"),
     ("tuning_*", "tune", None),
@@ -48,6 +49,7 @@ PIPELINE: Final = (
     ("shap_importance", "explain", None),
     ("series_comparison", "series", "series_metrics"),
     ("drift_report", "drift", None),
+    ("reconciliation", "reconcile", None),
 )
 _SKIPPED: Final = {INDEX_MARKDOWN, "README.md"}
 _SOURCE = re.compile(r"^- Source: (.+)$", re.MULTILINE)

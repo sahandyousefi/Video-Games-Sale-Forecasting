@@ -66,6 +66,8 @@ class Dataset:
         Normalised ``title``, ``console`` and ``release_date`` of every
         loaded release, tracked or not, from which the platform features are
         estimated.
+    release_dates : pandas.Series
+        Release date of each row, indexed like ``features``.
     fingerprint : str or None
         SHA-256 digest of the raw extract, None when unknown.
     """
@@ -78,6 +80,7 @@ class Dataset:
     cleaning: CleaningReport
     scope: TemporalReport
     reference: pd.DataFrame
+    release_dates: pd.Series
     fingerprint: str | None = None
 
     @property
@@ -179,6 +182,7 @@ def prepare_dataset(
         cleaning=cleaning,
         scope=scope,
         reference=reference,
+        release_dates=scoped["release_date"],
         fingerprint=fingerprint,
     )
 
