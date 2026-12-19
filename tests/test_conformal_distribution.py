@@ -14,6 +14,7 @@ from vgsales.models.conformal_distribution import (
     conformal_pit,
     conformal_ranks,
 )
+from vgsales.models.normalized import NormalizedConformalRegressor
 
 
 class OnX(RegressorMixin, BaseEstimator):
@@ -273,6 +274,11 @@ def test_tail_reports_the_scores_at_the_scale_floor() -> None:
     floored = ConformalDistributionRegressor(OnX(), Zero(), tail="pareto").fit(X, y)
     assert regular.tail_floored_share_ == 0.0
     assert floored.tail_floored_share_ == 1.0
+    logged = ConformalDistributionRegressor(OnX(), OnAbsX(), scale_link="log")
+    logged.fit(X, y)
+    normalized = NormalizedConformalRegressor(OnX(), OnAbsX(), scale_link="log")
+    expected = normalized.fit(X, y).predict_scale(X)
+    np.testing.assert_allclose(logged.predict_scale(X), expected)
 
 
 def test_tail_settings_are_checked() -> None:

@@ -150,7 +150,8 @@ class StudentTRegressor(GaussianRegressor):
         Conformal quantile of the :math:`|e_i|` at level :math:`1 - \\alpha`.
     """
 
-    def _calibrate(self, X: pd.DataFrame) -> None:
+    def _fit_scale_factor(self) -> None:
+        """Estimate the factor of the scale and the degrees of freedom."""
         if not float(np.max(self.scores_)) > 0.0:
             raise ValueError("the calibration residuals of the point model are zero")
         factor, df = fit_student_t(self.scores_)

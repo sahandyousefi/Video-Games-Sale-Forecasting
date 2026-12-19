@@ -970,8 +970,8 @@ def test_intervals_score_the_conformal_distribution(
     assert "Median offset" in markdown
     assert "- conformal_distribution: split conformal predictive" in markdown
     assert (
-        "(point model: ridge; residuals divided by the scale model ridge) "
-        "(19 levels k / 20)"
+        "(point model: ridge; residuals divided by the scale model ridge with "
+        "identity link) (19 levels k / 20)"
     ) in markdown
 
 

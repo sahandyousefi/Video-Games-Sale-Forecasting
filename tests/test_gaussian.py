@@ -90,6 +90,9 @@ def test_scale_model_is_fitted_on_log_absolute_residuals() -> None:
     normalized = NormalizedConformalRegressor(
         OnX(), GenreMean(), alpha=0.1, scale_folds=None
     ).fit(X, z)
+    assert (gaussian.scale_link, normalized.scale_link) == ("log", "identity")
+    logged = clone(normalized).set_params(scale_link="log").fit(X, z)
+    np.testing.assert_allclose(gaussian.predict_scale(X), logged.predict_scale(X))
     np.testing.assert_allclose(gaussian.predict(X), normalized.predict(X))
     proper = (X["release_year"] < 2008).to_numpy()
     residuals = np.abs(z - gaussian.predict(X))[proper]

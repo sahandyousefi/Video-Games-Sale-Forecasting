@@ -85,7 +85,9 @@ With a scale model the largest scores can come from releases whose predicted
 scale lies at its floor, where an ordinary residual is divided by a small number.
 The tail then describes the floor rather than the sales.
 :attr:`ConformalDistributionRegressor.tail_floored_share_` is the share of such
-releases among the scores that the tail is fitted to.
+releases among the scores that the tail is fitted to. With ``scale_link="log"``
+the scale model is fitted on log residuals and few releases reach the floor
+(:mod:`vgsales.models.normalized`).
 
 References
 ----------
@@ -109,6 +111,7 @@ from numpy.typing import ArrayLike
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.utils.validation import check_is_fitted
 
+from vgsales.config import IDENTITY_LINK
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.evaluation.probabilistic import quantile_grid
 from vgsales.models.conformal import SplitConformalRegressor, calibration_split
@@ -232,6 +235,9 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         When None they are constant.
     tail_share : float, default 0.1
         Share of the scores to which the tail model is fitted.
+    scale_link : {"identity", "log"}, default "identity"
+        Link of the scale model, as for
+        :class:`vgsales.models.normalized.NormalizedConformalRegressor`.
 
     Attributes
     ----------
@@ -272,6 +278,7 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         random_state: int | None = None,
         tail: str | None = None,
         tail_share: float = 0.1,
+        scale_link: str = IDENTITY_LINK,
     ) -> None:
         self.estimator = estimator
         self.scale_estimator = scale_estimator
@@ -283,6 +290,7 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
         self.random_state = random_state
         self.tail = tail
         self.tail_share = tail_share
+        self.scale_link = scale_link
 
     def _make_conformal(self) -> SplitConformalRegressor:
         if self.scale_estimator is None:
@@ -298,6 +306,7 @@ class ConformalDistributionRegressor(RegressorMixin, BaseEstimator):
             calibration_years=self.calibration_years,
             scale_folds=self.scale_folds,
             scale_floor=self.scale_floor,
+            scale_link=self.scale_link,
         )
 
     def fit(self, X: pd.DataFrame, y: ArrayLike) -> ConformalDistributionRegressor:

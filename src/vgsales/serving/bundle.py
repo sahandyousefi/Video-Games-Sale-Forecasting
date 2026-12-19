@@ -661,8 +661,8 @@ class ModelBundle:
             the minimum group size, the numbers of calibration categories and
             of categories with their own quantile, and the range of those
             quantiles. For ``normalized``: the scale model, the cross-fitting
-            folds, the floor as a fraction and in log units, and the mean
-            absolute residual of the scale target.
+            folds, the floor as a fraction and in log units, the link of the
+            scale model and the mean absolute residual of the scale target.
         """
         fitted = _conformal_part(self.model)
         if isinstance(fitted, MondrianConformalRegressor):
@@ -681,6 +681,7 @@ class ModelBundle:
                 "scale_folds": fitted.scale_folds,
                 "scale_floor": float(fitted.scale_floor),
                 "scale_floor_value": float(fitted.scale_floor_),
+                "scale_link": fitted.scale_link,
                 "mean_abs_residual": float(fitted.mean_abs_residual_),
             }
         return {}

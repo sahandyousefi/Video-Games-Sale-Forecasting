@@ -68,6 +68,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 import pandas as pd
 
+from vgsales.config import IDENTITY_LINK, LOG_LINK
 from vgsales.evaluation.adaptive import (
     SPLIT_METHOD,
     AdaptiveConformalResult,
@@ -1750,6 +1751,7 @@ _DIAGNOSTIC_COLUMNS = {
     "unbounded_share": ("Unbounded share", "{:.3f}"),
     "scale_spread": ("Scale P90/P10", "{:.2f}"),
     "floored_share": ("Floored share", "{:.3f}"),
+    "top_floored_share": ("Floored share of top scores", "{:.3f}"),
     "scale_factor": ("Scale factor", "{:.3f}"),
     "tail_ratio": ("Tail ratio", "{:.3f}"),
     "degrees_of_freedom": ("Degrees of freedom", "{:.1f}"),
@@ -1785,13 +1787,16 @@ DIAGNOSTIC_SECTIONS: Final = {
         "width, as for the split conformal interval. The floored share is the "
         "share of validation rows whose scale is at the floor, scale_floor "
         "times the mean absolute training residual; these rows receive the "
-        "narrowest interval.",
+        "narrowest interval. The floored share of top scores is the same share "
+        "among the largest tenth of the calibration scores. When it is high, "
+        "the conformal quantile rests on residuals divided by the floor, and "
+        "the log link of the scale model (intervals.scale_link) avoids it.",
     ),
     "gaussian": (
         "Predictive scale",
         "Diagnostics of the Gaussian predictive distributions, with the "
         "validation rows of each fold as the forecast batch. Scale P90/P10 and "
-        "the floored share describe the fitted residual scale as for the "
+        "the floored shares describe the fitted residual scale as for the "
         "normalized intervals. The scale factor multiplies the fitted scale to "
         "give the standard deviation; it is the root mean square of the "
         "standardized residuals of the calibration years and lies near 1.25 "
@@ -1804,7 +1809,7 @@ DIAGNOSTIC_SECTIONS: Final = {
         "Predictive tails",
         "Diagnostics of the Student-t predictive distributions, with the "
         "validation rows of each fold as the forecast batch. Scale P90/P10, "
-        "the floored share and the scale factor are as for the Gaussian "
+        "the floored shares and the scale factor are as for the Gaussian "
         "distributions; the scale factor and the degrees of freedom are "
         "estimated together by maximum likelihood on the calibration years. "
         "Few degrees of freedom mean heavy tails; at the upper bound of 200 "
@@ -1851,7 +1856,7 @@ DIAGNOSTIC_SECTIONS: Final = {
         "- 2 e(1/2)) / (e(3/4) - e(1/4)) of the conformal quartiles of the "
         "residuals; it is zero for symmetric residuals and positive when the "
         "right tail is longer. With a scale model, Scale P90/P10 and the "
-        "floored share describe the scale as for the normalized intervals.",
+        "floored shares describe the scale as for the normalized intervals.",
     ),
     "quantile_average": (
         "Quantile average weights",
@@ -2121,7 +2126,7 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
                 if folds
                 else "in-sample absolute residuals"
             )
-            if method != "normalized":
+            if method != "normalized" or settings.get("scale_link") == LOG_LINK:
                 residuals = f"the log of the {residuals}"
             summary += (
                 f" (point model: {settings['point_model']}; scale model: "
@@ -2131,11 +2136,13 @@ def _interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[st
             )
         if method == "conformal_distribution" and settings.get("point_model"):
             scaled = settings.get("conformal_distribution_scaled", True)
-            scale = (
-                f"residuals divided by the scale model {settings.get('scale_model')}"
-                if scaled
-                else "unscaled residuals"
-            )
+            scale = "unscaled residuals"
+            if scaled:
+                link = settings.get("scale_link", IDENTITY_LINK)
+                scale = (
+                    "residuals divided by the scale model "
+                    f"{settings.get('scale_model')} with {link} link"
+                )
             summary += f" (point model: {settings['point_model']}; {scale})"
         if method == "recalibrated" and settings.get("recalibration_base"):
             summary += f" (base distribution: {settings['recalibration_base']})"
@@ -4078,10 +4085,12 @@ def _normalized_design(summary: Mapping[str, Any]) -> str:
         if folds
         else "in-sample residuals"
     )
+    log = "log of the " if details.get("scale_link") == LOG_LINK else ""
     return (
         "The interval is a normalized conformal interval: a scale model "
-        f"({details['scale_model']}) is fitted on the absolute {target} of the "
-        f"point model, {_scale_label(summary['transform'])}, and floored at "
+        f"({details['scale_model']}) is fitted on the {log}absolute {target} of the "
+        f"point model, {_scale_label(summary['transform'])}, and the scale is "
+        "floored at "
         f"{details['scale_floor']:.0%} of their mean "
         f"({details['scale_floor_value']:.4f}). The conformal quantile of the "
         f"calibration residuals divided by the scale is q = {q:.4f}, so the "

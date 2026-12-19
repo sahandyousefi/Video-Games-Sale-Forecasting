@@ -127,6 +127,7 @@ import pandas as pd
 from scipy.stats import kstest, norm
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 
+from vgsales.config import IDENTITY_LINK
 from vgsales.data.temporal import RELEASE_YEAR
 from vgsales.evaluation.adaptive import ConformalStep, compare_adaptive
 from vgsales.features.prerelease import GROUP_COLUMN
@@ -424,6 +425,7 @@ def _static_models(
     min_group_size: int,
     scale_folds: int | None,
     scale_floor: float,
+    scale_link: str,
     n_levels: int,
 ) -> dict[str, BaseEstimator]:
     point = LinearDesignRegressor()
@@ -445,6 +447,7 @@ def _static_models(
             calibration_years=calibration_years,
             scale_folds=scale_folds,
             scale_floor=scale_floor,
+            scale_link=scale_link,
         ),
         DISTRIBUTION: ConformalDistributionRegressor(
             point,
@@ -454,6 +457,7 @@ def _static_models(
             calibration_years=calibration_years,
             scale_folds=scale_folds,
             scale_floor=scale_floor,
+            scale_link=scale_link,
         ),
     }
 
@@ -829,6 +833,7 @@ def simulate_coverage(
     min_group_size: int = 50,
     scale_folds: int | None = 3,
     scale_floor: float = 0.05,
+    scale_link: str = IDENTITY_LINK,
     n_levels: int = 19,
     seed: int = 0,
 ) -> CoverageSimulation:
@@ -855,6 +860,9 @@ def simulate_coverage(
     scale_floor : float, default 0.05
         Floor of the normalized scale as a fraction of the mean absolute
         residual.
+    scale_link : {"identity", "log"}, default "identity"
+        Link of the scale model of the normalized method and of the conformal
+        predictive distribution.
     n_levels : int, default 19
         Levels :math:`k / (K + 1)` of the grid of the conformal predictive
         distribution, which must contain the bounds of the central interval.
@@ -894,7 +902,13 @@ def simulate_coverage(
         )
     steps_gammas = tuple(float(g) for g in gammas)
     models = _static_models(
-        alpha, calibration_years, min_group_size, scale_folds, scale_floor, n_levels
+        alpha,
+        calibration_years,
+        min_group_size,
+        scale_folds,
+        scale_floor,
+        scale_link,
+        n_levels,
     )
     static_rows: list[dict[str, object]] = []
     sequential_rows: list[dict[str, object]] = []

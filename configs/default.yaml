@@ -339,10 +339,15 @@ intervals:
   # of point_model (normalized) or on their logarithm (gaussian and
   # student_t). The residuals are
   # cross-fitted over scale_folds title folds (null: in-sample residuals),
-  # and the scale is floored at scale_floor times their mean.
+  # and the scale is floored at scale_floor times their mean. scale_link sets
+  # the target of the scale model for normalized and conformal_distribution:
+  # identity fits the residuals, whose prediction can fall below zero and is
+  # then set to the floor; log fits their logarithm, as the gaussian and
+  # student_t methods always do, so that the scale is positive.
   scale_model: ridge
   scale_folds: 3
   scale_floor: 0.05
+  scale_link: identity
   # Predictive distributions (gaussian, student_t, recalibrated,
   # conformal_distribution, quantile_average and the quantile grids) are
   # scored by the CRPS and the binned PIT on the n_levels quantile levels

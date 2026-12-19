@@ -44,6 +44,10 @@ DECISION_METHODS = (*DISTRIBUTION_METHODS, "quantile_average")
 AVERAGE_WEIGHTINGS = ("mean", "stacked")
 # Base distributions of the recalibrated interval method.
 RECALIBRATION_BASES = ("gaussian", "student_t")
+# Links between the prediction of the scale model and the residual scale.
+IDENTITY_LINK = "identity"
+LOG_LINK = "log"
+SCALE_LINKS = (IDENTITY_LINK, LOG_LINK)
 # Registered models whose name starts with this prefix combine the forecasts
 # of the models in the combination section.
 COMBINATION_PREFIX = "combination_"
@@ -766,10 +770,12 @@ class IntervalConfig:
     ``models.params`` and fitted on the absolute residuals of the point
     model; the residuals are cross-fitted over ``scale_folds`` title folds,
     or in-sample when it is None, and the scale is floored at
-    ``scale_floor`` times their mean. The Gaussian predictive distribution
-    uses the same point model, scale model and settings, with the scale
-    model fitted on the log of the floored absolute residuals and its factor
-    estimated on the calibration years; the Student-t distribution also
+    ``scale_floor`` times their mean. With ``scale_link`` ``log``, one of
+    :data:`SCALE_LINKS`, the scale model is fitted on the log of the floored
+    residuals and its exponential is the scale. The Gaussian predictive
+    distribution uses the same point model, scale model and settings, always
+    with the log link, and its factor is estimated on the calibration years;
+    the Student-t distribution also
     estimates its degrees of freedom there. The recalibrated distribution
     reads the quantiles of the ``recalibration_base`` distribution, one of
     :data:`RECALIBRATION_BASES`, at the levels given by the empirical
@@ -833,6 +839,7 @@ class IntervalConfig:
     scale_model: str = "ridge"
     scale_folds: int | None = 3
     scale_floor: float = 0.05
+    scale_link: str = IDENTITY_LINK
     n_levels: int = 19
     recalibration_base: str = "student_t"
     mixture_components: int = 3
@@ -933,6 +940,11 @@ class IntervalConfig:
         if not 0.0 < floor <= 1.0:
             raise ValueError(f"intervals.scale_floor must lie in (0, 1], got {floor}")
         object.__setattr__(self, "scale_floor", float(floor))
+        if self.scale_link not in SCALE_LINKS:
+            raise ValueError(
+                f"intervals.scale_link must be one of {SCALE_LINKS}, "
+                f"got {self.scale_link!r}"
+            )
         if self.recalibration_base not in RECALIBRATION_BASES:
             raise ValueError(
                 "intervals.recalibration_base must be one of "
@@ -1166,7 +1178,7 @@ class SimulationConfig:
     :class:`vgsales.evaluation.simulation.SimulationDesign`, whose other
     parameters are the remaining keys. The conformal methods are run with
     the ``intervals`` settings: ``alpha``, ``calibration_years``,
-    ``min_group_size``, ``scale_folds``, ``scale_floor`` and
+    ``min_group_size``, ``scale_folds``, ``scale_floor``, ``scale_link`` and
     ``adaptive_gammas``. ``noise_df`` is None for Gaussian noise.
     """
 

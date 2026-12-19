@@ -315,6 +315,7 @@ def test_bundle_serves_the_configured_interval_method(
     else:
         assert details["scale_model"] == "ridge"
         assert details["scale_folds"] is None
+        assert details["scale_link"] == "identity"
         assert details["scale_floor_value"] == pytest.approx(
             0.05 * details["mean_abs_residual"]
         )

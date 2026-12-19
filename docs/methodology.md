@@ -825,10 +825,34 @@ $$
 $$
 
 with $\hat s$ the fitted scale model, $\bar r$ the mean absolute residual of
-$\mathcal{D}_1$ and $c$ = `intervals.scale_floor` (0.05). For every fold the
-interval report gives the ratio of the 90th to the 10th percentile of
-$\hat\sigma$ over the validation rows, which measures how much the width
-varies, and the share of rows at the floor.
+$\mathcal{D}_1$ and $c$ = `intervals.scale_floor` (0.05).
+
+The floor keeps the scores finite, but a release at the floor has its residual
+divided by a small number that says nothing about its spread, and an ordinary
+residual of such a release can be among the largest scores. The quantile
+$\hat q$ then describes the floor, and the intervals of all other releases are
+wider than they need to be. With `intervals.scale_link: log` the scale model
+$\hat g$ is fitted on the logarithm of the floored residuals,
+
+$$
+\hat g(x) \approx E\left[\log \max\{r, c\,\bar r\} \mid x\right], \qquad
+\hat\sigma(x) = \max\{e^{\hat g(x)},\; c\,\bar r\},
+$$
+
+the log-linear variance model of Harvey (1976) when $\hat g$ is linear, which
+the Gaussian distribution of section 9.9 also uses. The scale is positive by
+construction. It estimates a geometric instead of an arithmetic mean of the
+residuals, a factor that $\hat q$ absorbs when the standardized residuals have
+the same distribution in every release. The floor now enters the target, where
+it raises the smallest residuals, most of them from releases with a small
+spread, so the fitted scale varies less than the true one. The guarantee holds
+for either link, and neither gives better intervals in general. The default is
+`identity`, the regression on the residuals themselves.
+
+For every fold the interval report gives the ratio of the 90th to the 10th
+percentile of $\hat\sigma$ over the validation rows, which measures how much the
+width varies, the share of rows at the floor, and that share among the largest
+tenth of the calibration scores, which shows whether $\hat q$ rests on the floor.
 
 ### 9.8 Scores of the predictive distribution
 
@@ -916,7 +940,8 @@ $$
 \hat s(x) = \max\left\{\exp \hat g(x),\; c_0 \bar r\right\},
 $$
 
-with $\hat g$ the fitted scale model, cannot fall to zero. The factor is
+with $\hat g$ the fitted scale model, cannot fall to zero. This is the log link
+of section 9.7, which this distribution always uses. The factor is
 the maximum likelihood estimate on the calibration years with the mean held
 at $\hat\mu$,
 
@@ -1893,7 +1918,8 @@ With a few hundred calibration scores $k$ is a few tens, and the interval of
 $\xi$ usually contains zero. The report also gives the share of the excesses
 whose predicted scale $\hat\sigma(x)$ lies at its floor (section 9.7). An
 ordinary residual divided by the floor is a large score, so when this share is
-high the tail describes the scale model rather than the sales.
+high the tail describes the scale model rather than the sales, and the log link
+of the scale model is the remedy.
 
 ## 10. Explanations
 

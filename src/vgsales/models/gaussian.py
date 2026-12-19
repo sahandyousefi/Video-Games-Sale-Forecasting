@@ -31,11 +31,10 @@ before the logarithm is taken, and
     \hat s(x) = \max\left\{\exp \hat g(x), \; c_0 \bar r\right\},
 
 with :math:`\hat g` the scale model fitted on :math:`\log \max\{r_i, c_0
-\bar r\}`. On the log scale the fitted scale cannot fall to zero, which a
-linear model of the absolute residuals, as used by the normalized interval,
-can do; there a scale near the floor only narrows one interval, while here
-a single calibration row with such a scale and an ordinary residual would
-inflate the factor below.
+\bar r\}`, the log link of the normalized method (``scale_link``), which is the
+default here. On the log scale the fitted scale cannot fall to zero, which a
+linear model of the absolute residuals can do, and a single calibration row
+with such a scale and an ordinary residual would inflate the factor below.
 
 Calibration
 -----------
@@ -87,8 +86,10 @@ from typing import Final
 import numpy as np
 import pandas as pd
 from scipy import stats
+from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
+from vgsales.config import LOG_LINK
 from vgsales.models.normalized import NormalizedConformalRegressor
 
 GAUSSIAN_DIAGNOSTICS: Final = ("scale_factor", "tail_ratio")
@@ -98,11 +99,11 @@ class GaussianRegressor(NormalizedConformalRegressor):
     """Gaussian predictive distribution with a fitted, calibrated scale.
 
     Parameters are those of
-    :class:`vgsales.models.normalized.NormalizedConformalRegressor`. The
-    point model and the residuals are obtained in the same way, the scale
-    model is fitted on the log of the floored absolute residuals, and the
-    calibration set sets the factor of the scale instead of a conformal
-    quantile.
+    :class:`vgsales.models.normalized.NormalizedConformalRegressor`, with
+    ``scale_link="log"`` by default: the scale model is fitted on the log of
+    the floored absolute residuals. The point model and the residuals are
+    obtained in the same way, and the calibration set sets the factor of the
+    scale instead of a conformal quantile.
 
     Attributes
     ----------
@@ -121,13 +122,34 @@ class GaussianRegressor(NormalizedConformalRegressor):
         Conformal quantile of the :math:`|e_i|` at level :math:`1 - \\alpha`.
     """
 
-    def _scale_target(self, residuals: np.ndarray) -> np.ndarray:
-        return np.log(np.maximum(residuals, self.scale_floor_))
+    scale_link = LOG_LINK
 
-    def _scale_from_prediction(self, prediction: np.ndarray) -> np.ndarray:
-        return np.exp(prediction)
+    def __init__(
+        self,
+        estimator: BaseEstimator | None = None,
+        scale_estimator: BaseEstimator | None = None,
+        alpha: float = 0.1,
+        calibration_years: int = 2,
+        scale_folds: int | None = 3,
+        scale_floor: float = 0.05,
+        scale_link: str = LOG_LINK,
+    ) -> None:
+        super().__init__(
+            estimator,
+            scale_estimator,
+            alpha=alpha,
+            calibration_years=calibration_years,
+            scale_folds=scale_folds,
+            scale_floor=scale_floor,
+            scale_link=scale_link,
+        )
 
     def _calibrate(self, X: pd.DataFrame) -> None:
+        super()._calibrate(X)
+        self._fit_scale_factor()
+
+    def _fit_scale_factor(self) -> None:
+        """Estimate the factor of the scale from the calibration scores."""
         factor = float(np.sqrt(np.mean(self.scores_**2)))
         if not factor > 0.0:
             raise ValueError("the calibration residuals of the point model are zero")

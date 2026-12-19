@@ -127,7 +127,64 @@ def test_constant_scale_reproduces_the_split_conformal_interval() -> None:
         np.testing.assert_allclose(ours, theirs)
     diagnostics = normalized.interval_diagnostics(X)
     assert tuple(diagnostics) == DIAGNOSTICS
-    assert diagnostics == {"scale_spread": pytest.approx(1.0), "floored_share": 1.0}
+    assert diagnostics == {
+        "scale_spread": pytest.approx(1.0),
+        "floored_share": 1.0,
+        "top_floored_share": 1.0,
+    }
+
+
+def test_log_link_fits_the_log_of_the_floored_residuals() -> None:
+    X, z = make_frame()
+    model = NormalizedConformalRegressor(
+        OnX(), GenreMean(), scale_folds=None, scale_link="log"
+    ).fit(X, z)
+    earlier = (X["release_year"] < 2008).to_numpy()
+    residuals = np.abs(z - model.predict(X))[earlier]
+    target = np.log(np.maximum(residuals, model.scale_floor_))
+    expected = GenreMean().fit(X[earlier], target).predict(X)
+    np.testing.assert_allclose(model.predict_scale(X), np.exp(expected))
+    X_new, z_new = make_frame(n=6000, seed=1)
+    action = (X_new["genre"] == "Action").to_numpy()
+    scale = model.predict_scale(X_new)
+    # The floor raises the small log residuals, most often those of the quiet
+    # genre, so the fitted ratio stays below the true one.
+    assert 4.0 < scale[~action].mean() / scale[action].mean() < 5.0
+    covered = _covered(model, X_new, z_new)
+    assert covered.mean() == pytest.approx(0.9, abs=0.02)
+    for group in (action, ~action):
+        assert covered[group].mean() == pytest.approx(0.9, abs=0.05)
+
+
+def test_log_link_keeps_the_top_scores_away_from_the_floor() -> None:
+    rng = np.random.default_rng(12)
+    X, _ = make_frame(seed=2)
+    # The spread grows with the exponential of x, so the linear scale model
+    # predicts negative scales for the releases with small x.
+    noise = rng.normal(size=len(X)) * np.exp(1.2 * X["x"].to_numpy())
+    z = 1.0 + 0.5 * X["x"].to_numpy() + noise
+    fits = {
+        link: NormalizedConformalRegressor(OnX(), OnX(), scale_link=link).fit(X, z)
+        for link in ("identity", "log")
+    }
+    shares = {link: fit.interval_diagnostics(X) for link, fit in fits.items()}
+    assert shares["identity"]["floored_share"] > 0.1
+    assert shares["identity"]["top_floored_share"] > 0.5
+    assert shares["log"]["top_floored_share"] < 0.05
+
+    latest = (X["release_year"] >= 2008).to_numpy()
+    identity = fits["identity"]
+    order = np.argsort(identity.scores_)[-int(np.ceil(0.1 * latest.sum())) :]
+    at_floor = identity.predict_scale(X[latest]) <= identity.scale_floor_
+    assert identity.top_floored_share_ == pytest.approx(at_floor[order].mean())
+
+
+def test_estimators_pickled_before_the_link_option_keep_the_identity() -> None:
+    X, z = make_frame(n=500)
+    model = NormalizedConformalRegressor(OnX(), GenreMean()).fit(X, z)
+    expected = model.predict_scale(X)
+    del model.__dict__["scale_link"]
+    np.testing.assert_allclose(model.predict_scale(X), expected)
 
 
 def test_cross_fitting_keeps_the_rows_of_a_title_together() -> None:
@@ -167,6 +224,7 @@ def test_empty_batch_diagnostics() -> None:
         ({"scale_floor": 0.0}, ValueError, "scale_floor"),
         ({"scale_floor": 1.5}, ValueError, "scale_floor"),
         ({"scale_floor": "low"}, TypeError, "scale_floor"),
+        ({"scale_link": "sqrt"}, ValueError, "scale_link"),
     ],
 )
 def test_invalid_parameters(params: dict, error: type, match: str) -> None:

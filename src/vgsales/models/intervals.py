@@ -21,7 +21,8 @@ all methods can be cross-validated on identical folds by
 - ``normalized``: split conformal intervals around the same point model with
   calibration residuals divided by the prediction of
   ``intervals.scale_model``, fitted on the absolute residuals of the point
-  model (:mod:`vgsales.models.normalized`).
+  model or, with ``intervals.scale_link: log``, on their logarithm
+  (:mod:`vgsales.models.normalized`).
 - ``gaussian``: a Gaussian predictive distribution of the modelling-scale
   target around the same point model, with the scale model of the
   ``normalized`` method and its factor estimated on the calibration years
@@ -266,6 +267,7 @@ def conformal_interval(
             scale if scale is not None else make_model(settings.scale_model, config),
             scale_folds=settings.scale_folds,
             scale_floor=settings.scale_floor,
+            scale_link=settings.scale_link,
             **common,
         )
     return SplitConformalRegressor(point, **common)
@@ -339,6 +341,7 @@ def make_interval_model(method: str, config: Config) -> BaseEstimator:
             random_state=config.seed,
             tail=settings.conformal_distribution_tail,
             tail_share=settings.tail_share,
+            scale_link=settings.scale_link,
         )
     if method in ("gaussian", "student_t"):
         distribution = GaussianRegressor if method == "gaussian" else StudentTRegressor

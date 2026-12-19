@@ -40,6 +40,7 @@ from vgsales.evaluation.reports import (
     SHAP_JSON,
     SHAP_MARKDOWN,
     SYNTHETIC,
+    _interval_design,
     ablation_stem,
     adaptive_pivot,
     adaptive_record,
@@ -1036,3 +1037,17 @@ def test_slate_report(tmp_path: Path) -> None:
     plain = slate_markdown(evaluation)
     assert "(point model: the point model; scale model: the scale model)" in plain
     assert "latest training years" in plain
+
+
+def test_interval_design_names_the_link_of_the_scale_model() -> None:
+    settings = {"point_model": "ridge", "scale_model": "ridge", "scale_folds": 3}
+    methods = ["normalized", "conformal_distribution", "gaussian"]
+    metadata = {"config": {"intervals": settings}}
+    normalized, distribution, gaussian = _interval_design(metadata, methods)
+    assert "ridge, fitted on absolute residuals" in normalized
+    assert "scale model ridge with identity link" in distribution
+    assert "fitted on the log of the absolute residuals" in gaussian
+    settings["scale_link"] = "log"
+    normalized, distribution, _ = _interval_design(metadata, methods)
+    assert "fitted on the log of the absolute residuals" in normalized
+    assert "scale model ridge with log link" in distribution

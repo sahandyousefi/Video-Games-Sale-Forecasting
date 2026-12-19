@@ -341,6 +341,7 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.scale_model == "ridge"
     assert cfg.intervals.scale_folds == 3
     assert cfg.intervals.scale_floor == pytest.approx(0.05)
+    assert cfg.intervals.scale_link == "identity"
     assert cfg.intervals.bundle_method == "conformal"
     assert cfg.intervals.bundle_gamma == pytest.approx(0.25)
     assert cfg.intervals.n_levels == 19
@@ -414,6 +415,7 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"scale_folds": 1}}, ValueError),
         ({"intervals": {"scale_folds": 2.0}}, TypeError),
         ({"intervals": {"scale_floor": 0}}, ValueError),
+        ({"intervals": {"scale_link": "sqrt"}}, ValueError),
         ({"intervals": {"adaptive_years": 0}}, ValueError),
         ({"intervals": {"adaptive_years": 2.5}}, TypeError),
         ({"intervals": {"adaptive_gammas": []}}, ValueError),

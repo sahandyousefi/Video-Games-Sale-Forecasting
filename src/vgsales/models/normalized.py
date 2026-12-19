@@ -55,6 +55,43 @@ unbounded scores and degenerate intervals. The scale is therefore floored at
     \hat\sigma(x) = \max\left\{\hat s(x), \; c \, \bar r\right\},
 
 with :math:`\hat s` the fitted scale model and :math:`c` = ``scale_floor``.
+
+The floor bounds the damage but does not remove its cause. Releases at the
+floor have their residuals divided by a small number that says nothing about
+their spread, and an ordinary residual of such a release can be the largest
+score of the calibration set. The quantile :math:`\hat q` then describes the
+floor, and every other interval is wider than it needs to be. With
+``scale_link="log"`` the scale model is fitted on the logarithm of the floored
+residuals instead,
+
+.. math::
+
+    \hat g \approx E[\log \max\{r_i, c \, \bar r\} \mid x], \qquad
+    \hat\sigma(x) = \max\left\{e^{\hat g(x)}, \; c \, \bar r\right\},
+
+the log-linear variance model of Harvey (1976) when :math:`\hat g` is linear. It
+is positive by construction, and effects multiply, so a small scale in two
+attributes gives a smaller scale and not a negative one. The exponential
+estimates a geometric mean of the residuals, which is below their mean by a
+factor that is constant when the standardized residuals have the same
+distribution in every release, and a constant factor is absorbed by
+:math:`\hat q`. The guarantee does not depend on the link. The floor enters the
+target of the log link: it raises the smallest residuals, most of them from
+releases with a small spread, so the fitted scale varies less between releases
+than the true one, the more so the higher the floor. Neither link is better in
+general, and the comparison is made on the folds.
+
+``top_floored_share``, the share of releases at the floor among the largest
+tenth of the calibration scores, shows whether the quantile rests on the floor.
+
+References
+----------
+Harvey, A. C. (1976). Estimating regression models with multiplicative
+heteroscedasticity. Econometrica, 44(3), 461-465.
+
+Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J. and Wasserman, L. (2018).
+Distribution-free predictive inference for regression. Journal of the American
+Statistical Association, 113(523), 1094-1111.
 """
 
 from __future__ import annotations
@@ -67,10 +104,12 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.model_selection import GroupKFold
 from sklearn.utils.validation import check_is_fitted
 
+from vgsales.config import IDENTITY_LINK, LOG_LINK, SCALE_LINKS
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.conformal import SplitConformalRegressor
 
-DIAGNOSTICS: Final = ("scale_spread", "floored_share")
+DIAGNOSTICS: Final = ("scale_spread", "floored_share", "top_floored_share")
+TOP_SHARE: Final = 0.1
 
 
 def _fold_groups(X: pd.DataFrame) -> np.ndarray:
@@ -141,6 +180,9 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
     scale_floor : float, default 0.05
         Lower bound of the scale as a fraction of the mean absolute residual
         of the proper training set, in (0, 1].
+    scale_link : {"identity", "log"}, default "identity"
+        Whether the scale model is fitted on the absolute residuals or on the
+        logarithm of the floored ones, with its exponential as the scale.
 
     Attributes
     ----------
@@ -156,7 +198,13 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         Normalized scores of the calibration rows.
     quantile_ : float
         Conformal quantile :math:`\\hat q` of the normalized scores.
+    top_floored_share_ : float
+        Share of rows with the scale at its floor among the largest tenth of
+        the calibration scores.
     """
+
+    # Estimators pickled before the option existed fitted the residuals.
+    scale_link = IDENTITY_LINK
 
     def __init__(
         self,
@@ -166,6 +214,7 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         calibration_years: int = 2,
         scale_folds: int | None = 3,
         scale_floor: float = 0.05,
+        scale_link: str = IDENTITY_LINK,
     ) -> None:
         super().__init__(
             estimator=estimator, alpha=alpha, calibration_years=calibration_years
@@ -173,6 +222,7 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         self.scale_estimator = scale_estimator
         self.scale_folds = scale_folds
         self.scale_floor = scale_floor
+        self.scale_link = scale_link
 
     def _check_scale_params(self) -> None:
         if self.scale_estimator is None:
@@ -189,6 +239,10 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
             raise TypeError(f"scale_floor must be a number, got {floor!r}")
         if not 0.0 < floor <= 1.0:
             raise ValueError(f"scale_floor must lie in (0, 1], got {floor}")
+        if self.scale_link not in SCALE_LINKS:
+            raise ValueError(
+                f"scale_link must be one of {SCALE_LINKS}, got {self.scale_link!r}"
+            )
 
     def fit(self, X: pd.DataFrame, y: np.ndarray) -> NormalizedConformalRegressor:
         """Fit the point and scale models on the earlier years, then calibrate.
@@ -223,18 +277,24 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         self.scale_estimator_ = clone(self.scale_estimator).fit(X, target)
 
     def _scale_target(self, residuals: np.ndarray) -> np.ndarray:
-        """Target of the scale model; subclasses may transform the residuals."""
+        """Target of the scale model: the residuals or the log of the floored ones."""
+        if self.scale_link == LOG_LINK:
+            return np.log(np.maximum(residuals, self.scale_floor_))
         return residuals
 
-    def _scale_from_prediction(self, prediction: np.ndarray) -> np.ndarray:
-        """Inverse of :meth:`_scale_target` applied to the scale model's output."""
-        return prediction
+    def _calibrate(self, X: pd.DataFrame) -> None:
+        n_top = int(np.ceil(TOP_SHARE * self.scores_.size))
+        top = np.argsort(self.scores_, kind="stable")[-n_top:]
+        at_floor = self.predict_scale(X.iloc[top]) <= self.scale_floor_
+        self.top_floored_share_ = float(at_floor.mean())
 
     def predict_scale(self, X: pd.DataFrame) -> np.ndarray:
         """Floored scale :math:`\\hat\\sigma(x)` of each row of ``X``."""
         check_is_fitted(self, "scale_estimator_")
         prediction = np.asarray(self.scale_estimator_.predict(X), dtype=np.float64)
-        return np.maximum(self._scale_from_prediction(prediction), self.scale_floor_)
+        if self.scale_link == LOG_LINK:
+            prediction = np.exp(prediction)
+        return np.maximum(prediction, self.scale_floor_)
 
     def _scores(self, X: pd.DataFrame, z: np.ndarray) -> np.ndarray:
         """Absolute residuals of the calibration rows divided by their scale."""
@@ -254,9 +314,9 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         -------
         dict of str to float
             The keys of :data:`DIAGNOSTICS`: the ratio of the 90th to the
-            10th percentile of the scale over the batch, and the share of
-            rows whose scale is at the floor. Both are NaN for an empty
-            batch.
+            10th percentile of the scale over the batch, the share of rows
+            whose scale is at the floor, and that share among the largest
+            tenth of the calibration scores. All are NaN for an empty batch.
         """
         if not len(X):
             return dict.fromkeys(DIAGNOSTICS, float("nan"))
@@ -265,4 +325,5 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
         return {
             "scale_spread": float(high / low),
             "floored_share": float(np.mean(scale <= self.scale_floor_)),
+            "top_floored_share": self.top_floored_share_,
         }

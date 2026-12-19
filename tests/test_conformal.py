@@ -357,6 +357,11 @@ def test_interval_methods_registry() -> None:
     assert distribution.scale_estimator is not None
     for key in ("alpha", "calibration_years", "scale_folds", "scale_floor"):
         assert getattr(distribution, key) == getattr(normalized, key)
+    assert distribution.scale_link == normalized.scale_link == "identity"
+    assert gaussian.scale_link == student.scale_link == "log"
+    logged = config_from_dict({"intervals": {**settings, "scale_link": "log"}})
+    for method in ("normalized", "conformal_distribution", "gaussian"):
+        assert make_interval_model(method, logged).scale_link == "log"
     assert distribution.n_levels == normalized_config.intervals.n_levels
     assert distribution.random_state == normalized_config.seed
     assert (distribution.tail, distribution.tail_share) == ("pareto", 0.1)
@@ -530,7 +535,7 @@ def test_normalized_intervals_on_the_folds(dataset) -> None:
     model = make_interval_model("normalized", config)
     splitter = ExpandingWindowSplit(n_splits=3, min_train_years=6)
     result = cross_validate_intervals(model, X, y, splitter, alpha=0.1)
-    assert result.diagnostics == ("scale_spread", "floored_share")
+    assert result.diagnostics == ("scale_spread", "floored_share", "top_floored_share")
     folds = result.per_fold
     assert (folds["scale_spread"] >= 1.0).all()
     assert folds["floored_share"].between(0.0, 1.0).all()

@@ -547,7 +547,8 @@ the status of every logged forecast, the lead times and the scores by bundle
     with the calibration years, and the difference between their probabilities
     at a volume is a measure of what is not known there. When a large share
     of the excesses has its scale at the floor, do not use the probabilities
-    beyond the largest score.
+    beyond the largest score before the scale model is refitted with
+    `intervals.scale_link: log` (section 9.7).
 23. Switch on the forecast log before the service is used for a decision, since
     a forecast that was not recorded cannot be scored later, and reconcile it
     with every new extract. The log names planned releases and needs the

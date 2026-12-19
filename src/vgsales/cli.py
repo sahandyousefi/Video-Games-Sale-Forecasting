@@ -860,7 +860,8 @@ def _print_bundle(bundle: ModelBundle) -> None:
         )
     elif bundle.interval_method == "normalized":
         print(
-            f"normalized intervals with scale model {details['scale_model']}: "
+            f"normalized intervals with scale model {details['scale_model']} "
+            f"({details['scale_link']} link): "
             f"quantile {bundle.quantile:.4f} of the normalized scores, scale "
             f"floor {details['scale_floor_value']:.4f}, for {level}"
         )
@@ -1658,6 +1659,7 @@ def _simulate(args: argparse.Namespace, config: Config) -> int:
         min_group_size=intervals.min_group_size,
         scale_folds=intervals.scale_folds,
         scale_floor=intervals.scale_floor,
+        scale_link=intervals.scale_link,
         n_levels=intervals.n_levels,
         seed=config.seed,
     )

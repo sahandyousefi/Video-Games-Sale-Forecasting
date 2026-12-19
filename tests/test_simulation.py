@@ -208,6 +208,11 @@ def test_simulation_is_reproducible_and_checks_calibration_size():
     assert first.static.equals(second.static)
     assert first.sequential.equals(second.sequential)
     assert first.pit.equals(second.pit)
+    logged = simulate_coverage(SMALL, scale_link="log", **kwargs)
+    methods = first.static.groupby("method")["coverage"].apply(list)
+    changed = logged.static.groupby("method")["coverage"].apply(list)
+    assert changed["split"] == methods["split"]
+    assert changed["normalized"] != methods["normalized"]
     with pytest.raises(ValueError, match="below"):
         simulate_coverage(SMALL, alpha=0.001, n_replications=1)
     with pytest.raises(ValueError, match="does not contain"):
