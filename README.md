@@ -313,7 +313,12 @@ quantity rules in Murphy diagrams.
 [`notebooks/06_conformal_distributions.ipynb`](notebooks/06_conformal_distributions.ipynb)
 builds the conformal predictive distribution, averages it with other
 distributions and reads event probabilities and reliability diagrams from
-them. All six fall back to the synthetic generator when the extract is
+them.
+[`notebooks/07_model_risk.ipynb`](notebooks/07_model_risk.ipynb) finds the
+models that the out-of-fold releases cannot tell apart, bounds the miss rate
+of the intervals when some sales are still to come, reconciles a simulated
+forecast log with its outcomes and compares tail models of the calibration
+scores. All seven fall back to the synthetic generator when the extract is
 absent.
 
 ```bash
@@ -335,7 +340,7 @@ service.
 |-- constraints/service.txt    library versions of the service image
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology, model card and model validation summary
-|-- notebooks/                 original notebook, EDA, modelling, interval, decision, recalibration and conformal distribution walkthroughs
+|-- notebooks/                 original notebook, EDA, modelling, interval, decision, recalibration, conformal distribution and model risk walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
 |   |-- cli.py                 command-line entry point

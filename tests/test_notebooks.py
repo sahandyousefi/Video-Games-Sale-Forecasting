@@ -11,6 +11,8 @@ MODELING = ROOT / "notebooks" / "02_modeling.ipynb"
 INTERVALS = ROOT / "notebooks" / "03_intervals.ipynb"
 DECISIONS = ROOT / "notebooks" / "04_decisions.ipynb"
 RECALIBRATION = ROOT / "notebooks" / "05_recalibration.ipynb"
+CONFORMAL = ROOT / "notebooks" / "06_conformal_distributions.ipynb"
+MODEL_RISK = ROOT / "notebooks" / "07_model_risk.ipynb"
 
 
 def _cells(path: Path) -> list[dict]:
@@ -35,7 +37,7 @@ def _run(path: Path) -> dict[str, object]:
 
 @pytest.mark.parametrize(
     "path",
-    [EDA, MODELING, INTERVALS, DECISIONS, RECALIBRATION],
+    [EDA, MODELING, INTERVALS, DECISIONS, RECALIBRATION, CONFORMAL, MODEL_RISK],
     ids=lambda path: path.stem,
 )
 def test_notebook_is_committed_without_outputs(path: Path) -> None:
@@ -109,3 +111,24 @@ def test_recalibration_notebook_runs_on_synthetic_data() -> None:
     assert integrals["area_cost"].to_numpy() == pytest.approx(
         integrals["cost"].to_numpy()
     )
+
+
+def test_model_risk_notebook_runs_on_synthetic_data() -> None:
+    namespace = _run(MODEL_RISK)
+    assert namespace["SOURCE"] == "synthetic"
+    model_set = namespace["model_set"]
+    assert set(model_set.table.index) == set(namespace["MODELS"])
+    assert model_set.members[0] == model_set.table.index[0]
+    assert namespace["inside"].all()
+
+    outcomes = namespace["outcomes"]
+    counts = outcomes.counts()
+    assert namespace["n_invalid"] == 0
+    assert sum(counts.values()) == len(namespace["queue"])
+    assert counts["scored"] > 0 and counts["superseded"] > 0
+    assert counts["late"] == counts["in_sample"] == counts["absent"] == 0
+    assert list(outcomes.by_bundle()["level_updates"]) == [0, 1]
+
+    tail = namespace["tail"]
+    assert tail.shape_low <= tail.shape <= tail.shape_high
+    assert len(namespace["tails"].folds) == len(namespace["results"]["ridge"].per_fold)
