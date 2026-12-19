@@ -13,6 +13,7 @@ release years that the model has not seen.
 |-- .github/workflows/ci.yml   lint and tests on every push
 |-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, model_set, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
+|-- constraints/service.txt    pinned library versions of the service image
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology, model card and model validation summary
 |-- notebooks/                 exploration and walkthrough notebooks
@@ -21,8 +22,8 @@ release years that the model has not seen.
 |-- src/vgsales/
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
-|   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index)
+|   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration, library versions and their pins
+|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index, environment)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -238,7 +239,6 @@ outcomes later (finding F7). Probabilities of very large volumes rest on an
 assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
-- [ ] 20.5 Pin the library versions of the service image with a constraints file that the container job of the CI installs and checks.
 - [ ] 20.6 Add `notebooks/07_model_risk.ipynb`, a walkthrough of the model confidence set, the coverage bounds, the forecast log and the tail model on synthetic data.
 - [ ] 20.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
 - [ ] 20.8 Set the penalty of the classifier of the weighted conformal method without the `C` argument of `LogisticRegression`, which scikit-learn 1.10 deprecates and 1.14 removes, on all supported versions.
@@ -404,3 +404,4 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [x] 2026-12-17: 20.3b Add a `vgsales reconcile` command that joins a forecast log with a later extract and reports the errors, the coverage and the backtests of the served forecasts.
 - [x] 2026-12-17: 20.4a Add a generalized Pareto tail (Pickands, 1975; McNeil and Frey, 2000) fitted to the calibration scores of the conformal predictive distribution above a high threshold, with profile likelihood intervals of the shape parameter.
 - [x] 2026-12-17: 20.4b Use the fitted tail for the exceedance probabilities of `vgsales events` beyond the outermost scores, and compare it with the exponential tail on the folds.
+- [x] 2026-12-19: 20.5 Pin the library versions of the service image with a constraints file that the container job of the CI installs and checks.

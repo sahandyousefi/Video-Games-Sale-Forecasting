@@ -262,8 +262,8 @@ count each other in the platform features, and `GET /health` reports the
 model, the interval method, the working level of the intervals with the
 history of its updates, the fitting years, the calibration years, and the
 fingerprints and library versions of the fit. Loading a bundle under
-other library versions than those it records raises a warning. Invalid requests are answered with status 422 and one
-entry per failed check.
+other library versions than those it records raises a warning. Invalid
+requests are answered with status 422 and one entry per failed check.
 
 Once the sales of release years after the fitting years are known, the
 working level of a saved bundle is updated by the adaptive conformal rule,
@@ -283,6 +283,14 @@ make docker-build EXTRAS=serve,gbm
 make docker-bundle BUNDLE=models/lightgbm_bundle.joblib BUNDLE_ARGS="--model lightgbm"
 make docker-run BUNDLE=models/lightgbm_bundle.joblib
 ```
+
+The image installs its direct and indirect dependencies at the versions
+pinned in [`constraints/service.txt`](constraints/service.txt), so a rebuild
+gives the same library versions. `make docker-check` compares the versions
+installed in the image with the file through
+`vgsales environment --constraints`, and fails when one departs from its pin or
+has none. `make constraints UPGRADE=--upgrade` resolves the file again with uv,
+after which bundles have to be fitted again in the new image.
 
 ### Notebooks and tests
 
@@ -314,8 +322,9 @@ make check   # ruff check, ruff format --check and pytest
 
 The tests run on synthetic data. Continuous integration runs the core suite
 on Python 3.10 and 3.12, separate jobs with the boosting, tuning, tracking,
-serving and deep learning extras, and a job that builds the image, fits a
-bundle inside it and queries the service.
+serving and deep learning extras, and a job that builds the image, checks its
+library versions against the pins, fits a bundle inside it and queries the
+service.
 
 ## Repository layout
 
@@ -323,6 +332,7 @@ bundle inside it and queries the service.
 .
 |-- .github/workflows/ci.yml   lint, tests and container build
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
+|-- constraints/service.txt    library versions of the service image
 |-- data/README.md             source, license, schema, acquisition
 |-- docs/                      methodology, model card and model validation summary
 |-- notebooks/                 original notebook, EDA, modelling, interval, decision, recalibration and conformal distribution walkthroughs

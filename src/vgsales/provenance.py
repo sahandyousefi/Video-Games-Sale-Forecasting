@@ -27,6 +27,11 @@ other versions of the libraries it recorded raises a warning
 (:func:`environment_differences`), since joblib files are only guaranteed to
 load correctly with the versions that wrote them.
 
+The service image installs the versions pinned in ``constraints/service.txt``.
+:func:`pin_violations` compares the distributions installed in an environment
+with such a file (:func:`read_pins`), including indirect dependencies, which
+the environment record leaves out.
+
 Reports show the first :data:`SHORT_LENGTH` hexadecimal digits of each
 digest; JSON files and bundles keep the full digest.
 """
@@ -36,7 +41,8 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Collection, Mapping, Sequence
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Final
@@ -67,8 +73,14 @@ LIBRARIES: Final = (
     "pydantic",
     "matplotlib",
 )
+# Distributions that a constraints file leaves open: the package itself and the
+# installers, which are not imported at run time.
+UNPINNED: Final = ("vgsales", "pip", "setuptools", "wheel")
 SHORT_LENGTH: Final = 12
 _CHUNK: Final = 1 << 20
+_PIN: Final = re.compile(
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*==\s*(?P<version>[A-Za-z0-9.+!_-]+)"
+)
 
 
 def file_digest(path: str | Path) -> str:
@@ -179,6 +191,98 @@ def environment_differences(
         if name in new and old[name] != new[name]:
             changes.append(f"{name} {old[name]} -> {new[name]}")
     return changes
+
+
+def _canonical_name(name: str) -> str:
+    """Return the normalized form of a distribution name (PEP 503)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def installed_versions() -> dict[str, str]:
+    """Return the version of every installed distribution by normalized name."""
+    versions: dict[str, str] = {}
+    for dist in importlib_metadata.distributions():
+        name = dist.metadata["Name"]
+        if name:
+            # Distributions come in the order of sys.path, so the first one wins.
+            versions.setdefault(_canonical_name(name), dist.version)
+    return dict(sorted(versions.items()))
+
+
+def read_pins(path: str | Path) -> dict[str, str]:
+    """Read the pinned versions of a pip constraints file.
+
+    Parameters
+    ----------
+    path : str or Path
+        File with one ``name==version`` entry per line. Comments, blank
+        lines and environment markers are ignored.
+
+    Returns
+    -------
+    dict of str to str
+        Pinned version by normalized distribution name.
+
+    Raises
+    ------
+    ValueError
+        If an entry is not an exact pin, if a distribution is pinned twice
+        or if the file holds no pins.
+    """
+    pins: dict[str, str] = {}
+    text = Path(path).read_text(encoding="utf-8")
+    for number, line in enumerate(text.splitlines(), start=1):
+        entry = re.sub(r"(^|\s)#.*", "", line).split(";")[0].strip()
+        if not entry:
+            continue
+        match = _PIN.fullmatch(entry)
+        if match is None:
+            raise ValueError(f"{path}:{number}: expected name==version, got {entry!r}")
+        name = _canonical_name(match["name"])
+        if name in pins:
+            raise ValueError(f"{path}:{number}: {name} is pinned twice")
+        pins[name] = match["version"]
+    if not pins:
+        raise ValueError(f"{path} pins no versions")
+    return pins
+
+
+def pin_violations(
+    pins: Mapping[str, str],
+    installed: Mapping[str, str],
+    ignore: Collection[str] = UNPINNED,
+) -> list[str]:
+    """List the installed distributions that depart from their pins.
+
+    A pinned distribution that is not installed is no violation, since a
+    constraints file covers all optional extras. An installed distribution
+    without a pin is one, because the next build can install another version
+    of it.
+
+    Parameters
+    ----------
+    pins : mapping of str to str
+        Pinned versions, from :func:`read_pins`.
+    installed : mapping of str to str
+        Installed versions, from :func:`installed_versions`.
+    ignore : collection of str, default UNPINNED
+        Distributions that need no pin.
+
+    Returns
+    -------
+    list of str
+        Entries ``"<name> <pinned> -> <installed>"`` and ``"<name>
+        <installed> is not pinned"``, empty when every version is pinned.
+    """
+    violations = []
+    for name, version in installed.items():
+        if name in ignore:
+            continue
+        if name not in pins:
+            violations.append(f"{name} {version} is not pinned")
+        elif pins[name] != version:
+            violations.append(f"{name} {pins[name]} -> {version}")
+    return violations
 
 
 def fingerprints(

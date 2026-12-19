@@ -19,7 +19,7 @@ from vgsales.models.registry import is_available
 from vgsales.models.student_t import DF_BOUNDS
 from vgsales.models.target import SmearedTargetRegressor
 from vgsales.models.weighting import RecencyWeightedRegressor
-from vgsales.provenance import file_digest
+from vgsales.provenance import UNPINNED, file_digest, installed_versions
 from vgsales.tuning.store import load_tuned, read_tuned
 
 ROOT = DEFAULT_CONFIG_PATH.parents[1]
@@ -389,6 +389,26 @@ def test_data_sources_are_mutually_exclusive() -> None:
 def test_build_model_uses_configured_parameters() -> None:
     config = config_from_dict({"models": {"params": {"ridge": {"alpha": 7.5}}}})
     assert build_model("ridge", config)[-1].alpha == 7.5
+
+
+def test_environment_checks_the_installed_versions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["environment"]) == 0
+    out = capsys.readouterr().out
+    assert f"numpy          {np.__version__}" in out
+    assert "environment fingerprint" in out
+
+    versions = {k: v for k, v in installed_versions().items() if k not in UNPINNED}
+    path = tmp_path / "constraints.txt"
+    path.write_text("".join(f"{k}=={v}\n" for k, v in versions.items()))
+    assert main(["environment", "--constraints", str(path)]) == 0
+    assert "all installed versions match" in capsys.readouterr().out
+
+    versions["numpy"] = "0.1"
+    path.write_text("".join(f"{k}=={v}\n" for k, v in versions.items()))
+    assert main(["environment", "--constraints", str(path)]) == 1
+    assert f"numpy 0.1 -> {np.__version__}" in capsys.readouterr().out
 
 
 def test_module_entry_point() -> None:

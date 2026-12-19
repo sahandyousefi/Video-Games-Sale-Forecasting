@@ -21,8 +21,11 @@ from vgsales.provenance import (
     file_digest,
     fingerprints,
     frame_digest,
+    installed_versions,
     library_version,
+    pin_violations,
     provenance,
+    read_pins,
     short,
 )
 
@@ -125,3 +128,59 @@ def test_provenance_adds_the_environment_fingerprint() -> None:
         CONFIG: config_digest(config),
         ENVIRONMENT: environment_digest(environment()),
     }
+
+
+def test_read_pins_ignores_comments_and_markers(tmp_path: Path) -> None:
+    path = tmp_path / "constraints.txt"
+    path.write_text(
+        "# resolved versions\n"
+        "\n"
+        "NumPy==2.5.0  # via pandas, vgsales (pyproject.toml)\n"
+        "pydantic_core == 2.50.5\n"
+        'nvidia-nccl-cu13==2.32.7 ; platform_system == "Linux"\n'
+    )
+    assert read_pins(path) == {
+        "numpy": "2.5.0",
+        "pydantic-core": "2.50.5",
+        "nvidia-nccl-cu13": "2.32.7",
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("numpy>=2.0\n", "2: expected name==version"),
+        ("numpy==2.*\n", "2: expected name==version"),
+        ("pandas==3.0.1\n", "2: pandas is pinned twice"),
+    ],
+)
+def test_read_pins_rejects_open_and_repeated_versions(
+    text: str, message: str, tmp_path: Path
+) -> None:
+    path = tmp_path / "constraints.txt"
+    path.write_text("pandas==3.0.0\n" + text)
+    with pytest.raises(ValueError, match=message):
+        read_pins(path)
+
+
+def test_read_pins_rejects_an_empty_file(tmp_path: Path) -> None:
+    path = tmp_path / "constraints.txt"
+    path.write_text("# nothing\n")
+    with pytest.raises(ValueError, match="pins no versions"):
+        read_pins(path)
+
+
+def test_installed_versions_use_normalized_names() -> None:
+    versions = installed_versions()
+    assert versions["scikit-learn"] == library_version("scikit-learn")
+    assert versions["pyyaml"] == library_version("PyYAML")
+
+
+def test_pin_violations_list_changed_and_unpinned_versions() -> None:
+    pins = {"numpy": "2.5.0", "pandas": "3.0.0", "xgboost": "3.4.1"}
+    installed = {"numpy": "2.5.0", "pandas": "3.1.0", "six": "1.17.0", "pip": "26.0"}
+    assert pin_violations(pins, installed) == [
+        "pandas 3.0.0 -> 3.1.0",
+        "six 1.17.0 is not pinned",
+    ]
+    assert pin_violations(pins, {"numpy": "2.5.0", "vgsales": "0.1.0"}) == []

@@ -77,6 +77,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: make docker-build IMAGE=vgsales:ci
+      - name: Check the installed versions against the constraints
+        run: make docker-check IMAGE=vgsales:ci
       - name: Fit a synthetic bundle inside the image
         run: make docker-bundle IMAGE=vgsales:ci BUNDLE_ARGS="--synthetic 1500"
       - name: Serve the bundle

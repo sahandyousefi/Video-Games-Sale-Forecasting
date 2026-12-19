@@ -6,6 +6,11 @@
 # `make docker-bundle` fits one inside the image. Boosting models need the gbm
 # extras (make docker-build EXTRAS=serve,gbm).
 #
+# Direct and indirect dependencies are installed at the versions pinned in
+# constraints/service.txt, which are resolved for Python 3.12 with the serve and
+# gbm extras (make constraints). `make docker-check` compares the versions
+# installed in the image with that file.
+#
 # VGSALES_FORECAST_LOG names a file to which the service appends its forecasts.
 # It is unset by default and must lie on a mounted volume, since the container
 # file system is lost with the container (make docker-run LOG_DIR=logs).
@@ -20,8 +25,10 @@ RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
+COPY constraints ./constraints
 COPY src ./src
-RUN pip install ".[${EXTRAS}]"
+RUN pip install --constraint constraints/service.txt ".[${EXTRAS}]" \
+    && pip check
 
 FROM python:${PYTHON_VERSION}-slim
 # OpenMP runtime loaded by LightGBM and XGBoost.
@@ -30,6 +37,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin vgsales
 COPY --from=build /opt/venv /opt/venv
+COPY --from=build /src/constraints/service.txt /app/constraints.txt
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -161,6 +161,12 @@ flags directories whose reports come from more than one extract,
 configuration or environment. ``make reproduce`` runs the pipeline in order
 and ends with it.
 
+``vgsales environment`` prints the Python and library versions that reports
+and bundles record, with their fingerprint. With ``--constraints`` it checks
+every installed distribution against the versions pinned in a constraints file
+and exits with status 1 when one departs from its pin or has none, which is the
+check of the service image. It reads neither the configuration nor an extract.
+
 All other commands read the extract from ``data.raw_path`` unless ``--data`` or
 ``--synthetic`` is given, and write JSON and markdown reports to
 ``output.report_dir``. Every report, saved model and bundle records the
@@ -376,7 +382,17 @@ from vgsales.monitoring.report import (
     DriftSettings,
     drift_report,
 )
-from vgsales.provenance import DATA, file_digest, provenance, short
+from vgsales.provenance import (
+    DATA,
+    environment,
+    environment_digest,
+    file_digest,
+    installed_versions,
+    pin_violations,
+    provenance,
+    read_pins,
+    short,
+)
 from vgsales.serving.bundle import ModelBundle, fit_bundle
 from vgsales.serving.forecast_log import read_forecast_log
 from vgsales.tracking import (
@@ -2110,6 +2126,23 @@ def _index(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def _environment(args: argparse.Namespace, config: Config | None) -> int:
+    record = environment()
+    print(f"Python {record['python']} on {record['platform']}")
+    for name, version in record["libraries"].items():
+        print(f"{name:<14} {version}")
+    print(f"environment fingerprint {short(environment_digest(record))}")
+    if args.constraints is None:
+        return 0
+    violations = pin_violations(read_pins(args.constraints), installed_versions())
+    if violations:
+        print(f"\ndepartures from {args.constraints}:")
+        print("\n".join(f"  {entry}" for entry in violations))
+        return 1
+    print(f"\nall installed versions match {args.constraints}")
+    return 0
+
+
 def _recency_models(
     args: argparse.Namespace, config: Config
 ) -> tuple[list[str], list[str]]:
@@ -2644,6 +2677,19 @@ def _parser() -> argparse.ArgumentParser:
     index.add_argument("-v", "--verbose", action="store_true", help="log progress")
     index.set_defaults(handler=_index)
 
+    versions = commands.add_parser(
+        "environment", help="print the recorded library versions and check pins"
+    )
+    versions.add_argument(
+        "--constraints",
+        type=Path,
+        metavar="FILE",
+        help="constraints file with name==version entries; exit with status 1 "
+        "when an installed version departs from its pin or has none",
+    )
+    versions.add_argument("-v", "--verbose", action="store_true", help="log progress")
+    versions.set_defaults(handler=_environment, config=None)
+
     search = commands.add_parser(
         "tune",
         parents=[common],
@@ -2674,7 +2720,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     try:
-        config = load_config(args.config)
+        config = None if args.config is None else load_config(args.config)
         return args.handler(args, config)
     except (OSError, ImportError, ValueError, TypeError) as error:
         if args.verbose:

@@ -1,10 +1,20 @@
 import importlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+
+from vgsales.provenance import read_pins
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+CONSTRAINTS = "constraints/service.txt"
 
 
 def instructions(path: Path) -> list[tuple[str, str]]:
@@ -81,3 +91,29 @@ def test_build_copies_only_the_package_sources(steps: list[tuple[str, str]]) -> 
     # pyproject.toml names the readme and the license file, so both are needed.
     assert {"pyproject.toml", "README.md", "LICENSE", "src"} <= copied
     assert copied <= build_context()
+
+
+def test_image_installs_and_carries_the_constraints(
+    steps: list[tuple[str, str]],
+) -> None:
+    (install,) = [args for args in arguments(steps, "RUN") if "pip install" in args]
+    assert f"--constraint {CONSTRAINTS}" in install
+    copied = [args.split() for args in arguments(final_stage(steps), "COPY")]
+    assert ["--from=build", f"/src/{CONSTRAINTS}", "/app/constraints.txt"] in copied
+
+
+@pytest.mark.parametrize("extra", [None, "serve", "gbm"])
+def test_constraints_pin_every_direct_dependency_within_its_range(
+    extra: str | None,
+) -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    declared = (
+        project["dependencies"]
+        if extra is None
+        else project["optional-dependencies"][extra]
+    )
+    pins = read_pins(ROOT / CONSTRAINTS)
+    for requirement in map(Requirement, declared):
+        assert requirement.name in pins, f"{requirement.name} has no pin"
+        version = pins[requirement.name]
+        assert requirement.specifier.contains(version), f"{requirement} != {version}"

@@ -9,6 +9,8 @@ BUNDLE ?= models/ridge_bundle.joblib
 # Extra arguments of `vgsales bundle` in docker-bundle, e.g. --model lightgbm.
 BUNDLE_ARGS ?=
 PORT ?= 8000
+UV ?= uv
+UPGRADE ?=
 # Directory mounted for the forecast log in docker-run; empty runs without one.
 LOG_DIR ?=
 FORECAST_LOG ?= logs/forecasts.jsonl
@@ -28,7 +30,7 @@ DOCKER_LOG_ARGS = $(if $(LOG_DIR),--user "$$(id -u):$$(id -g)" \
 	-e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve reconcile series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce docker-build docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve reconcile series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce constraints docker-build docker-check docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -126,8 +128,19 @@ reproduce:
 	$(PYTHON) -m vgsales drift --bundle $(MODEL_PREFIX)_bundle.joblib $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales index --report-dir $(REPORT_DIR)
 
+# Resolves the versions installed in the service image. Needs uv. Versions
+# already in the file are kept unless UPGRADE=--upgrade is given.
+constraints:
+	$(UV) pip compile pyproject.toml --extra serve --extra gbm \
+		--python-version 3.12 --python-platform linux \
+		--annotation-style line --custom-compile-command "make constraints" \
+		$(UPGRADE) --quiet --output-file constraints/service.txt
+
 docker-build:
 	docker build --build-arg EXTRAS=$(EXTRAS) -t $(IMAGE) .
+
+docker-check:
+	docker run --rm $(IMAGE) vgsales environment --constraints /app/constraints.txt
 
 # Fits the bundle inside the image so that it unpickles with the image's
 # library versions. Reads data/ and configs/, writes models/ and reports/.
