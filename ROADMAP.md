@@ -240,6 +240,28 @@ assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
 
+## Phase 21: Censored sales, conditional coverage and maintainability
+
+The recorded sales of releases close to the snapshot are lower bounds of their
+lifetime sales. Phase 20 bounds the miss rate of their intervals, but the models
+are still fitted as if these sales were final (finding F4 of
+`docs/model_validation.md`). Mondrian intervals guarantee coverage within
+disjoint categories only, while the questions asked of the model concern groups
+that overlap, such as a genre and a range of the forecast. Bundles are pickled
+and execute code on loading, which nothing checks (finding F8). The report
+writer and the command line have grown to several thousand lines in one module
+each, which makes a change hard to review. This phase addresses these gaps.
+
+- [ ] 21.1 Split `evaluation/reports.py` into a package with one module per analysis and shared table helpers, keeping the import paths and the output of every report.
+- [ ] 21.2 Split `cli.py` into a package with one module per group of commands, keeping the command line and its help unchanged.
+- [ ] 21.3a Add a censored Gaussian regression of log sales (Tobit, 1958) with a ridge penalty, fitted by maximum likelihood with the sales of releases inside the censoring window as lower bounds, with tests against the uncensored fit and on simulated censoring.
+- [ ] 21.3b Pass the censoring flag from the dataset to the models that use it, and register the censored regression and the accelerated failure time loss of XGBoost with interval-valued labels (Barnwal et al., 2022).
+- [ ] 21.4 Compare the treatments of incomplete sales (taken as final, left out, censored likelihood) on the folds, by censoring the latest training years of each fold artificially, so that the final sales of the scored releases are known.
+- [ ] 21.5 Add conformal intervals with coverage guarantees over overlapping groups (Gibbs, Cherian and Candès, 2023, arXiv:2305.12616), by quantile regression of the scores on group indicators, as an interval method next to Mondrian intervals.
+- [ ] 21.6 Write a SHA-256 manifest next to every bundle, optionally signed with a key from the environment, and verify it before the file is unpickled.
+- [ ] 21.7 Add static type checking with mypy to the lint step of the CI, starting with the `models` and `evaluation` subpackages.
+- [ ] 21.8 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
