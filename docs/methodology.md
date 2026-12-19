@@ -586,6 +586,48 @@ data are the same for every seed, so the spread is a lower bound on the
 uncertainty of a score, not a confidence interval. The holdout is read to
 measure the spread, not to select a model.
 
+### 7.8 Model confidence sets
+
+The signed-rank tests of section 7.3 pair fold scores, of which there are
+five, and cannot reject at the 5% level. The folds hold hundreds of releases,
+and the model confidence set (Hansen et al., 2011) uses them
+(`evaluation.model_set`). It is a set of models that contains the best one with
+probability at least $1 - \alpha$ asymptotically. Let $L_{im}$ be the loss of
+model $m$ on out-of-fold row $i$, with mean $\bar L_m$. For a set of models
+$\mathcal{M}$,
+
+$$
+\bar d_m = \bar L_m - \frac{1}{|\mathcal{M}|}
+\sum_{l \in \mathcal{M}} \bar L_l, \qquad
+t_m = \frac{\bar d_m}{\sqrt{\widehat{\operatorname{Var}}(\bar d_m)}}, \qquad
+T_{\max} = \max_{m \in \mathcal{M}} t_m,
+$$
+
+and the hypothesis that all models of the set have the same expected loss is
+rejected for large $T_{\max}$. The model with the largest $t_m$ is then removed
+and the test is repeated on the others. The elimination runs to the last model,
+and the p-value of a model is the largest p-value of the steps up to its
+removal, 1 for the last one. A model belongs to the set at level $1 - \alpha$ if
+and only if its p-value is at least $\alpha$.
+
+The variances and the null distribution of $T_{\max}$ come from a bootstrap that
+resamples title groups, as in section 7.4, because the releases of one title on
+several consoles share its appeal. All models are scored on the same replicates,
+and the replicates are centred at the observed $\bar d_m$. `vgsales evaluate`
+reports the set of the point models for the squared or absolute errors of
+`model_set.metric` (RMSLE), so the order of the models is that of the pooled
+metric, and `vgsales intervals` the set of the interval methods for their
+interval score on the log scale. Both use $1 - \alpha$ = 0.9 and
+`model_set.n_resamples` (2,000) replicates.
+
+A set with several models states that the data do not separate them, not that
+they are equally good, and the choice among them can rest on cost and
+simplicity. The bootstrap holds the fitted fold models and the release years
+fixed. It leaves out the variation of the fits and the shocks shared by the
+releases of one year, so the set is too small when the ranking changes from year
+to year. The fold tests look at that variation with little power, and the two
+are read together.
+
 ## 8. Hyperparameter optimisation
 
 `vgsales tune` searches the hyperparameters of one model with the
@@ -1699,7 +1741,7 @@ distribution, and from the rank of the threshold among the calibration scores
 for the conformal distribution. Beyond the largest of its $n$ scores the
 conformal distribution leaves the exceedance probability open between 0 and
 $1 / (n + 1)$, and a tail model fitted to the largest scores
-(`intervals.conformal_distribution_tail`, `models.tail`) fills this range. For
+(`intervals.conformal_distribution_tail`, section 9.27) fills this range. For
 quantiles on a grid the levels are
 interpolated linearly between consecutive quantiles, and the tails beyond the
 outermost levels are completed with exponential tails of $z$ that pass
@@ -1747,6 +1789,109 @@ releases, the signed-rank tests of section 7.3 of the fold scores against
 climatology and, when matplotlib is installed, the reliability diagrams. The
 scores of different volumes are not comparable, because the uncertainty term
 depends on the event rate; the skill at each volume is.
+
+### 9.26 Miss rate bounds under right-censoring
+
+The sales $c_i$ recorded for a release inside the censoring window (section 3)
+are a lower bound of its lifetime sales, $y_i \ge c_i$. Dropping these releases
+from the holdout discards the latest ones, and taking $c_i$ as final counts
+releases as misses below the interval that may still enter it. Neither is
+necessary to learn something about the coverage. Recorded sales above the upper
+bound $u_i$ settle a miss, since later sales can only raise them, and every
+other censored release leaves the outcome open. With $m$ settled misses, those
+of uncensored releases included, and $o$ open releases among $n$, the miss rate
+is partially identified (Manski, 2003; `evaluation.censoring`):
+
+$$
+\frac{m}{n} \le \frac{1}{n} \sum_{i=1}^{n}
+\mathbf{1}\{y_i \notin [l_i, u_i]\} \le \frac{m + o}{n}.
+$$
+
+No assumption on the sales still to come enters the bounds, and they cannot be
+narrowed without one. The shares below and above the interval are bounded in
+the same way. Sampling error is added by the exact binomial limits of Clopper
+and Pearson (1934), the lower limit for $m$ misses and the upper limit for
+$m + o$, each at tail probability 0.025. The settled misses also give a valid
+test: when the miss probability is at most $\alpha$, their number is
+stochastically smaller than $\mathrm{Bin}(n, \alpha)$, so
+$P(\mathrm{Bin}(n, \alpha) \ge m)$ is a p-value of that hypothesis whatever the
+open releases go on to sell. The test is conservative: it can reject, but a
+large p-value is no evidence of calibration.
+
+`vgsales bundle` reports the bounds for all holdout rows and by release year,
+next to the coverage of the uncensored rows, and `vgsales reconcile` (section
+12.4) for the served forecasts. The bounds are wide for the latest years, where
+most releases are open, and the limits treat the releases as independent
+although those of one year share shocks.
+
+### 9.27 Generalized Pareto tail of the conformal distribution
+
+The conformal distribution (section 9.22) leaves the probability of exceeding
+its largest score $e_{(n)}$ open between 0 and $1 / (n + 1)$, whereas a planning
+question about a very large volume needs a number. For a wide class of
+distributions the excess over a high threshold $u$ is approximately generalized
+Pareto (Balkema and de Haan, 1974; Pickands, 1975),
+
+$$
+P(E - u > w \mid E > u) \approx S(w) =
+\begin{cases}
+(1 + \xi w / \beta)^{-1/\xi}, & \xi \ne 0, \\
+e^{-w / \beta}, & \xi = 0,
+\end{cases}
+$$
+
+which McNeil and Frey (2000) apply to the standardized residuals of a
+forecasting model, as `models.tail` does. The scores are residuals of
+$z = \log(1 + y)$ divided by a scale, so $\xi = 0$ is a power law of $1 + y$,
+the form assumed beyond the outermost level of the quantile grids (section
+9.25). A negative $\xi$ gives the sales a finite upper end point, and with a
+positive $\xi$ their tail is heavier than any power law and no moment of them is
+finite.
+
+The threshold is the order statistic below the
+$k = \max(10, \lfloor \gamma n \rfloor)$ largest calibration scores, with
+$\gamma$ = `intervals.tail_share` (0.1). For a given $\xi$ the likelihood of the
+$k$ excesses $w_i$ has a unique maximum in $\beta$, the solution of
+
+$$
+(1 + \xi) \sum_{i=1}^{k} \frac{w_i / \beta}{1 + \xi w_i / \beta} = k,
+$$
+
+and $\hat\xi$ maximizes the resulting profile log-likelihood $\ell_p(\xi)$ over
+$[-1/2, 5]$; below $-1/2$ the maximum likelihood estimator is not regular
+(Smith, 1985). The 95% confidence interval is the set of shapes with
+$2(\ell_p(\hat\xi) - \ell_p(\xi)) \le \chi^2_{1, 0.95}$, cut at the bounds of
+the search, and the statistic at $\xi = 0$ tests the exponential tail.
+
+The distribution is completed beyond the largest score by
+
+$$
+P(E > e) = \frac{1}{n + 1}\,\frac{S(e - u)}{S(e_{(n)} - u)}, \qquad
+e > e_{(n)},
+$$
+
+which lies in the open range for every $\hat\xi$ and $\hat\beta$, so the tail
+model does not affect the finite-sample validity of section 9.22. The quantiles
+on the grid do not depend on it. `intervals.conformal_distribution_tail` selects
+the generalized Pareto tail (`pareto`, the default), the exponential tail fitted
+to the same excesses (`exponential`) or the constant midpoint
+$1 / (2(n + 1))$ (`null`).
+
+`vgsales events` compares the two tails on the validation releases of the folds
+(`evaluation.tails`). The numbers of validation scores above the 0.95, 0.99,
+0.995 and 0.999 quantiles of each tail are compared with their expectation by
+the exact binomial test, the backtest of McNeil and Frey (2000), and the
+quantiles are scored by the pinball loss. For the releases whose score at a
+volume exceeds the largest calibration score, the observed number of events is
+compared with the sum of their probabilities under either tail and under the
+constant. Each of these probabilities is below $1 / (n + 1)$, so the tail hardly
+changes a Brier score, and this comparison shows what it does change.
+
+With a few hundred calibration scores $k$ is a few tens, and the interval of
+$\xi$ usually contains zero. The report also gives the share of the excesses
+whose predicted scale $\hat\sigma(x)$ lies at its floor (section 9.7). An
+ordinary residual divided by the floor is a large score, so when this share is
+high the tail describes the scale model rather than the sales.
 
 ## 10. Explanations
 
@@ -1909,6 +2054,52 @@ directory were computed under more than one environment, and loading a
 bundle under other versions of the libraries it recorded raises a warning
 that lists them.
 
+The service image installs fixed versions. `constraints/service.txt` pins the
+direct and indirect dependencies of the core package and of the `serve` and
+`gbm` extras for Python 3.12, resolved with uv (`make constraints`), and the
+image is built under these constraints. `vgsales environment --constraints`
+compares every distribution installed in an environment with its pin and fails
+when one departs from it or has none, since an unpinned indirect dependency
+could change between two builds. Continuous integration runs this check inside
+the image (`make docker-check`) before it fits a bundle there. The base image is
+fixed up to the patch version of Python only, and the environments of
+development and of `make reproduce` are recorded, not pinned.
+
+### 12.4 Outcomes of served forecasts
+
+The holdout scores describe a bundle on the releases that the split selects. A
+service forecasts the releases that someone asks about, with the attributes
+known at the time, by a bundle whose level may have been updated. These
+forecasts can be scored only if they are recorded when they are made. With
+`vgsales serve --forecast-log`, or the variable `VGSALES_FORECAST_LOG` in the
+service image, the service appends one JSON line per forecast
+(`serving.forecast_log`): an identifier of the request, which the response
+returns in its `X-Request-ID` header, the time in UTC, the validated request,
+the forecast with its interval, the working level, and the model, creation
+time, fitting years, number of level updates and fingerprints of the bundle. A
+forecast that cannot be recorded is not returned, so the log holds every
+forecast that a client received. It names planned releases and needs the access
+rights of confidential data; logging is off by default.
+
+`vgsales reconcile --log` joins the log with a later extract
+(`evaluation.reconciliation`). A forecast is matched with the rows that share
+its title key (section 4.3) and its console; the release date is not part of
+the match, since releases move. Every forecast receives one status: absent from
+the extract, listed without observed sales, ambiguous when several rows match,
+in sample when its release year is not after the fitting years of the bundle,
+late when it was made after the release date, superseded by a later forecast of
+the same release, or scored. One forecast per release is scored, the last one
+made up to the release date, so that releases requested often do not weigh more
+than others. The report gives the point and interval scores on all scored rows
+and on the uncensored ones, the coverage and the bounds of section 9.26 by
+release year, the backtests of section 9.19 in order of release date, the
+quartiles of the lead time, the share of releases that moved, and the scores by
+bundle and level update.
+
+The scored releases are not a random sample. Callers choose what to request,
+and the extract tracks mostly larger titles, so the scores are conditional on
+both and can differ from those of the holdout without a change in the model.
+
 ## 13. Assumptions and limitations
 
 1. Selection. Only tracked titles are modelled, and tracking favours
@@ -1917,8 +2108,10 @@ that lists them.
 2. Measurement. Sales are third-party estimates, not audited publisher
    figures, and their error is not modelled.
 3. Censoring. Lifetime sales of recent releases are understated. Censored
-   rows are flagged and scored separately but are not corrected, for example
-   by a survival model of the sales curve.
+   rows are flagged and scored separately, and the miss rate of the intervals
+   is bounded without assumptions on their later sales (section 9.26), but
+   the sales themselves are not corrected, for example by a survival model of
+   the sales curve.
 4. Pre-release information. The critic score and the multi-platform footprint
    are partly known before release only. The `launch_day` ablation (section
    7.5) measures the accuracy lost without them; a strict launch-day model
@@ -2028,6 +2221,17 @@ that lists them.
     the assumed form of the tail. Releases near the data snapshot are still
     accumulating sales, so an event can be recorded as absent because it has
     not occurred yet.
+23. Model confidence set. The set of section 7.8 is valid in large samples
+    and conditional on the folds. It does not account for shocks shared by
+    the releases of one year, and the distribution of the maximum statistic
+    is approximated less well when several models are nearly equal.
+24. Tail model. The shape of the generalized Pareto tail of section 9.27 is
+    estimated from a few tens of scores whose releases share market
+    conditions, while its interval assumes independence. Probabilities
+    beyond the largest score are extrapolations under either tail.
+25. Served forecasts. The outcomes of section 12.4 describe the requested
+    and tracked releases only, and a forecast is scored years after it was
+    made, when its bundle may no longer be in use.
 
 ## 14. Results
 
@@ -2035,7 +2239,7 @@ Results to be filled from a full run on the VGChartz extract:
 
 | Analysis | Command | Report |
 |---|---|---|
-| Cross-validated model comparison, including forecast combinations and their weights | `vgsales evaluate` | `reports/cv_comparison.md` |
+| Cross-validated model comparison, including forecast combinations and their weights and the model confidence set | `vgsales evaluate` | `reports/cv_comparison.md` |
 | Naive and smeared retransformation | `vgsales evaluate --smearing` | `reports/cv_comparison.md` |
 | Half-life of recency weights | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
@@ -2043,11 +2247,11 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast and backtests of the interval misses | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast, backtests of the interval misses and the model confidence set of the methods | `vgsales intervals` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
-| Probabilities of exceeding fixed volumes, with Brier skill, decomposition and reliability diagrams | `vgsales events` | `reports/event_forecasts.md` |
-| Serving bundle, holdout coverage and backtests | `vgsales bundle` | `reports/bundle_<name>.md` |
+| Probabilities of exceeding fixed volumes, with Brier skill, decomposition and reliability diagrams, and the tail models of the conformal distribution | `vgsales events` | `reports/event_forecasts.md` |
+| Serving bundle, holdout coverage, bounds on the miss rate under right-censoring and backtests | `vgsales bundle` | `reports/bundle_<name>.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -2057,12 +2261,13 @@ Results to be filled from a full run on the VGChartz extract:
 version, creation time and fingerprints (section 12.3). Level updates of a
 bundle (`vgsales bundle --update-level`, `reports/bundle_levels_<name>.md`)
 are not part of it, since they need sales of release years after those of
-the extract the bundle was fitted on. Neither is the coverage simulation of
-section 9.16 (`vgsales simulate`), which reads no extract and writes
-`coverage_simulation.md` to the `simulation` subdirectory of the report
-directory. The test suite and
-the examples in `reports/examples/` use the synthetic generator, whose
-numbers carry no information about the market.
+the extract the bundle was fitted on, and neither are the outcomes of served
+forecasts (`vgsales reconcile`, `reports/reconciliation.md`), which need a log
+of the service. The coverage simulation of section 9.16 (`vgsales simulate`)
+is also run apart: it reads no extract and writes `coverage_simulation.md` to
+the `simulation` subdirectory of the report directory. The test suite and the
+examples in `reports/examples/` use the synthetic generator, whose numbers
+carry no information about the market.
 
 ## References
 
@@ -2073,6 +2278,9 @@ Mining.
 
 Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
 policy. Econometrica, 19(3), 250-272.
+
+Balkema, A. A. and de Haan, L. (1974). Residual life time at great age. Annals
+of Probability, 2(5), 792-804.
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -2109,6 +2317,9 @@ encoder-decoder for statistical machine translation. Proceedings of EMNLP
 
 Christoffersen, P. F. (1998). Evaluating interval forecasts. International
 Economic Review, 39(4), 841-862.
+
+Clopper, C. J. and Pearson, E. S. (1934). The use of confidence or fiducial
+limits illustrated in the case of the binomial. Biometrika, 26(4), 404-413.
 
 Cramér, H. (1946). Mathematical Methods of Statistics. Princeton University
 Press.
@@ -2184,6 +2395,9 @@ Mining.
 Guo, C. and Berkhahn, F. (2016). Entity embeddings of categorical variables.
 arXiv:1604.06737.
 
+Hansen, P. R., Lunde, A., and Nason, J. M. (2011). The model confidence set.
+Econometrica, 79(2), 453-497.
+
 Harvey, A. C. (1976). Estimating regression models with multiplicative
 heteroscedasticity. Econometrica, 44(3), 461-465.
 
@@ -2244,8 +2458,15 @@ International Conference on Learning Representations.
 Lundberg, S. M. and Lee, S.-I. (2017). A unified approach to interpreting
 model predictions. Advances in Neural Information Processing Systems 30.
 
+Manski, C. F. (2003). Partial Identification of Probability Distributions.
+Springer.
+
 Matheson, J. E. and Winkler, R. L. (1976). Scoring rules for continuous
 probability distributions. Management Science, 22(10), 1087-1096.
+
+McNeil, A. J. and Frey, R. (2000). Estimation of tail-related risk measures for
+heteroscedastic financial time series: An extreme value approach. Journal of
+Empirical Finance, 7(3-4), 271-300.
 
 Nadeau, C. and Bengio, Y. (2003). Inference for the generalization error.
 Machine Learning, 52(3), 239-281.
@@ -2254,6 +2475,9 @@ Pearson, K. (1900). On the criterion that a given system of deviations from
 the probable in the case of a correlated system of variables is such that it
 can be reasonably supposed to have arisen from random sampling. Philosophical
 Magazine, 50(302), 157-175.
+
+Pickands, J. (1975). Statistical inference using extreme order statistics.
+Annals of Statistics, 3(1), 119-131.
 
 Prokhorenkova, L., Gusev, G., Vorobev, A., Dorogush, A. V., and Gulin, A.
 (2018). CatBoost: Unbiased boosting with categorical features. Advances in
@@ -2274,6 +2498,9 @@ distributions. Annals of Mathematical Statistics, 19(2), 279-281.
 Smith, J. and Wallis, K. F. (2009). A simple explanation of the forecast
 combination puzzle. Oxford Bulletin of Economics and Statistics, 71(3),
 331-355.
+
+Smith, R. L. (1985). Maximum likelihood estimation in a class of nonregular
+cases. Biometrika, 72(1), 67-90.
 
 Srivastava, N., Hinton, G., Krizhevsky, A., Sutskever, I., and
 Salakhutdinov, R. (2014). Dropout: A simple way to prevent neural networks

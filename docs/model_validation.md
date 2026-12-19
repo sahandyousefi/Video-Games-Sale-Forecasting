@@ -69,7 +69,7 @@ package produces on it, and what remains uncertain.
 | Validate by release year with titles purged | The model is used on later years, and ports of one title share its quality | Expanding-window folds and a holdout of the latest years (M 4) | Few validation years, which share training rows |
 | Encode publishers, developers and franchises by shrunken target means of strictly earlier years | High-cardinality categories carry information, and statistics of later years would leak | Tests that later rows do not change earlier features (M 4.5) | New studios receive the prior; franchises are inferred from titles by rules (M 5.3) |
 | Conformal intervals around the point model | Coverage holds in finite samples without a distributional assumption when the calibration and forecast years are exchangeable | Simulation against the theoretical coverage $k / (n + 1)$ (M 9.16, C 7.12) | Release years are not exchangeable in general; adaptive levels correct the mean miscoverage after the fact (M 9.11) |
-| Parametric and quantile distributions for decisions | Quantities and event probabilities need more than one interval | Proper scores, PIT checks, newsvendor costs and Brier scores on the folds (M 9.8, M 9.17, M 9.24, M 9.25); a conformal predictive distribution whose calibration assumes no family (M 9.22) | Tail probabilities beyond the outermost grid level rest on an assumed exponential tail |
+| Parametric and quantile distributions for decisions | Quantities and event probabilities need more than one interval | Proper scores, PIT checks, newsvendor costs and Brier scores on the folds (M 9.8, M 9.17, M 9.24, M 9.25); a conformal predictive distribution whose calibration assumes no family (M 9.22) | Probabilities of very large volumes are extrapolations: from an assumed exponential tail for the quantile grids, and from a generalized Pareto tail fitted to a few tens of calibration scores for the conformal distribution (M 9.27) |
 
 Interpretation of the fitted models supports the review of their design.
 TreeSHAP and permutation importance show which inputs drive the forecasts (M 10),
@@ -84,13 +84,16 @@ how often a forecast falls as the critic score rises (M 7.6).
 | Question | Analysis | Command | Report |
 |---|---|---|---|
 | Is the model more accurate than simple alternatives? | Fold and pooled RMSLE with paired signed-rank tests | `vgsales evaluate` | `reports/cv_comparison.md` |
+| Which models cannot be told apart from the best one? | Model confidence set on the out-of-fold releases, with titles resampled (M 7.8) | `vgsales evaluate`, `vgsales intervals` | `reports/cv_comparison.md`, `reports/interval_comparison.md` |
 | Does accuracy hold on later years? | Holdout of the latest three release years, all and uncensored rows | `vgsales train` | `reports/holdout_<name>.md` |
 | Should a challenger replace the served model? | Bootstrap of holdout differences over title groups | `vgsales challenge` | `reports/challenge_<champion>_vs_<name>.md` |
 | Do intervals have their nominal coverage, overall and by group? | Coverage by release year, genre, console generation and forecast range; Kupiec and Christoffersen backtests | `vgsales intervals`, `vgsales bundle` | `reports/interval_comparison.md`, `reports/bundle_<name>.md` |
+| What can be said about coverage on releases whose sales are incomplete? | Bounds on the miss rate that hold whatever these releases go on to sell (M 9.26) | `vgsales bundle` | `reports/bundle_<name>.md` |
 | Are the predictive distributions calibrated and sharp? | CRPS, quantile-weighted CRPS by part of the distribution, PIT | `vgsales intervals` | `reports/interval_comparison.md` |
-| Are probabilities of large sales reliable? | Brier score with its decomposition, skill against the frequency of the training years, reliability diagrams | `vgsales events` | `reports/event_forecasts.md` |
+| Are probabilities of large sales reliable? | Brier score with its decomposition, skill against the frequency of the training years, reliability diagrams; comparison of tail models beyond the largest calibration score (M 9.27) | `vgsales events` | `reports/event_forecasts.md` |
 | What does a decision based on the forecast cost? | Newsvendor cost and Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
 | Does the uncertainty of a total hold? | Coverage of the total units of each validation year | `vgsales slate` | `reports/slate_forecasts.md` |
+| How did the forecasts do that were served? | Scores, coverage and backtests of logged forecasts against a later extract (M 12.4) | `vgsales reconcile` | `reports/reconciliation.md` |
 | How much of a difference is noise of the fit? | Refits with several seeds on identical folds | `vgsales seeds` | `reports/seed_stability.md` |
 
 ### 5.2 Acceptance criteria
@@ -108,13 +111,16 @@ method of its bundle.
 | A5 | Difference in fold mean RMSLE to the next best model larger than the seed standard deviation; otherwise the simpler model is chosen | To be filled from a full run |
 | A6 | Positive Brier skill against climatology at every volume that informs a decision | To be filled from a full run |
 | A7 | All reports carry the same data, configuration and environment fingerprints | To be filled from a full run |
+| A8 | The model proposed for use belongs to the 90% model confidence set by RMSLE | To be filled from a full run |
+| A9 | The test of the settled misses on all holdout rows, censored ones included, does not reject a miss probability of at most $\alpha$ at the 5% level | To be filled from a full run |
 
 A model that replaces a served one must also improve on it on the holdout: the
 95% bootstrap interval of the RMSLE difference lies below zero (C 1). With five
 folds the smallest two-sided p-value of the signed-rank test is 0.0625, so A1
-asks for consistency over the folds and not for significance. A3 has limited
-power when the scored releases are few, so passing it does not prove
-calibration.
+asks for consistency over the folds and not for significance, and A8 uses the
+out-of-fold releases instead of the folds. A3 has limited power when the scored
+releases are few, so passing it does not prove calibration, and A9, which counts
+only the misses that later sales cannot undo, has less.
 
 ## 6. Ongoing monitoring
 
@@ -122,9 +128,10 @@ calibration.
 |---|---|---|---|
 | New batch of releases | Population stability index of each input and of the forecasts, with Holm-adjusted tests (`vgsales drift`) | 0.1 moderate, 0.25 major, with adjusted p below 0.05 | Moderate: review the flagged columns. Major: suspend use for the affected releases and rebuild the bundle. `--fail-on` stops a scheduled job at the chosen level |
 | Sales of a later release year observed | Miscoverage of the year and working level (`vgsales bundle --update-level`) | Any difference from $\alpha$ moves the level; a clipped step is flagged | Update the level each year; rebuild the bundle when a step is clipped |
+| Sales of served forecasts known in a new extract | Errors, coverage and backtests of the logged forecasts (`vgsales reconcile`) | Kupiec test on the uncensored releases rejects at the 5% level, or RMSLE above the largest fold RMSLE | Compare the requested releases with the holdout; update the level or rebuild the bundle when both show the same change |
 | New extract | Holdout scores and backtests of a refitted bundle against the served one (`vgsales challenge`) | Criteria of section 5.2 | Replace, keep or redevelop |
 | New console generation | Share of requests with categories not seen in fitting, returned with every response | Any unseen console | Treat the forecast as outside the validated range until the bundle is rebuilt |
-| Change of library versions | Environment fingerprint recorded in the bundle | Any difference, which raises a warning on loading | Refit the bundle in the new environment |
+| Change of library versions | Environment fingerprint recorded in the bundle; pins of the service image (`make docker-check`) | Any difference, which raises a warning on loading, or a departure from a pin, which fails the build job | Refit the bundle in the new environment |
 
 Lifetime sales accumulate over years. Outcomes are therefore known with a long
 delay, and input drift is the only early signal. Drift of the inputs does not
@@ -138,9 +145,10 @@ at least every new console generation.
 |---|---|---|
 | Documentation | Methodology, model card, data description, this summary and the docstrings of each module | None known |
 | Change control | Version history of the repository; linting and tests on every push; completed and open items in `ROADMAP.md` | Changes are not reviewed by a second person |
-| Reproducibility | Typed and validated configuration, fixed seeds, SHA-256 fingerprints of data and configuration, recorded library versions (M 12.3), `make reproduce` | Exact library versions are recorded but not pinned |
+| Reproducibility | Typed and validated configuration, fixed seeds, SHA-256 fingerprints of data and configuration, recorded library versions, pinned versions in the service image (M 12.3), `make reproduce` | The versions of the analysis environment are recorded but not pinned |
 | Inventory | `vgsales index` lists the reports with their fingerprints; optional MLflow tracking registers trained models | No inventory of downstream uses |
-| Access | Service image runs as a non-root user; requests are validated and limited in size | The service has no authentication and keeps no log of forecasts |
+| Access | Service image runs as a non-root user; requests are validated and limited in size | The service has no authentication |
+| Record of forecasts | Optional log of every request with its forecast and the identity of the bundle (M 12.4); a forecast that cannot be recorded is not returned | Off by default; access rights and retention of the file are left to the operator |
 | Roles | One developer, who is also the author of this summary | No separation between development, validation and use |
 
 ### Third-party products
@@ -160,19 +168,25 @@ The guidance extends to data and software obtained from others.
 ## 8. Findings
 
 Severity is high when the finding prevents use, medium when it limits the use,
-and low when it is an improvement.
+and low when it is an improvement. Identifiers are kept when a finding is
+closed.
 
 | Id | Finding | Severity | Remediation |
 |---|---|---|---|
 | F1 | No results on the VGChartz extract are recorded, so no acceptance criterion has been assessed | High | Run `make reproduce` on the extract and fill section 5.2 and C 7 |
 | F2 | The validation was carried out by the developer. Effective challenge requires reviewers who are independent of the development | High | Review by a person who did not build the model, starting from section 4 and the criteria of section 5.2 |
 | F3 | The model is fitted on tracked titles only and its error on other titles is unknown | Medium | Restrict use to titles that VGChartz would track (C 2.3) |
-| F4 | Lifetime sales of recent releases are understated. Censored rows are flagged but not corrected | Medium | Read uncensored holdout rows first; consider a survival model of the sales curve |
+| F4 | Lifetime sales of recent releases are understated. Censored rows are flagged, and the miss rate is bounded without assumptions on their later sales (M 9.26), but point errors on these rows are not corrected | Medium | Read uncensored holdout rows and the bounds first; consider a survival model of the sales curve |
 | F5 | Coverage guarantees need exchangeability between calibration and forecast years | Medium | Update the working level each year; check coverage by year before use |
 | F6 | Few validation years limit every test across folds | Medium | Report intervals and the smallest attainable p-values, and treat tests as descriptive |
-| F7 | The service records no forecasts, so served forecasts cannot later be compared with outcomes | Medium | Store requests, forecasts and the bundle fingerprint in the system that calls the service |
 | F8 | Bundles are pickled and execute code on loading | Low | Load bundles only from trusted locations (C 9, item 7) |
-| F9 | Library versions are not pinned, so a rebuild can differ from the recorded results | Low | Pin versions for a production image |
+
+Closed findings:
+
+| Id | Finding | Severity | Resolution |
+|---|---|---|---|
+| F7 | The service recorded no forecasts, so served forecasts could not later be compared with outcomes | Medium | Closed on 2026-12-17 by the forecast log of the service and `vgsales reconcile` (M 12.4). The log has to be switched on |
+| F9 | Library versions were not pinned, so a rebuild could differ from the recorded results | Low | Closed on 2026-12-19 by `constraints/service.txt`, which the service image installs and continuous integration checks (M 12.3) |
 
 ## References
 
@@ -192,8 +206,18 @@ Dimitriadis, T., Gneiting, T. and Jordan, A. I. (2021). Stable reliability
 diagrams for probabilistic classifiers. Proceedings of the National Academy of
 Sciences, 118(8), e2016191118.
 
+Hansen, P. R., Lunde, A. and Nason, J. M. (2011). The model confidence set.
+Econometrica, 79(2), 453-497.
+
 Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement
 models. Journal of Derivatives, 3(2), 73-84.
+
+Manski, C. F. (2003). Partial Identification of Probability Distributions.
+Springer.
+
+McNeil, A. J. and Frey, R. (2000). Estimation of tail-related risk measures for
+heteroscedastic financial time series: an extreme value approach. Journal of
+Empirical Finance, 7(3-4), 271-300.
 
 Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B.,
 Spitzer, E., Raji, I. D. and Gebru, T. (2019). Model cards for model reporting.

@@ -29,7 +29,9 @@ a known generating process, reads no extract, and its results are reported.
 
 The point model is chosen by `vgsales evaluate`, which compares all
 candidates on the same expanding-window folds of the development years
-(section 4.2) with paired Wilcoxon tests (section 7.3). The default
+(section 4.2) with paired Wilcoxon tests (section 7.3) and reports the model
+confidence set, the models that the out-of-fold releases cannot tell apart from
+the best one (section 7.8). The default
 `models.train: ridge` is a placeholder for that choice and should be set to
 the selected model before a bundle is built for use. A model that is to
 replace a served one is first compared with it on the holdout by `vgsales
@@ -122,6 +124,10 @@ recorded for every row and used to split the evaluation.
 | Newsvendor cost, in-stock rate, quantity ratio | millions of units | Cost of production quantities set at critical fractiles by each predictive distribution, against the point forecast with and without a conformal markup (section 9.17) |
 | Simulated coverage against $k / (n + 1)$ and its spread | interval | Check of the conformal implementations on data with a known generating process, with and without a shift of the residual scale (section 9.16) |
 | Kupiec $\mathrm{LR}_{uc}$, Christoffersen $\mathrm{LR}_{ind}$ and $\mathrm{LR}_{cc}$ | interval misses in order of release month | Miss rate and clustering of misses in time, on the out-of-fold rows and on the holdout of the bundle (section 9.19) |
+| Model confidence set | RMSLE, interval score | Models and interval methods that the out-of-fold releases do not separate from the best one (Hansen et al., 2011; section 7.8) |
+| Bounds on the miss rate, with exact binomial limits | interval | Coverage of recent releases whose recorded sales are a lower bound of their lifetime sales (Manski, 2003; section 9.26) |
+| Shape of the generalized Pareto tail with its profile likelihood interval, exceedances of high quantiles | scores of the conformal distribution | Tail on which the probabilities of very large volumes rest, against an exponential tail (McNeil and Frey, 2000; section 9.27) |
+| Outcomes of served forecasts | all of the above point and interval scores | Accuracy and coverage of the forecasts that the service returned (section 12.4) |
 | Murphy diagram, dominance against the point forecast | quantity rules at one fractile | Ranking of the quantity rules under every scoring function consistent for the quantile at the fractile (section 9.21) |
 
 Variation is reported as the fold mean and standard deviation, the pooled
@@ -185,7 +191,8 @@ below list the analyses and the commands that produce them.
 |---|---|---|---|---|
 | Results to be filled from a full run | | | | |
 
-Source: `vgsales evaluate`, `reports/cv_comparison.md`.
+Source: `vgsales evaluate`, `reports/cv_comparison.md`, which also lists the
+members of the 90% model confidence set.
 
 ### 7.2 Holdout performance of the served model
 
@@ -194,8 +201,14 @@ Source: `vgsales evaluate`, `reports/cv_comparison.md`.
 | All holdout rows | Results to be filled from a full run | | | | | |
 | Uncensored rows | | | | | | |
 
+| Release year | Releases | Censored | Settled misses | Open | Miss rate, lower bound | Miss rate, upper bound | p |
+|---|---|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | | | |
+
 Source: `vgsales bundle --model <name>`, `reports/bundle_<name>.md`, which
-also lists the holdout coverage by release year.
+also lists the holdout coverage by release year. The second table bounds the
+miss rate of all holdout rows without an assumption on the sales that censored
+releases are still to make (section 9.26).
 
 ### 7.3 Disaggregated interval coverage
 
@@ -378,6 +391,25 @@ of the training years, signed-rank tests of the fold scores and reliability
 diagrams (section 9.25). Source: `vgsales events`,
 `reports/event_forecasts.md`.
 
+| Fold | Scores | Excesses | Shape | 95% interval | p, exponential tail | Excesses at the scale floor |
+|---|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | | |
+
+Generalized Pareto tail of the calibration scores of the conformal
+distribution, which sets its probabilities beyond the largest score (section
+9.27). The same report compares the validation scores above the high quantiles
+of this tail and of the exponential one with their expected number.
+
+### 7.15 Outcomes of served forecasts
+
+| Rows | Releases | RMSLE | Coverage | Miss rate bounds | $\mathrm{LR}_{uc}$ p |
+|---|---|---|---|---|---|
+| Results to be filled once a service is in use and the sales of its requests are known | | | | | |
+
+Source: `vgsales reconcile --log <path>`, `reports/reconciliation.md`, with
+the status of every logged forecast, the lead times and the scores by bundle
+(section 12.4).
+
 ## 8. Ethical considerations
 
 - Data. The rows describe products and companies, not people. The sales
@@ -430,10 +462,16 @@ diagrams (section 9.25). Source: `vgsales events`,
    platform features of a request are computed from the release reference
    stored in the bundle, and consoles released after it have no history.
 6. Censored releases in the holdout understate lifetime sales, so holdout
-   errors on recent years mix model error with incomplete outcomes.
+   errors on recent years mix model error with incomplete outcomes. Read the
+   bounds on the miss rate for these years: a lower bound well above $\alpha$
+   is evidence of undercoverage whatever the releases go on to sell, while
+   bounds that contain $\alpha$ leave the question open.
 7. Load bundles only from trusted locations and with the library versions
    that wrote them, since joblib unpickles arbitrary objects. Build the
    service image with `make docker-bundle`, which fits the bundle inside it.
+   The image installs the versions pinned in `constraints/service.txt`, and
+   `make docker-check` verifies them; after a change of the pins the bundle
+   has to be fitted again.
 8. Check that the reports behind a decision share one data, one
    configuration and one environment fingerprint. `vgsales index` notes
    mixed or missing fingerprints, and `/health` returns those of the served
@@ -501,6 +539,19 @@ diagrams (section 9.25). Source: `vgsales events`,
     consistency band. At volumes that few releases reach, neither can be
     established, and a probability below the outermost level of the grid (5%
     by default) reflects the assumed form of the tail.
+21. When the model confidence set holds several models, prefer the one that is
+    simpler to explain and cheaper to refit. A selected model outside the set
+    needs a reason other than its accuracy.
+22. Read the shape of the fitted tail with its interval. When the interval
+    contains zero, the fitted and the exponential tail are both compatible
+    with the calibration years, and the difference between their probabilities
+    at a volume is a measure of what is not known there. When a large share
+    of the excesses has its scale at the floor, do not use the probabilities
+    beyond the largest score.
+23. Switch on the forecast log before the service is used for a decision, since
+    a forecast that was not recorded cannot be scored later, and reconcile it
+    with every new extract. The log names planned releases and needs the
+    access rights of confidential data.
 
 ## References
 
@@ -546,6 +597,9 @@ Gneiting, T. and Ranjan, R. (2011). Comparing density forecasts using
 threshold- and quantile-weighted scoring rules. Journal of Business and
 Economic Statistics, 29(3), 411-422.
 
+Hansen, P. R., Lunde, A., and Nason, J. M. (2011). The model confidence set.
+Econometrica, 79(2), 453-497.
+
 Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
 deep learning using calibrated regression. Proceedings of the 35th
 International Conference on Machine Learning, PMLR 80, 2796-2804.
@@ -560,6 +614,13 @@ Statistical Association, 84(408), 881-896.
 Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018).
 Distribution-free predictive inference for regression. Journal of the
 American Statistical Association, 113(523), 1094-1111.
+
+Manski, C. F. (2003). Partial Identification of Probability Distributions.
+Springer.
+
+McNeil, A. J. and Frey, R. (2000). Estimation of tail-related risk measures for
+heteroscedastic financial time series: An extreme value approach. Journal of
+Empirical Finance, 7(3-4), 271-300.
 
 Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B.,
 Spitzer, E., Raji, I. D., and Gebru, T. (2019). Model cards for model

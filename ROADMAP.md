@@ -239,7 +239,6 @@ outcomes later (finding F7). Probabilities of very large volumes rest on an
 assumed exponential tail. Library versions are recorded but not pinned
 (finding F9).
 
-- [ ] 20.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
 - [ ] 20.8 Set the penalty of the classifier of the weighted conformal method without the `C` argument of `LogisticRegression`, which scikit-learn 1.10 deprecates and 1.14 removes, on all supported versions.
 - [ ] 20.9 Add a log-linear scale model to the normalized intervals and the conformal predictive distribution, as in the Gaussian distribution, and compare it with the floored linear one on the folds. In a synthetic run with ridge point and scale models, 58% to 93% of the largest standardized residuals of each fold came from releases with the scale at its floor, so the tail of the scores describes the floor.
 
@@ -405,3 +404,4 @@ assumed exponential tail. Library versions are recorded but not pinned
 - [x] 2026-12-17: 20.4b Use the fitted tail for the exceedance probabilities of `vgsales events` beyond the outermost scores, and compare it with the exponential tail on the folds.
 - [x] 2026-12-19: 20.5 Pin the library versions of the service image with a constraints file that the container job of the CI installs and checks.
 - [x] 2026-12-19: 20.6 Add `notebooks/07_model_risk.ipynb`, a walkthrough of the model confidence set, the coverage bounds, the forecast log and the tail model on synthetic data.
+- [x] 2026-12-19: 20.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
