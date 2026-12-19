@@ -38,7 +38,10 @@ from vgsales.models.recalibration import RecalibratedRegressor
 from vgsales.models.registry import is_available
 from vgsales.models.student_t import StudentTRegressor
 from vgsales.models.target import with_target_transform
-from vgsales.models.weighted_conformal import WeightedConformalRegressor
+from vgsales.models.weighted_conformal import (
+    WeightedConformalRegressor,
+    l2_logistic_regression,
+)
 
 
 class OnX(RegressorMixin, BaseEstimator):
@@ -308,7 +311,9 @@ def test_interval_methods_registry() -> None:
         ["genre"],
         ["critic_score"],
     ]
-    assert weighted.classifier.steps[-1][1].C == 0.5
+    penalty = weighted.classifier.steps[-1][1].get_params()
+    expected = l2_logistic_regression(0.5).get_params()
+    assert penalty == expected != l2_logistic_regression(1.0).get_params()
     settings = {"point_model": "ridge", "scale_folds": None, "scale_floor": 0.2}
     normalized_config = config_from_dict({"intervals": settings})
     assert interval_dependency("normalized", normalized_config) is None

@@ -769,11 +769,13 @@ $$
 
 the half-width $\hat q(x)$ is the $1 - \alpha$ quantile of
 $\sum_i p_i(x)\, \delta_{s_i} + p_{n+1}(x)\, \delta_{+\infty}$, and coverage
-holds when $w$ is the true ratio. The ratio is estimated by an L2-penalised
-logistic regression (`intervals.weighted_C`, 1) that separates calibration
-rows from the rows of the forecast batch, on one-hot console and genre and
-standardised numeric attributes (`intervals.weighted_categorical` and
-`intervals.weighted_numeric`), as
+holds when $w$ is the true ratio. The ratio is estimated by a logistic
+regression that separates calibration rows from the rows of the forecast
+batch, on one-hot console and genre and standardised numeric attributes
+(`intervals.weighted_categorical` and `intervals.weighted_numeric`). Its
+coefficients $\beta$ minimize the negative log-likelihood plus the penalty
+$\lVert \beta \rVert^2 / (2 C_w)$, with $C_w$ = `intervals.weighted_C` (1) and an
+unpenalized intercept, and the ratio is
 $\hat w(x) = \hat P(C = 1 \mid x) / \hat P(C = 0 \mid x) \cdot n_{cal}/n_{new}$,
 with probabilities clipped to $[0.01, 0.99]$. The release year is excluded,
 because it separates the two sets by construction. Batches of fewer than

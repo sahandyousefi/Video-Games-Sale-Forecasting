@@ -56,6 +56,7 @@ batch, and the cross-validation runner of
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Sequence
 from typing import Final
 
@@ -89,6 +90,38 @@ _MISSING: Final = "missing"
 def _as_labels(frame: pd.DataFrame) -> pd.DataFrame:
     values = frame.astype(object)
     return values.where(values.notna(), _MISSING).astype(str)
+
+
+def l2_logistic_regression(C: float = 1.0) -> LogisticRegression:
+    """Build an L2-penalised logistic regression from its inverse penalty.
+
+    The fit minimises :math:`\\sum_i \\ell_i(\\beta) + \\lVert \\beta
+    \\rVert^2 / (2C)`, with :math:`\\ell_i` the negative log-likelihood of row
+    :math:`i`. scikit-learn 1.10 renames the argument of the penalty from ``C``
+    to ``alpha`` :math:`= 1 / C` and drops ``C`` in 1.14, so the argument is
+    chosen by the signature of the installed version.
+
+    Parameters
+    ----------
+    C : float, default 1.0
+        Inverse L2 penalty, positive.
+
+    Returns
+    -------
+    sklearn.linear_model.LogisticRegression
+        Unfitted classifier.
+
+    Raises
+    ------
+    ValueError
+        If ``C`` is not positive and finite.
+    """
+    if not 0.0 < C < float("inf"):
+        raise ValueError(f"C must be positive and finite, got {C}")
+    has_alpha = "alpha" in inspect.signature(LogisticRegression).parameters
+    penalty = {"alpha": 1.0 / C} if has_alpha else {"C": C}
+    # The default solver differs between versions.
+    return LogisticRegression(**penalty, solver="lbfgs", max_iter=1000)
 
 
 def make_domain_classifier(
@@ -128,9 +161,7 @@ def make_domain_classifier(
         transformers.append(("numeric", scale, list(numeric)))
     if not transformers:
         raise ValueError("the classifier needs at least one column")
-    return make_pipeline(
-        ColumnTransformer(transformers), LogisticRegression(C=C, max_iter=1000)
-    )
+    return make_pipeline(ColumnTransformer(transformers), l2_logistic_regression(C))
 
 
 def likelihood_ratios(

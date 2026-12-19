@@ -1,8 +1,10 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 
 from vgsales.config import load_config
 from vgsales.data.splits import ExpandingWindowSplit
@@ -15,6 +17,7 @@ from vgsales.models.registry import make_model
 from vgsales.models.weighted_conformal import (
     DIAGNOSTICS,
     WeightedConformalRegressor,
+    l2_logistic_regression,
     likelihood_ratios,
     make_domain_classifier,
     weighted_conformal_quantiles,
@@ -80,6 +83,41 @@ def test_weights_move_the_quantile_and_can_make_it_unbounded() -> None:
         weighted_conformal_quantiles(scores, np.ones(3), [1.0], 0.1)
     with pytest.raises(ValueError, match="non-negative"):
         weighted_conformal_quantiles(scores, -np.ones(20), [1.0], 0.1)
+
+
+@pytest.mark.parametrize("C", [0.05, 1.0, 20.0])
+def test_logistic_regression_minimises_the_documented_objective(C: float) -> None:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    labels = rng.random(300) < 1.0 / (1.0 + np.exp(-(0.3 + X @ [1.0, -0.5, 0.0])))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        model = l2_logistic_regression(C).fit(X, labels)
+    residuals = labels - model.predict_proba(X)[:, 1]
+    # Stationarity of the penalised log-likelihood; the intercept is not penalised.
+    np.testing.assert_allclose(X.T @ residuals, model.coef_[0] / C, atol=2e-2)
+    assert residuals.sum() == pytest.approx(0.0, abs=2e-2)
+
+
+def test_logistic_regression_names_the_penalty_by_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Earlier(LogisticRegression):
+        def __init__(self, C=1.0, solver="lbfgs", max_iter=100):
+            self.C, self.solver, self.max_iter = C, solver, max_iter
+
+    class Later(LogisticRegression):
+        def __init__(self, alpha=1.0, solver="auto", max_iter=100):
+            self.alpha, self.solver, self.max_iter = alpha, solver, max_iter
+
+    module = "vgsales.models.weighted_conformal.LogisticRegression"
+    monkeypatch.setattr(module, Earlier)
+    assert l2_logistic_regression(4.0).C == 4.0
+    monkeypatch.setattr(module, Later)
+    assert l2_logistic_regression(4.0).alpha == 0.25
+    for invalid in (0.0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="positive and finite"):
+            l2_logistic_regression(invalid)
 
 
 def test_likelihood_ratios_follow_the_shift() -> None:
