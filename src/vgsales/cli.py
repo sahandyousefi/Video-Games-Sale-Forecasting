@@ -69,7 +69,10 @@ intervals it also reports the effective calibration size and the share of
 unbounded rows of each fold. Over the last ``intervals.adaptive_years``
 development years it compares adaptive conformal intervals, whose level is
 updated after each year, with split conformal intervals on the same yearly
-fits. Like ``evaluate``, it never reads the holdout.
+fits. With ``--scale-links`` it also refits the normalized intervals and the
+conformal predictive distribution with both links of their scale model
+(``intervals.scale_link``) and compares the two on the folds. Like
+``evaluate``, it never reads the holdout.
 
 ``vgsales slate`` forecasts the total sales of the releases of each
 validation year of the expanding-window folds from the Gaussian predictive
@@ -330,6 +333,11 @@ from vgsales.evaluation.rolling import (
     paired_origin_tests,
     rolling_origin_evaluation,
     rolling_origins,
+)
+from vgsales.evaluation.scale_links import (
+    SCALE_LINK_METHODS,
+    ScaleLinkComparison,
+    compare_scale_links,
 )
 from vgsales.evaluation.simulation import ALL_ROWS, simulate_coverage
 from vgsales.evaluation.slate import evaluate_slates
@@ -1346,8 +1354,45 @@ def _adaptive_intervals(
     return results
 
 
+def _scale_link_models(config: Config) -> dict[str, BaseEstimator]:
+    """Methods whose scale model has a link; raises when a library is missing."""
+    names = list(SCALE_LINK_METHODS)
+    if not config.intervals.conformal_distribution_scaled:
+        names.remove("conformal_distribution")
+    return {name: make_interval_model(name, config) for name in names}
+
+
+def _scale_links(
+    models: Mapping[str, BaseEstimator],
+    config: Config,
+    X: pd.DataFrame,
+    y: np.ndarray,
+    cv: ExpandingWindowSplit,
+) -> ScaleLinkComparison:
+    result = compare_scale_links(
+        models,
+        X,
+        y,
+        cv,
+        groups=X[GROUP_COLUMN],
+        alpha=config.intervals.alpha,
+        target_transform=config.target.transform,
+        n_levels=config.intervals.n_levels,
+        n_bins=config.intervals.forecast_bins,
+        set_alpha=config.model_set.alpha,
+        n_resamples=config.model_set.n_resamples,
+        seed=config.seed,
+    )
+    print("\nlinks of the scale model (pooled scores, fold means of the shares):")
+    print(result.summary().to_string(float_format="{:.4f}".format))
+    print("\nlog link minus identity link by fold:")
+    print(result.paired_tests().to_string(float_format="{:.4f}".format))
+    return result
+
+
 def _intervals(args: argparse.Namespace, config: Config) -> int:
     models, skipped = _interval_models(args, config)
+    link_models = _scale_link_models(config) if args.scale_links else None
     dataset, source = _dataset(args, config)
     _print_header(dataset, source)
     X, y = dataset.development()
@@ -1409,6 +1454,9 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
     for heading, _, rows in diagnostic_sections(results):
         print(f"\n{heading.lower()} by fold:")
         print(rows.to_string(index=False, float_format="{:.3f}".format))
+    links = None
+    if link_models is not None:
+        links = _scale_links(link_models, config, X, y, cv)
     adaptive = _adaptive_intervals(config, X, y)
     directory = _report_dir(args, config, source)
     if directory is not None:
@@ -1430,6 +1478,7 @@ def _intervals(args: argparse.Namespace, config: Config) -> int:
             by_forecast,
             backtests,
             model_set,
+            links,
         )
         written = [*paths, figure] if figure is not None else list(paths)
         print("\nwrote " + ", ".join(str(path) for path in written))
@@ -2522,6 +2571,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     intervals.add_argument(
         "--methods", nargs="+", help="interval methods (default: intervals.methods)"
+    )
+    intervals.add_argument(
+        "--scale-links",
+        action="store_true",
+        help="also compare the identity and log links of the scale model of the "
+        "normalized and conformal_distribution methods",
     )
     intervals.set_defaults(handler=_intervals)
 

@@ -117,7 +117,7 @@ reproduce:
 	$(PYTHON) -m vgsales challenge --champion $(CHAMPION) --challenger $(MODEL) \
 		$(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales seeds $(TUNED) $(SOURCE_ARGS)
-	$(PYTHON) -m vgsales intervals $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales intervals --scale-links $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales slate $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales decisions $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales events $(SOURCE_ARGS)

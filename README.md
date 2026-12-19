@@ -119,7 +119,7 @@ the miss rate of all rows and the backtests of the interval misses.
 | Holdout score of a refitted model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model, with title-group bootstrap intervals | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Spread of fold scores and holdout forecasts across random seeds | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods and predictive distributions on the folds, coverage across the range of the forecast, backtests of the interval misses, and adaptive against split conformal coverage year by year | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods and predictive distributions on the folds, coverage across the range of the forecast, backtests of the interval misses, links of the scale model, and adaptive against split conformal coverage year by year | `vgsales intervals --scale-links` | `reports/interval_comparison.md` |
 | Totals of the releases of each validation year, with and without a shared year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles by the predictive distributions, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
 | Probability of exceeding fixed sales volumes, with Brier skill, decomposition and reliability diagrams, and the tail models behind the largest volumes | `vgsales events` | `reports/event_forecasts.md` |
@@ -188,7 +188,7 @@ vgsales monotone --tuned                         # constrained against unconstra
 vgsales train --model lightgbm --tuned           # refit on development years, score holdout
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
 vgsales seeds --tuned                            # spread of scores across seeds
-vgsales intervals                                # interval methods, distributions, adaptive conformal
+vgsales intervals --scale-links                  # interval methods, distributions, adaptive conformal
 vgsales slate                                    # slate totals with a shared year effect
 vgsales decisions                                # newsvendor costs at critical fractiles
 vgsales events                                   # probabilities of exceeding sales volumes
@@ -203,8 +203,8 @@ The forecast combinations evaluated with the other models are set in the
 `combination` section, and the interval methods, the number of levels of the
 quantile grid, the base distribution of the recalibrated method, the
 number of mixture components, the components and weighting of the quantile
-average and the step sizes of adaptive conformal inference in the
-`intervals` section. The `decisions` section sets the distributions and the
+average, the link of the scale model and the step sizes of adaptive
+conformal inference in the `intervals` section. The `decisions` section sets the distributions and the
 costs of the decision evaluation and the number of thresholds of its Murphy
 diagrams, the `events` section the distributions and the sales volumes of
 the event forecasts, and the `simulation` section the

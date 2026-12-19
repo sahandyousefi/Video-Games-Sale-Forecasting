@@ -126,6 +126,7 @@ recorded for every row and used to split the evaluation.
 | Kupiec $\mathrm{LR}_{uc}$, Christoffersen $\mathrm{LR}_{ind}$ and $\mathrm{LR}_{cc}$ | interval misses in order of release month | Miss rate and clustering of misses in time, on the out-of-fold rows and on the holdout of the bundle (section 9.19) |
 | Model confidence set | RMSLE, interval score | Models and interval methods that the out-of-fold releases do not separate from the best one (Hansen et al., 2011; section 7.8) |
 | Bounds on the miss rate, with exact binomial limits | interval | Coverage of recent releases whose recorded sales are a lower bound of their lifetime sales (Manski, 2003; section 9.26) |
+| Coverage, width, scores and share of the scale floor by link of the scale model | interval | Choice between a regression on the residuals and on their logarithm for the scale of the normalized intervals and the conformal distribution (section 9.7) |
 | Shape of the generalized Pareto tail with its profile likelihood interval, exceedances of high quantiles | scores of the conformal distribution | Tail on which the probabilities of very large volumes rest, against an exponential tail (McNeil and Frey, 2000; section 9.27) |
 | Outcomes of served forecasts | all of the above point and interval scores | Accuracy and coverage of the forecasts that the service returned (section 12.4) |
 | Murphy diagram, dominance against the point forecast | quantity rules at one fractile | Ranking of the quantity rules under every scoring function consistent for the quantile at the fractile (section 9.21) |
@@ -481,7 +482,8 @@ the status of every logged forecast, the lead times and the scores by bundle
    constraint only when the comparison of section 7.6 shows no loss of
    accuracy. Prefer a normalized bundle when the coverage of split conformal
    intervals varies across genres or console generations and the normalized
-   intervals reduce that variation at a similar interval score.
+   intervals reduce that variation at a similar interval score, with the link
+   of its scale model that `vgsales intervals --scale-links` supports.
 10. Select a combination like any other model, by its fold scores against
     its components. When the stacked weights reported for each fold change
     markedly from one fold to the next, prefer equal weights.

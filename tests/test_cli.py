@@ -834,6 +834,49 @@ def test_intervals_report_the_normalized_scale(
     assert "Scale P90/P10" in scale and "Effective size" not in scale
 
 
+def test_intervals_compare_the_links_of_the_scale_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "links.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  scale_model: ridge\n"
+        "  adaptive_years: null\nmodel_set:\n  n_resamples: 200\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "conformal", "--scale-links"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    assert "links of the scale model (pooled scores" in out
+    assert "log link minus identity link by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    assert list(record["methods"]) == ["conformal"]
+    rows = record["scale_links"]["summary"]
+    assert [(row["method"], row["link"]) for row in rows] == [
+        ("normalized", "identity"),
+        ("normalized", "log"),
+        ("conformal_distribution", "identity"),
+        ("conformal_distribution", "log"),
+    ]
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    section = markdown.split("## Link of the scale model")[1].split("\n## ")[0]
+    assert "| conformal_distribution | log |" in section
+    assert "p (titles)" in section
+
+    path.write_text(
+        path.read_text("utf-8").replace(
+            "  scale_model: ridge\n",
+            "  scale_model: ridge\n  conformal_distribution_scaled: false\n",
+        ),
+        encoding="utf-8",
+    )
+    assert main(argv) == 0
+    links = capsys.readouterr().out.split("links of the scale model")[1]
+    assert "normalized" in links and "conformal_distribution" not in links
+
+
 def test_intervals_score_the_gaussian_distribution(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

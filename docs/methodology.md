@@ -774,8 +774,8 @@ regression that separates calibration rows from the rows of the forecast
 batch, on one-hot console and genre and standardised numeric attributes
 (`intervals.weighted_categorical` and `intervals.weighted_numeric`). Its
 coefficients $\beta$ minimize the negative log-likelihood plus the penalty
-$\lVert \beta \rVert^2 / (2 C_w)$, with $C_w$ = `intervals.weighted_C` (1) and an
-unpenalized intercept, and the ratio is
+$\lVert \beta \rVert^2 / (2 C_w)$, with $C_w$ = `intervals.weighted_C` (1) and
+an unpenalized intercept, and the ratio is
 $\hat w(x) = \hat P(C = 1 \mid x) / \hat P(C = 0 \mid x) \cdot n_{cal}/n_{new}$,
 with probabilities clipped to $[0.01, 0.99]$. The release year is excluded,
 because it separates the two sets by construction. Batches of fewer than
@@ -852,7 +852,19 @@ for either link, and neither gives better intervals in general. The default is
 For every fold the interval report gives the ratio of the 90th to the 10th
 percentile of $\hat\sigma$ over the validation rows, which measures how much the
 width varies, the share of rows at the floor, and that share among the largest
-tenth of the calibration scores, which shows whether $\hat q$ rests on the floor.
+tenth of the calibration scores, which shows whether $\hat q$ rests on the
+floor. A scale just above the floor has the same effect without being counted.
+
+`vgsales intervals --scale-links` compares the two links
+(`evaluation.scale_links`). The normalized intervals and the conformal
+distribution of section 9.22 are fitted with each link on the rows of every
+fold, with the same point model, cross-fitting folds and calibration years, so
+the results differ by the link only. The report gives the pooled coverage, width
+and scores, the spread of the coverage over the bins of section 9.12 and the two
+shares at the floor, the signed-rank test of the fold scores, and the model
+confidence set of the two links by the interval score (section 7.8), whose
+p-value is that of a bootstrap test of equal expected scores with titles
+resampled. The link is chosen from this comparison on the development years.
 
 ### 9.8 Scores of the predictive distribution
 
@@ -2275,7 +2287,7 @@ Results to be filled from a full run on the VGChartz extract:
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast, backtests of the interval misses and the model confidence set of the methods | `vgsales intervals` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast, backtests of the interval misses, the model confidence set of the methods and the links of the scale model | `vgsales intervals --scale-links` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
 | Probabilities of exceeding fixed volumes, with Brier skill, decomposition and reliability diagrams, and the tail models of the conformal distribution | `vgsales events` | `reports/event_forecasts.md` |
