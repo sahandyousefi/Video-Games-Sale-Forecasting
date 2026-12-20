@@ -52,7 +52,7 @@ import inspect
 import warnings
 from collections.abc import Mapping, Sequence
 from types import ModuleType
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, Final, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -84,7 +84,14 @@ WRAPPER_PARAMS: Final = (
 MONOTONE_DIRECTIONS: Final = (-1, 1)
 
 
-def _require(module: str) -> ModuleType:
+def require(module: str) -> ModuleType:
+    """Import a boosting library, or name the extras that install it.
+
+    Raises
+    ------
+    ImportError
+        If the library is not installed.
+    """
     try:
         return importlib.import_module(module)
     except ImportError as error:
@@ -265,6 +272,10 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
     def _make_booster(self, n_estimators: int, early_stopping: bool) -> Any:
         raise NotImplementedError
 
+    def _labels(self, X: pd.DataFrame, z: np.ndarray) -> np.ndarray:
+        """Labels passed to :meth:`_fit_booster` for the target ``z`` of ``X``."""
+        return z
+
     def _fit_booster(
         self,
         booster: Any,
@@ -343,7 +354,10 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
         features = self.preprocessor_.fit_transform(X, z)
         self.booster_ = self._make_booster(n_estimators, early_stopping=False)
         self._constrain(self.booster_, self.preprocessor_, features)
-        self._fit_booster(self.booster_, features, z, None, **_weight_kwargs(weights))
+        labels = self._labels(X, z)
+        self._fit_booster(
+            self.booster_, features, labels, None, **_weight_kwargs(weights)
+        )
 
     def fit(
         self,
@@ -393,8 +407,8 @@ class TemporalBoostingRegressor(RegressorMixin, BaseEstimator):
             self._fit_booster(
                 booster,
                 X_train,
-                z[train_idx],
-                (X_val, z[val_idx]),
+                self._labels(X.iloc[train_idx], z[train_idx]),
+                (X_val, self._labels(X.iloc[val_idx], z[val_idx])),
                 **_weight_kwargs(weights, train_idx),
             )
             years = X[RELEASE_YEAR].to_numpy()[val_idx]
@@ -442,7 +456,7 @@ class XGBoostRegressor(TemporalBoostingRegressor):
         return make_preprocessor(self.config)
 
     def _make_booster(self, n_estimators: int, early_stopping: bool) -> Any:
-        xgb = _require("xgboost")
+        xgb = require("xgboost")
         fixed = {
             "objective": "reg:squarederror",
             "eval_metric": "rmse",
@@ -515,7 +529,7 @@ class LightGBMRegressor(TemporalBoostingRegressor):
         return {"objective": "regression", "metric": "rmse"}
 
     def _make_booster(self, n_estimators: int, early_stopping: bool) -> Any:
-        lgb = _require("lightgbm")
+        lgb = require("lightgbm")
         fixed = {
             **self._objective(),
             "n_estimators": n_estimators,
@@ -537,7 +551,7 @@ class LightGBMRegressor(TemporalBoostingRegressor):
             "sample_weight": sample_weight,
         }
         if eval_set is not None:
-            lgb = _require("lightgbm")
+            lgb = require("lightgbm")
             # LightGBM 4.7 replaced eval_set by eval_X and eval_y.
             if "eval_X" in inspect.signature(booster.fit).parameters:
                 kwargs["eval_X"], kwargs["eval_y"] = eval_set
@@ -588,7 +602,7 @@ class CatBoostRegressor(TemporalBoostingRegressor):
         return make_native_preprocessor(self.config)
 
     def _make_booster(self, n_estimators: int, early_stopping: bool) -> Any:
-        catboost = _require("catboost")
+        catboost = require("catboost")
         config = self.config or FeatureConfig()
         fixed = {
             "loss_function": "RMSE",
@@ -624,11 +638,22 @@ class CatBoostRegressor(TemporalBoostingRegressor):
         return int(booster.get_best_iteration()) + 1
 
 
+_BoostingT = TypeVar("_BoostingT", bound=TemporalBoostingRegressor)
+
 _MODELS: Final[dict[str, type[TemporalBoostingRegressor]]] = {
     "xgboost": XGBoostRegressor,
     "lightgbm": LightGBMRegressor,
     "catboost": CatBoostRegressor,
 }
+
+
+def build_boosting(
+    model: type[_BoostingT], config: FeatureConfig | None, params: Mapping[str, Any]
+) -> _BoostingT:
+    """Build ``model``, with the keywords outside its signature for the booster."""
+    wrapper = {key: value for key, value in params.items() if key in WRAPPER_PARAMS}
+    booster = {key: value for key, value in params.items() if key not in wrapper}
+    return model(config=config, params=booster or None, **wrapper)
 
 
 def make_boosting(
@@ -661,5 +686,4 @@ def make_boosting(
         raise ValueError(
             f"unknown boosting model {name!r}; choose from {BOOSTING_NAMES}"
         )
-    wrapper = {key: params.pop(key) for key in WRAPPER_PARAMS if key in params}
-    return _MODELS[name](config=config, params=params or None, **wrapper)
+    return build_boosting(_MODELS[name], config, params)

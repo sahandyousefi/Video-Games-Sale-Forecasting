@@ -53,7 +53,8 @@ def test_registry_covers_all_model_families() -> None:
         assert is_available(name)
     for name in CENSORED_NAMES:
         assert get_spec(name).family == "censored"
-        assert is_available(name)
+    assert is_available("tobit")
+    assert get_spec("xgboost_aft").requires == "xgboost"
     for name in BOOSTING_NAMES:
         assert get_spec(name).family == "boosting"
         assert get_spec(name).requires == name
@@ -94,6 +95,7 @@ def test_boosting_parameters_come_from_the_config_and_the_seed() -> None:
     assert params["max_depth"] == 3
     assert params["subsample"] == 0.8
     assert "random_state" not in model_params("ridge", config)
+    assert model_params("xgboost_aft", config) == {"random_state": config.seed}
     assert model_params("mlp", config)["random_state"] == config.seed
     constrained = config_from_dict(
         {

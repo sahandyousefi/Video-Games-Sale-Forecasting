@@ -66,7 +66,6 @@ from vgsales.evaluation.stability import seed_sequence, stability_run, stability
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.registry import (
     HALF_LIFE,
-    SEEDED_FAMILIES,
     get_spec,
     is_available,
     missing_dependency,
@@ -231,7 +230,7 @@ def _stability_models(
 ) -> tuple[list[str], list[str]]:
     names = list(args.models or config.stability.models)
     for name in names:
-        if get_spec(name).family not in SEEDED_FAMILIES:
+        if not get_spec(name).seeded:
             raise ValueError(
                 f"the fit of {name!r} does not depend on a seed; choose boosting "
                 "or neural models"

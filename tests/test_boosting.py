@@ -22,11 +22,11 @@ from vgsales.models.boosting import (
     LightGBMRegressor,
     TemporalBoostingRegressor,
     XGBoostRegressor,
-    _require,
     check_monotone,
     chronological_order,
     make_boosting,
     monotone_vector,
+    require,
 )
 
 
@@ -292,7 +292,7 @@ def test_chronological_order_sorts_by_year_then_month_stably() -> None:
 
 def test_missing_library_names_the_extra() -> None:
     with pytest.raises(ImportError, match=r"vgsales\[gbm\]"):
-        _require("vgsales_missing_module")
+        require("vgsales_missing_module")
 
 
 def test_xgboost_stops_on_the_inner_fold(

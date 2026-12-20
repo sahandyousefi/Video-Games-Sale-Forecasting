@@ -59,10 +59,11 @@ models:
   # Compared on identical expanding-window folds by `vgsales evaluate`.
   # Boosting models need the gbm extras and the MLP needs the dl extras; models
   # whose library is not installed are skipped. combination_mean and
-  # combination_stacked combine the models of the combination section. tobit is
-  # ridge regression that takes the recorded sales of releases inside the
-  # censoring window as lower bounds; it equals ridge when holdout_years
-  # exceeds censoring_window_years, because no such release is then fitted.
+  # combination_stacked combine the models of the combination section. tobit and
+  # xgboost_aft are ridge and xgboost with the recorded sales of releases inside
+  # the censoring window taken as lower bounds; they equal ridge and xgboost when
+  # holdout_years exceeds censoring_window_years, because no such release is
+  # then fitted.
   evaluate:
     - global_median
     - group_median

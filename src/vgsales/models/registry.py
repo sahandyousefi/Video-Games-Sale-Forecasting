@@ -18,10 +18,11 @@ the forecasts of the registered models listed in ``combination.components``
 (:mod:`vgsales.models.combination`). They need the optional libraries of
 their components, so their availability depends on the configuration.
 
-``tobit`` treats the recorded sales of censored training rows as lower bounds
-(:mod:`vgsales.models.censored`). The default configuration does not compare it:
-with ``split.holdout_years`` above ``data.censoring_window_years`` the development
-rows hold no censored release, and it coincides with ``ridge``.
+``tobit`` and ``xgboost_aft`` take the recorded sales of censored training rows as
+lower bounds (:mod:`vgsales.models.censored`, :mod:`vgsales.models.aft`). The
+default configuration does not compare them: with ``split.holdout_years`` above
+``data.censoring_window_years`` the development rows hold no censored release, and
+they coincide with ``ridge`` and ``xgboost``.
 """
 
 from __future__ import annotations
@@ -60,6 +61,8 @@ class ModelSpec:
         Optional-dependency group of ``pyproject.toml`` that installs it.
     summary : str
         One-line description.
+    seeded : bool, default False
+        Whether the fit depends on a seed, given as ``random_state``.
     """
 
     name: str
@@ -67,6 +70,7 @@ class ModelSpec:
     requires: str | None
     extra: str | None
     summary: str
+    seeded: bool = False
 
 
 REGISTRY: Final[dict[str, ModelSpec]] = {
@@ -101,11 +105,20 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
             "ridge regression with the sales of recent releases as lower bounds",
         ),
         ModelSpec(
+            "xgboost_aft",
+            "censored",
+            "xgboost",
+            "gbm",
+            "XGBoost with the sales of recent releases as lower bounds",
+            seeded=True,
+        ),
+        ModelSpec(
             "xgboost",
             "boosting",
             "xgboost",
             "gbm",
             "XGBoost on one-hot and target-encoded features",
+            seeded=True,
         ),
         ModelSpec(
             "lightgbm",
@@ -113,6 +126,7 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
             "lightgbm",
             "gbm",
             "LightGBM with native categorical splits",
+            seeded=True,
         ),
         ModelSpec(
             "catboost",
@@ -120,6 +134,7 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
             "catboost",
             "gbm",
             "CatBoost with ordered target statistics in release order",
+            seeded=True,
         ),
         ModelSpec(
             "mlp",
@@ -127,6 +142,7 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
             "torch",
             "dl",
             "MLP on entity embeddings with temporal early stopping",
+            seeded=True,
         ),
         ModelSpec(
             "combination_mean",
@@ -144,8 +160,6 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
         ),
     )
 }
-
-SEEDED_FAMILIES: Final = ("boosting", "neural")
 
 HALF_LIFE: Final = "half_life"
 
@@ -231,9 +245,8 @@ def is_available(name: str, config: Config | None = None) -> bool:
 def model_params(name: str, config: Config, **overrides: Any) -> dict[str, Any]:
     """Resolve the keyword arguments with which model ``name`` is built.
 
-    Configured parameters are updated with ``overrides``. Boosting and
-    neural models receive ``config.seed`` as ``random_state`` unless one is
-    given.
+    Configured parameters are updated with ``overrides``. Seeded models
+    receive ``config.seed`` as ``random_state`` unless one is given.
 
     Raises
     ------
@@ -242,7 +255,7 @@ def model_params(name: str, config: Config, **overrides: Any) -> dict[str, Any]:
     """
     spec = get_spec(name)
     params = {**config.models.params_for(name), **overrides}
-    if spec.family in SEEDED_FAMILIES:
+    if spec.seeded:
         params.setdefault("random_state", config.seed)
     return params
 

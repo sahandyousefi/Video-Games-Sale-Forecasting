@@ -81,7 +81,7 @@ __all__ = [
     "make_censored",
 ]
 
-CENSORED_NAMES: Final = ("tobit",)
+CENSORED_NAMES: Final = ("tobit", "xgboost_aft")
 
 _LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
 _ARMIJO = 1e-4
@@ -389,23 +389,25 @@ class CensoredRegressor(RegressorMixin, BaseEstimator):
 
 def make_censored(
     name: str, config: FeatureConfig | None = None, **params: Any
-) -> CensoredRegressor:
-    """Build an unfitted censored regression model.
+) -> BaseEstimator:
+    """Build an unfitted model of censored sales.
 
     Parameters
     ----------
-    name : {"tobit"}
+    name : {"tobit", "xgboost_aft"}
         Model to build: :class:`TobitRidge` on the inputs of the ``ridge``
-        baseline, to which it reduces without censored training rows.
+        baseline, or :class:`vgsales.models.aft.XGBoostAFTRegressor` on those of
+        ``xgboost``. Without censored training rows they reduce to these models.
     config : FeatureConfig, optional
         Feature configuration of the preprocessing pipeline.
     **params
-        Keyword arguments of the final estimator.
+        Keyword arguments of :class:`TobitRidge`, or of
+        :func:`vgsales.models.aft.make_aft`.
 
     Returns
     -------
-    CensoredRegressor
-        Estimator that takes the feature frame with the ``censored`` column.
+    estimator
+        Estimator that is fitted on a feature frame with the ``censored`` column.
 
     Raises
     ------
@@ -414,5 +416,10 @@ def make_censored(
     """
     if name not in CENSORED_NAMES:
         raise ValueError(f"unknown model {name!r}; choose from {CENSORED_NAMES}")
+    if name == "xgboost_aft":
+        # The module builds on this one.
+        from vgsales.models.aft import make_aft
+
+        return make_aft(config, **params)
     preprocessor = make_preprocessor(config, scale=True)
     return CensoredRegressor(make_pipeline(preprocessor, TobitRidge(**params)))
