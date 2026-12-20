@@ -1,5 +1,7 @@
+import importlib
 import json
 import math
+import pkgutil
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,7 @@ from vgsales.data.platforms import platform_generation
 from vgsales.data.splits import ExpandingWindowSplit, expanding_window_folds
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
+from vgsales.evaluation import reports
 from vgsales.evaluation.ablation import (
     ablation_models,
     ablation_sets,
@@ -40,7 +43,6 @@ from vgsales.evaluation.reports import (
     SHAP_JSON,
     SHAP_MARKDOWN,
     SYNTHETIC,
-    _interval_design,
     ablation_stem,
     adaptive_pivot,
     adaptive_record,
@@ -69,6 +71,7 @@ from vgsales.evaluation.reports import (
     write_shap_report,
     write_slate_report,
 )
+from vgsales.evaluation.reports.intervals import interval_design
 from vgsales.evaluation.retransform import compare_with_smearing
 from vgsales.evaluation.rolling import rolling_origin_evaluation, rolling_origins
 from vgsales.evaluation.slate import SLATE_COLUMNS, SlateEvaluation
@@ -1043,11 +1046,27 @@ def test_interval_design_names_the_link_of_the_scale_model() -> None:
     settings = {"point_model": "ridge", "scale_model": "ridge", "scale_folds": 3}
     methods = ["normalized", "conformal_distribution", "gaussian"]
     metadata = {"config": {"intervals": settings}}
-    normalized, distribution, gaussian = _interval_design(metadata, methods)
+    normalized, distribution, gaussian = interval_design(metadata, methods)
     assert "ridge, fitted on absolute residuals" in normalized
     assert "scale model ridge with identity link" in distribution
     assert "fitted on the log of the absolute residuals" in gaussian
     settings["scale_link"] = "log"
-    normalized, distribution, _ = _interval_design(metadata, methods)
+    normalized, distribution, _ = interval_design(metadata, methods)
     assert "fitted on the log of the absolute residuals" in normalized
     assert "scale model ridge with log link" in distribution
+
+
+def test_package_exports_the_writers_of_every_module() -> None:
+    assert all(hasattr(reports, name) for name in reports.__all__)
+    writers = set()
+    for info in pkgutil.iter_modules(reports.__path__):
+        module = importlib.import_module(f"{reports.__name__}.{info.name}")
+        writers |= {
+            name
+            for name, value in vars(module).items()
+            if name.startswith("write_")
+            and name.endswith("_report")
+            and value.__module__ == module.__name__
+        }
+    assert len(writers) >= 19
+    assert writers <= set(reports.__all__)
