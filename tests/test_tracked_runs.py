@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 import yaml
 
-import vgsales.cli as cli
-from vgsales.cli import main
+from vgsales import __version__
+from vgsales.cli import main, models, selection, serving, tuning
 from vgsales.config import load_config
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
@@ -121,7 +121,8 @@ def latest(record: Mapping[str, Any]) -> dict[str, float]:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> RecordingTracker:
     tracker = RecordingTracker()
-    monkeypatch.setattr(cli, "make_tracker", lambda config: tracker)
+    for module in (models, selection, serving, tuning):
+        monkeypatch.setattr(module, "make_tracker", lambda config: tracker)
     return tracker
 
 
@@ -154,7 +155,7 @@ def test_evaluate_logs_a_parent_run_and_one_run_per_model(
     assert parent["tags"] == {
         "command": "evaluate",
         "source": "synthetic",
-        "version": cli.__version__,
+        "version": __version__,
     }
     assert not parent["nested"]
     assert parent["params"]["seed"] == "3"

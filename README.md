@@ -358,7 +358,7 @@ service.
 |-- notebooks/                 original notebook, EDA, modelling, interval, decision, recalibration, conformal distribution and model risk walkthroughs
 |-- reports/                   generated reports; examples/ from synthetic data
 |-- src/vgsales/
-|   |-- cli.py                 command-line entry point
+|   |-- cli/                   command-line interface, one module per group of commands
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout
 |   |-- provenance.py          SHA-256 fingerprints of the extract and configuration

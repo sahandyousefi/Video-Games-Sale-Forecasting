@@ -23,7 +23,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration, library versions and their pins
-|   |-- cli.py                 command-line entry point (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index, environment)
+|   |-- cli/                   command-line interface, one module per group of commands (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index, environment)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -253,7 +253,6 @@ and execute code on loading, which nothing checks (finding F8). The report
 writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
-- [ ] 21.2 Split `cli.py` into a package with one module per group of commands, keeping the command line and its help unchanged.
 - [ ] 21.3a Add a censored Gaussian regression of log sales (Tobit, 1958) with a ridge penalty, fitted by maximum likelihood with the sales of releases inside the censoring window as lower bounds, with tests against the uncensored fit and on simulated censoring.
 - [ ] 21.3b Pass the censoring flag from the dataset to the models that use it, and register the censored regression and the accelerated failure time loss of XGBoost with interval-valued labels (Barnwal et al., 2022).
 - [ ] 21.4 Compare the treatments of incomplete sales (taken as final, left out, censored likelihood) on the folds, by censoring the latest training years of each fold artificially, so that the final sales of the scored releases are known.
@@ -429,3 +428,4 @@ each, which makes a change hard to review. This phase addresses these gaps.
 - [x] 2026-12-19: 20.9a Add a log link to the scale model of the normalized intervals and the conformal predictive distribution (`intervals.scale_link`), as in the Gaussian distribution, and report the share of releases at the floor among the largest calibration scores. In a synthetic run with ridge point and scale models, 58% to 93% of the largest standardized residuals of each fold came from releases with the scale at its floor, so the tail of the scores describes the floor.
 - [x] 2026-12-19: 20.9b Compare the two links on the folds in `vgsales intervals --scale-links`, by coverage, width, interval score, the CRPS on the grid and the share of the floor in the largest scores, with paired tests and the model confidence set.
 - [x] 2026-12-20: 21.1 Split `evaluation/reports.py` into a package with one module per analysis and shared table helpers, keeping the import paths and the output of every report.
+- [x] 2026-12-20: 21.2 Split `cli.py` into a package with one module per group of commands, keeping the command line and its help unchanged.

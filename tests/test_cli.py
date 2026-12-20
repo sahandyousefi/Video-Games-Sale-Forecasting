@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import pkgutil
 import subprocess
 import sys
 from pathlib import Path
@@ -10,8 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from vgsales import __version__
+from vgsales import __version__, cli
 from vgsales.cli import build_model, main
+from vgsales.cli.app import COMMANDS
 from vgsales.config import DEFAULT_CONFIG_PATH, config_from_dict, load_config
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
 from vgsales.dataset import prepare_dataset
@@ -413,14 +415,39 @@ def test_environment_checks_the_installed_versions(
 
 def test_module_entry_point() -> None:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
-    completed = subprocess.run(
-        [sys.executable, "-m", "vgsales", "--version"],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=True,
-    )
-    assert completed.stdout.strip() == __version__
+    for module in ("vgsales", "vgsales.cli"):
+        completed = subprocess.run(
+            [sys.executable, "-m", module, "--version"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        assert completed.stdout.strip() == __version__
+
+
+def test_every_command_module_is_registered(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    defined = set()
+    for info in pkgutil.iter_modules(cli.__path__):
+        if info.name in {"__main__", "app", "common"}:
+            continue
+        module = importlib.import_module(f"{cli.__name__}.{info.name}")
+        defined |= {
+            value
+            for name, value in vars(module).items()
+            if name.startswith("add_") and value.__module__ == module.__name__
+        }
+    assert defined == set(COMMANDS)
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    positions = [
+        out.index(f"\n    {command.__name__.removeprefix('add_')} ")
+        for command in COMMANDS
+    ]
+    assert positions == sorted(positions)
 
 
 def test_reports_are_written_to_an_explicit_directory(
