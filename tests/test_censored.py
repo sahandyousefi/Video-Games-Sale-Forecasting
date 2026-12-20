@@ -1,6 +1,7 @@
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 from scipy.optimize import minimize
 from scipy.stats import norm
@@ -10,7 +11,23 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from vgsales.models.censored import TobitRidge, check_censored, inverse_mills_ratio
+from vgsales.config import config_from_dict
+from vgsales.data.splits import ExpandingWindowSplit
+from vgsales.data.synthetic import SyntheticSpec, make_synthetic
+from vgsales.data.temporal import CENSORED
+from vgsales.dataset import Dataset, prepare_dataset
+from vgsales.evaluation.cv import compare_models
+from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.models.censored import (
+    CensoredRegressor,
+    TobitRidge,
+    censoring_flags,
+    check_censored,
+    inverse_mills_ratio,
+    make_censored,
+)
+from vgsales.models.registry import make_model
+from vgsales.models.target import with_target_transform
 
 COEF = np.array([0.8, -0.5, 0.0])
 INTERCEPT, SCALE = 1.5, 0.6
@@ -182,3 +199,72 @@ def test_early_stop_warns() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert TobitRidge().fit(X, y, censored=flags).n_iter_ < 15
+
+
+@pytest.fixture(scope="module")
+def dataset() -> Dataset:
+    """Dataset whose development rows hold censored releases."""
+    config = config_from_dict(
+        {"data": {"censoring_window_years": 5}, "split": {"holdout_years": 1}}
+    )
+    raw = make_synthetic(SyntheticSpec(n_titles=900), seed=5)
+    return prepare_dataset(raw, config)
+
+
+def test_registered_model_reads_the_flags_of_the_frame(dataset: Dataset) -> None:
+    X, y = dataset.development()
+    assert 0 < X[CENSORED].sum() < len(X)
+    config = config_from_dict({})
+    tobit = make_model("tobit", config).fit(X, np.log1p(y))
+    assert tobit.n_censored_ == tobit.regressor_[-1].n_censored_ == X[CENSORED].sum()
+    X_test, _ = dataset.holdout()
+    predicted = tobit.predict(X_test)
+    unflagged = tobit.predict(X_test.drop(columns=CENSORED))
+    np.testing.assert_array_equal(predicted, unflagged)
+
+    ridge = make_model("ridge", config).fit(X, np.log1p(y))
+    recent = X[CENSORED].to_numpy()
+    assert (tobit.predict(X) - ridge.predict(X))[recent].mean() > 0
+    final = X.assign(**{CENSORED: False})
+    same = make_model("tobit", config).fit(final, np.log1p(y))
+    np.testing.assert_allclose(same.predict(X), ridge.predict(X), atol=1e-6)
+
+
+def test_flags_stay_aligned_in_cross_validation_and_weighting(
+    dataset: Dataset,
+) -> None:
+    X, y = dataset.development()
+    config = config_from_dict({})
+    cv = ExpandingWindowSplit(n_splits=3, min_train_years=5, group_column=GROUP_COLUMN)
+    names = ("ridge", "tobit")
+    results = compare_models({n: make_model(n, config) for n in names}, X, y, cv)
+    folds = [X.iloc[train] for train, _ in cv.split(X)]
+    ridge, tobit = (results[n].per_fold["rmsle"].to_numpy() for n in names)
+    has_censored = np.array([fold[CENSORED].any() for fold in folds])
+    assert has_censored[-1] and not has_censored[0]
+    np.testing.assert_allclose(tobit[~has_censored], ridge[~has_censored], rtol=1e-6)
+    assert (tobit[has_censored] != ridge[has_censored]).all()
+
+    weighted = make_model("tobit", config, half_life=4.0).fit(X, np.log1p(y))
+    inner = weighted.regressor_
+    assert isinstance(inner, CensoredRegressor)
+    assert inner.n_censored_ == X[CENSORED].sum()
+    wrapped = with_target_transform(
+        make_model("tobit", config), "log1p", retransform="smearing"
+    ).fit(X, y)
+    assert wrapped.smearing_factor_ > 0
+
+
+def test_flags_are_required_while_fitting(dataset: Dataset) -> None:
+    X, y = dataset.development()
+    model = make_censored("tobit")
+    with pytest.raises(ValueError, match="'censored' column"):
+        model.fit(X.drop(columns=CENSORED), np.log1p(y))
+    with pytest.raises(ValueError, match="'censored' column"):
+        censoring_flags(np.ones((3, 1)))
+    with pytest.raises(ValueError, match="booleans"):
+        censoring_flags(pd.DataFrame({CENSORED: [True, None]}))
+    with pytest.raises(ValueError, match="regressor"):
+        CensoredRegressor().fit(X, y)
+    with pytest.raises(ValueError, match="unknown model"):
+        make_censored("heckit")

@@ -9,7 +9,7 @@ from vgsales.data.cleaning import clean
 from vgsales.data.schema import LEAKAGE_COLUMNS, TARGET
 from vgsales.data.series import uncensored_end
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
-from vgsales.data.temporal import apply_release_scope
+from vgsales.data.temporal import CENSORED, apply_release_scope
 from vgsales.dataset import Dataset, load_dataset, prepare_dataset, prepare_series
 from vgsales.features.prerelease import (
     GROUP_COLUMN,
@@ -30,10 +30,11 @@ def dataset(raw: pd.DataFrame) -> Dataset:
 
 def test_features_and_target_are_aligned(raw: pd.DataFrame, dataset: Dataset) -> None:
     scoped, _ = apply_release_scope(clean(raw)[0], load_config().data)
-    assert list(dataset.features.columns) == list(OUTPUT_COLUMNS)
+    assert list(dataset.features.columns) == [*OUTPUT_COLUMNS, CENSORED]
     assert not set(LEAKAGE_COLUMNS) & set(dataset.features.columns)
     np.testing.assert_allclose(dataset.target, scoped[TARGET].to_numpy())
-    np.testing.assert_array_equal(dataset.censored, scoped["censored"].to_numpy())
+    np.testing.assert_array_equal(dataset.censored, scoped[CENSORED].to_numpy())
+    np.testing.assert_array_equal(dataset.features[CENSORED], dataset.censored)
     assert (dataset.target >= 0).all()
 
 
@@ -91,7 +92,8 @@ def test_release_reference_reproduces_the_features(
     assert len(reference) == len(raw)
     scoped, _ = apply_release_scope(clean(raw)[0], load_config().data)
     rebuilt = build_prerelease_features(scoped, reference=reference)
-    pd.testing.assert_frame_equal(rebuilt, dataset.features)
+    features = dataset.features.drop(columns=CENSORED)
+    pd.testing.assert_frame_equal(rebuilt, features)
 
 
 def test_holdout_length_follows_the_configuration(raw: pd.DataFrame) -> None:

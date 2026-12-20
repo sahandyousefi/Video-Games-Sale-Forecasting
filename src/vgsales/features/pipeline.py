@@ -11,7 +11,9 @@ rows of the batch.
 
 The first step rejects any input frame that carries the target or a column
 in :data:`vgsales.data.schema.LEAKAGE_COLUMNS`, so the raw or cleaned frame
-cannot be passed in place of the feature frame by mistake.
+cannot be passed in place of the feature frame by mistake. It also removes the
+``censored`` flag, which is known for training rows only, so that a fitted
+pipeline gives the same output for a frame with and without it.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from sklearn.preprocessing import (
 
 from vgsales.config import FeatureConfig
 from vgsales.data.schema import assert_no_leakage
-from vgsales.data.temporal import RELEASE_YEAR
+from vgsales.data.temporal import CENSORED, RELEASE_YEAR
 from vgsales.features.encoders import FrequencyEncoder, TemporalTargetEncoder
 
 _MISSING = "__missing__"
@@ -41,11 +43,12 @@ UNKNOWN_CODE = -1
 
 
 class LeakageGuard(TransformerMixin, BaseEstimator):
-    """Pass a frame through unchanged after checking it for leakage columns.
+    """Check a frame for leakage columns and remove its ``censored`` flag.
 
     Raises ``ValueError`` in :meth:`fit` and :meth:`transform` when the frame
     contains the target or a column of
-    :data:`vgsales.data.schema.LEAKAGE_COLUMNS`.
+    :data:`vgsales.data.schema.LEAKAGE_COLUMNS`. All other columns pass through
+    unchanged.
     """
 
     def _check(self, X: object) -> pd.DataFrame:
@@ -62,12 +65,12 @@ class LeakageGuard(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
-        """Check ``X`` and return it unchanged."""
-        return self._check(X)
+        """Check ``X`` and return it without the ``censored`` flag."""
+        return self._check(X).drop(columns=CENSORED, errors="ignore")
 
     def get_feature_names_out(self, input_features: object = None) -> np.ndarray:
-        """Return the columns seen during :meth:`fit`."""
-        return self.feature_names_in_
+        """Return the columns seen during :meth:`fit` that are passed on."""
+        return self.feature_names_in_[self.feature_names_in_ != CENSORED]
 
 
 def _fill_missing_category(X: pd.DataFrame) -> pd.DataFrame:

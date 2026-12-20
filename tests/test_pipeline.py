@@ -13,7 +13,7 @@ from vgsales.data.cleaning import clean
 from vgsales.data.schema import LEAKAGE_COLUMNS, REGIONAL_SALES, TARGET
 from vgsales.data.splits import ExpandingWindowSplit
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
-from vgsales.data.temporal import apply_release_scope
+from vgsales.data.temporal import CENSORED, apply_release_scope
 from vgsales.features.pipeline import (
     UNKNOWN_CODE,
     LeakageGuard,
@@ -266,3 +266,19 @@ def test_guard_errors() -> None:
         make_preprocessor(empty)
     with pytest.raises(ValueError, match="no columns"):
         make_native_preprocessor(empty)
+
+
+@pytest.mark.parametrize("make", [make_preprocessor, make_native_preprocessor])
+def test_the_censoring_flag_of_training_rows_is_not_an_input(
+    make, data: tuple[pd.DataFrame, np.ndarray]
+) -> None:
+    X, z = data
+    flagged = X.assign(**{CENSORED: X["release_year"] >= 2018})
+    pre = make(load_config().features).fit(flagged, z)
+    assert CENSORED not in pre.get_feature_names_out()
+    pd.testing.assert_frame_equal(
+        pd.DataFrame(pre.transform(X)), pd.DataFrame(pre.transform(flagged))
+    )
+    assert list(pre[0].get_feature_names_out()) == list(X.columns)
+    with pytest.raises(ValueError, match="column"):
+        make(FeatureConfig(numeric=(CENSORED,))).fit(flagged, z)

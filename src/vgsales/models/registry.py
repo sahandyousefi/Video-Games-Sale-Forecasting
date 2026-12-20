@@ -17,6 +17,11 @@ The combinations ``combination_mean`` and ``combination_stacked`` combine
 the forecasts of the registered models listed in ``combination.components``
 (:mod:`vgsales.models.combination`). They need the optional libraries of
 their components, so their availability depends on the configuration.
+
+``tobit`` treats the recorded sales of censored training rows as lower bounds
+(:mod:`vgsales.models.censored`). The default configuration does not compare it:
+with ``split.holdout_years`` above ``data.censoring_window_years`` the development
+rows hold no censored release, and it coincides with ``ridge``.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from sklearn.base import BaseEstimator
 from vgsales.config import Config
 from vgsales.models.baselines import make_baseline
 from vgsales.models.boosting import make_boosting
+from vgsales.models.censored import make_censored
 from vgsales.models.combination import CombinedRegressor, combination_method
 from vgsales.models.weighting import (
     RecencyWeightedRegressor,
@@ -46,7 +52,7 @@ class ModelSpec:
     ----------
     name : str
         Name used in the configuration and on the command line.
-    family : {"baseline", "boosting", "neural", "combination"}
+    family : {"baseline", "censored", "boosting", "neural", "combination"}
         Factory that builds the model.
     requires : str or None
         Module of an optional dependency, or None for core dependencies only.
@@ -86,6 +92,13 @@ REGISTRY: Final[dict[str, ModelSpec]] = {
             None,
             None,
             "ridge regression on the standardized features",
+        ),
+        ModelSpec(
+            "tobit",
+            "censored",
+            None,
+            None,
+            "ridge regression with the sales of recent releases as lower bounds",
         ),
         ModelSpec(
             "xgboost",
@@ -255,6 +268,8 @@ def _build(name: str, config: Config, params: dict[str, Any]) -> BaseEstimator:
         return _combination(name, config, params)
     if family == "boosting":
         return make_boosting(name, config.features, **params)
+    if family == "censored":
+        return make_censored(name, config.features, **params)
     if family == "neural":
         from vgsales.models.neural.regressor import EmbeddingMLPRegressor
 

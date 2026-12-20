@@ -41,23 +41,47 @@ The bound :math:`z_i \ge c_i` holds for every censored row, but
 is, so the fit overstates the lifetime sales, by more the larger the share of
 censored rows and the closer their recorded values are to the final ones. Taking
 the recorded values as final has the opposite bias.
+
+:class:`CensoredRegressor` reads the flags from the ``censored`` column of the
+feature frame and passes them to the final estimator of a pipeline, so a censored
+model is cross-validated, calibrated and served like any other. The encoders of
+the preprocessing pipeline take the recorded values as final. The flags depend on
+the snapshot date and are never model inputs.
 """
 
 from __future__ import annotations
 
 import math
 import warnings
+from typing import Any, Final
 
 import numpy as np
+import pandas as pd
 from numpy.typing import ArrayLike
 from scipy.linalg import solve
 from scipy.special import erfcx, log_ndtr
-from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
 from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 
-__all__ = ["TobitRidge", "check_censored", "inverse_mills_ratio"]
+from vgsales.config import FeatureConfig
+from vgsales.data.temporal import CENSORED
+from vgsales.features.pipeline import make_preprocessor
+from vgsales.models.weighting import final_step, sample_weight_params
+
+__all__ = [
+    "CENSORED_NAMES",
+    "CensoredRegressor",
+    "TobitRidge",
+    "censoring_flags",
+    "check_censored",
+    "inverse_mills_ratio",
+    "make_censored",
+]
+
+CENSORED_NAMES: Final = ("tobit",)
 
 _LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
 _ARMIJO = 1e-4
@@ -280,3 +304,115 @@ class TobitRidge(RegressorMixin, BaseEstimator):
         if X.shape[1] != self.n_features_in_:
             raise ValueError(f"X has {X.shape[1]} columns, not {self.n_features_in_}")
         return X @ self.coef_ + self.intercept_
+
+
+def censoring_flags(X: pd.DataFrame) -> np.ndarray:
+    """Return the censoring flags that the feature frame carries.
+
+    Raises
+    ------
+    ValueError
+        If ``X`` is not a frame with a ``censored`` column of booleans.
+    """
+    if not isinstance(X, pd.DataFrame) or CENSORED not in X.columns:
+        raise ValueError(f"X must be a DataFrame with a '{CENSORED}' column")
+    return check_censored(X[CENSORED].to_numpy(), len(X))
+
+
+class CensoredRegressor(RegressorMixin, BaseEstimator):
+    """Fit a regressor with the censoring flags of its training rows.
+
+    Parameters
+    ----------
+    regressor : estimator
+        Unfitted regressor, or pipeline whose last step is one, that takes the
+        keyword ``censored`` in :meth:`fit`, such as :class:`TobitRidge`.
+
+    Attributes
+    ----------
+    regressor_ : estimator
+        The fitted clone of ``regressor``.
+    n_censored_ : int
+        Number of censored training rows.
+    n_features_in_ : int
+        Number of input columns.
+    feature_names_in_ : numpy.ndarray
+        Names of the input columns.
+    """
+
+    def __init__(self, regressor: BaseEstimator | None = None) -> None:
+        self.regressor = regressor
+
+    def fit(
+        self, X: pd.DataFrame, y: ArrayLike, sample_weight: ArrayLike | None = None
+    ) -> CensoredRegressor:
+        """Read the flags from ``X`` and fit the regressor.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Feature frame with the ``censored`` column.
+        y : array-like of float
+            Recorded target on the modelling scale.
+        sample_weight : array-like of float, optional
+            Row weights, passed to the final estimator.
+
+        Returns
+        -------
+        CensoredRegressor
+            The fitted estimator.
+
+        Raises
+        ------
+        ValueError
+            If no regressor is given or ``X`` has no ``censored`` column.
+        """
+        if self.regressor is None:
+            raise ValueError("regressor must be given")
+        flags = censoring_flags(X)
+        self.regressor_ = clone(self.regressor)
+        _, prefix = final_step(self.regressor_)
+        params: dict[str, Any] = {f"{prefix}censored": flags}
+        if sample_weight is not None:
+            params |= sample_weight_params(self.regressor_, np.asarray(sample_weight))
+        self.regressor_.fit(X, y, **params)
+        self.n_censored_ = int(flags.sum())
+        self.n_features_in_ = X.shape[1]
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        """Predict the final value of the target; the flags are not read."""
+        check_is_fitted(self, "regressor_")
+        return np.asarray(self.regressor_.predict(X), dtype=np.float64)
+
+
+def make_censored(
+    name: str, config: FeatureConfig | None = None, **params: Any
+) -> CensoredRegressor:
+    """Build an unfitted censored regression model.
+
+    Parameters
+    ----------
+    name : {"tobit"}
+        Model to build: :class:`TobitRidge` on the inputs of the ``ridge``
+        baseline, to which it reduces without censored training rows.
+    config : FeatureConfig, optional
+        Feature configuration of the preprocessing pipeline.
+    **params
+        Keyword arguments of the final estimator.
+
+    Returns
+    -------
+    CensoredRegressor
+        Estimator that takes the feature frame with the ``censored`` column.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is unknown.
+    """
+    if name not in CENSORED_NAMES:
+        raise ValueError(f"unknown model {name!r}; choose from {CENSORED_NAMES}")
+    preprocessor = make_preprocessor(config, scale=True)
+    return CensoredRegressor(make_pipeline(preprocessor, TobitRidge(**params)))

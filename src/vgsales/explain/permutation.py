@@ -41,6 +41,7 @@ from typing import Final, Protocol
 import numpy as np
 import pandas as pd
 
+from vgsales.data.temporal import CENSORED
 from vgsales.evaluation.metrics import (
     GREATER_IS_BETTER,
     METRIC_NAMES,
@@ -176,7 +177,8 @@ def permutation_importance(
         Observed sales of the rows of ``X``.
     groups : mapping of str to sequence of str, optional
         Columns permuted jointly, by group name. By default every column of
-        ``X`` except the title key, grouped by :func:`column_groups`.
+        ``X`` except the title key and the censoring flag, grouped by
+        :func:`column_groups`.
     metric : str, default "rmsle"
         Score from :data:`vgsales.evaluation.metrics.METRIC_NAMES`.
     n_repeats : int, default 10
@@ -202,7 +204,8 @@ def permutation_importance(
     if len(X) < 2:
         raise ValueError("permutation importance needs at least two rows")
     if groups is None:
-        groups = column_groups([c for c in X.columns if c != GROUP_COLUMN])
+        labels = (GROUP_COLUMN, CENSORED)
+        groups = column_groups([c for c in X.columns if c not in labels])
     groups = {name: tuple(members) for name, members in groups.items()}
     missing = sorted({c for m in groups.values() for c in m} - set(X.columns))
     if missing:

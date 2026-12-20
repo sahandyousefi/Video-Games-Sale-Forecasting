@@ -15,7 +15,7 @@ from vgsales.config import Config, config_from_dict, load_config
 from vgsales.data.cleaning import clean
 from vgsales.data.loading import coerce_raw
 from vgsales.data.synthetic import SyntheticSpec, make_synthetic
-from vgsales.data.temporal import RELEASE_YEAR, apply_release_scope
+from vgsales.data.temporal import CENSORED, RELEASE_YEAR, apply_release_scope
 from vgsales.dataset import Dataset, prepare_dataset
 from vgsales.models.adaptive import adaptive_quantile, long_run_bound
 from vgsales.models.conformal import SplitConformalRegressor
@@ -115,7 +115,9 @@ def test_requests_reproduce_the_training_features(
 ) -> None:
     X_test, _ = dataset.holdout()
     rebuilt = bundle.build_features(holdout_requests)
-    pd.testing.assert_frame_equal(rebuilt, X_test)
+    # A request has no censoring flag, which the model reads while fitting only.
+    assert CENSORED not in bundle.features.columns
+    pd.testing.assert_frame_equal(rebuilt, X_test.drop(columns=CENSORED))
     pd.testing.assert_frame_equal(
         bundle.predict(holdout_requests), bundle.predict_features(X_test)
     )

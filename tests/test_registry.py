@@ -10,6 +10,7 @@ from vgsales.models.boosting import (
     TemporalBoostingRegressor,
     make_boosting,
 )
+from vgsales.models.censored import CENSORED_NAMES, CensoredRegressor
 from vgsales.models.combination import (
     COMBINATION_NAMES,
     CombinedRegressor,
@@ -42,13 +43,16 @@ def without_xgboost(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_registry_covers_all_model_families() -> None:
-    families = (*BASELINE_NAMES, *BOOSTING_NAMES, *NEURAL_NAMES, *COMBINATION_NAMES)
-    assert families == MODEL_NAMES
+    families = (*BASELINE_NAMES, *CENSORED_NAMES, *BOOSTING_NAMES)
+    assert (*families, *NEURAL_NAMES, *COMBINATION_NAMES) == MODEL_NAMES
     for name in COMBINATION_NAMES:
         assert get_spec(name).family == "combination"
     for name in BASELINE_NAMES:
         assert REGISTRY[name].family == "baseline"
         assert REGISTRY[name].requires is None
+        assert is_available(name)
+    for name in CENSORED_NAMES:
+        assert get_spec(name).family == "censored"
         assert is_available(name)
     for name in BOOSTING_NAMES:
         assert get_spec(name).family == "boosting"
@@ -66,6 +70,16 @@ def test_baselines_take_their_configured_parameters() -> None:
     assert isinstance(model, Pipeline)
     assert model[-1].alpha == 3.0
     assert make_model("ridge", config, alpha=0.5)[-1].alpha == 0.5
+
+
+def test_tobit_is_built_with_optional_recency_weights() -> None:
+    config = load_config()
+    model = make_model("tobit", config, alpha=2.0)
+    assert isinstance(model, CensoredRegressor)
+    assert model.regressor[-1].alpha == 2.0
+    assert supports_recency_weights("tobit", config)
+    weighted = make_model("tobit", config, half_life=4.0)
+    assert isinstance(weighted, RecencyWeightedRegressor)
 
 
 def test_boosting_parameters_come_from_the_config_and_the_seed() -> None:

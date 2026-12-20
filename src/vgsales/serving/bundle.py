@@ -89,7 +89,7 @@ from vgsales import __version__
 from vgsales.config import BUNDLE_INTERVAL_METHODS, Config
 from vgsales.data.cleaning import normalise_text
 from vgsales.data.schema import CATEGORICAL, VALUE_RANGES
-from vgsales.data.temporal import RELEASE_YEAR
+from vgsales.data.temporal import CENSORED, RELEASE_YEAR
 from vgsales.features.prerelease import build_prerelease_features
 from vgsales.models.adaptive import long_run_bound, update_level
 from vgsales.models.conformal import SplitConformalRegressor
@@ -125,7 +125,9 @@ class FeatureMetadata:
     Attributes
     ----------
     columns : tuple of str
-        Columns of the feature frame the model was fitted on, in order.
+        Columns of the feature frame the model was fitted on, in order,
+        without the ``censored`` flag, which is read while fitting only and
+        does not exist for a request.
     categories : mapping of str to tuple of str
         Sorted categories of each categorical column seen during fitting.
     release_years : tuple of int
@@ -151,7 +153,7 @@ class FeatureMetadata:
         }
         years = X[RELEASE_YEAR]
         return cls(
-            columns=tuple(X.columns),
+            columns=tuple(column for column in X.columns if column != CENSORED),
             categories=categories,
             release_years=(int(years.min()), int(years.max())),
             n_rows=len(X),

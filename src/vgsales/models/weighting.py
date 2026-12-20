@@ -56,6 +56,7 @@ __all__ = [
     "accepts_sample_weight",
     "check_half_life",
     "effective_sample_size",
+    "final_step",
     "recency_weights",
     "sample_weight_params",
 ]
@@ -148,16 +149,21 @@ def effective_sample_size(weights: ArrayLike) -> float:
     return float(total**2 / np.sum(values**2))
 
 
-def _final_step(estimator: BaseEstimator) -> tuple[BaseEstimator, str]:
+def final_step(estimator: BaseEstimator) -> tuple[BaseEstimator, str]:
+    """Return the final estimator and the prefix of its fit parameters.
+
+    For a pipeline these are its last step and ``<step>__``, otherwise
+    ``estimator`` itself and the empty string.
+    """
     if isinstance(estimator, Pipeline):
         name, final = estimator.steps[-1]
-        return final, f"{name}__sample_weight"
-    return estimator, "sample_weight"
+        return final, f"{name}__"
+    return estimator, ""
 
 
 def accepts_sample_weight(estimator: BaseEstimator) -> bool:
     """Return whether ``estimator``, or the last step of a pipeline, takes weights."""
-    final, _ = _final_step(estimator)
+    final, _ = final_step(estimator)
     return has_fit_parameter(final, "sample_weight")
 
 
@@ -173,10 +179,10 @@ def sample_weight_params(
     TypeError
         If the final estimator does not accept sample weights.
     """
-    final, key = _final_step(estimator)
+    final, prefix = final_step(estimator)
     if not has_fit_parameter(final, "sample_weight"):
         raise TypeError(f"{type(final).__name__} does not accept sample weights")
-    return {key: weights}
+    return {f"{prefix}sample_weight": weights}
 
 
 class RecencyWeightedRegressor(RegressorMixin, BaseEstimator):

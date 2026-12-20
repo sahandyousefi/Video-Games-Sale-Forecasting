@@ -12,6 +12,11 @@
 5. Split off the holdout of the latest release years, purging development
    rows whose title also appears in the holdout.
 
+The feature frame carries two columns that no model takes as an input: the
+``title_key`` group label used for splitting, and the ``censored`` flag, which
+the models of :mod:`vgsales.models.censored` read while fitting. The flag travels
+with the rows, so that every split of the frame keeps it aligned.
+
 No statistic of the target is computed here. Everything learned from the
 target happens inside the estimators, fold by fold. The prepared data carry
 the SHA-256 fingerprint of the extract they come from
@@ -51,7 +56,7 @@ class Dataset:
     features : pandas.DataFrame
         Output of :func:`vgsales.features.prerelease.build_prerelease_features`
         for every in-scope row with an observed target, including the
-        ``title_key`` group label.
+        ``title_key`` group label, and the ``censored`` flag of each row.
     target : numpy.ndarray
         Observed sales on the original scale, aligned with ``features``.
     censored : numpy.ndarray
@@ -167,6 +172,7 @@ def prepare_dataset(
         raise ValueError("no rows with observed sales in the configured scope")
     reference = _release_reference(loaded)
     features = build_prerelease_features(scoped, reference=reference)
+    features[CENSORED] = scoped[CENSORED]
     target = scoped[config.target.column].to_numpy(dtype=np.float64)
     dev_idx, test_idx = holdout_split(
         features[RELEASE_YEAR],

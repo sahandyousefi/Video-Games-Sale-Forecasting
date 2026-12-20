@@ -65,6 +65,30 @@ def test_evaluate_model_subset_and_custom_config(
     assert len(folds.strip().splitlines()) == 1 + 3
 
 
+def test_evaluate_censored_regression_on_recent_training_years(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, reports = tmp_path / "censored.yaml", tmp_path / "reports"
+    path.write_text(
+        "data:\n  censoring_window_years: 5\n"
+        "split:\n  holdout_years: 1\n  cv_folds: 3\n  min_train_years: 5\n",
+        encoding="utf-8",
+    )
+    argv = ["evaluate", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--models", "ridge", "tobit", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    assert "tobit" in capsys.readouterr().out
+    record = json.loads((reports / "cv_metrics.json").read_text(encoding="utf-8"))
+    assert record["metadata"]["dataset"]["development"]["n_censored"] > 0
+    ridge, tobit = (
+        [fold["rmsle"] for fold in record["models"][name]["per_fold"]]
+        for name in ("ridge", "tobit")
+    )
+    # Only the training years of the later folds reach into the window.
+    assert tobit[0] == pytest.approx(ridge[0])
+    assert tobit[-1] != pytest.approx(ridge[-1])
+
+
 def test_evaluate_with_smearing_scores_both_retransformations(
     small_config: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
