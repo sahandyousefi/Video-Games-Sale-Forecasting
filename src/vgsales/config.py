@@ -807,6 +807,11 @@ class IntervalConfig:
     category of the ``mondrian_by`` columns (``platform_family`` and
     ``platform_generation`` are derived from the console) that has at least
     ``min_group_size`` calibration rows, and the pooled quantile otherwise.
+    Group conformal intervals regress the scores on an intercept and the
+    indicators of the categories of the ``group_by`` columns and of
+    ``group_forecast_bins`` ranges of the point forecast (none when zero) that
+    have at least ``min_group_size`` calibration rows, so that coverage holds
+    within each of these overlapping groups.
     Weighted conformal intervals reweight the calibration scores by
     likelihood ratios from an L2-penalised logistic regression, with inverse
     penalty ``weighted_C``, of calibration against forecast rows on the
@@ -874,6 +879,8 @@ class IntervalConfig:
     calibration_years: int = 2
     mondrian_by: tuple[str, ...] = ("genre",)
     min_group_size: int = 50
+    group_by: tuple[str, ...] = ("genre", "platform_generation")
+    group_forecast_bins: int = 3
     weighted_categorical: tuple[str, ...] = ("console", "genre")
     weighted_numeric: tuple[str, ...] = (
         "release_month",
@@ -926,6 +933,7 @@ class IntervalConfig:
             raise ValueError("intervals.mondrian_by must name at least one column")
         assert_no_leakage(self.mondrian_by)
         _require_int("intervals.min_group_size", self.min_group_size, 1)
+        self._check_groups()
         self._check_weighted()
         self._check_scale()
         self._check_average()
@@ -953,6 +961,26 @@ class IntervalConfig:
                 "levels follow from intervals.alpha"
             )
         object.__setattr__(self, "quantile_params", dict(self.quantile_params))
+
+    def _check_groups(self) -> None:
+        object.__setattr__(self, "group_by", tuple(self.group_by))
+        if not all(isinstance(c, str) and c for c in self.group_by):
+            raise TypeError("intervals.group_by must be column names")
+        if len(set(self.group_by)) != len(self.group_by):
+            raise ValueError(f"intervals.group_by has duplicates: {self.group_by}")
+        if "forecast" in self.group_by:
+            raise ValueError(
+                "intervals.group_by must not hold 'forecast'; set "
+                "intervals.group_forecast_bins for ranges of the forecast"
+            )
+        assert_no_leakage(self.group_by)
+        _require_int("intervals.group_forecast_bins", self.group_forecast_bins, 0)
+        if self.group_forecast_bins == 1:
+            raise ValueError("intervals.group_forecast_bins must be 0 or at least 2")
+        if not self.group_by and not self.group_forecast_bins:
+            raise ValueError(
+                "intervals.group_by or intervals.group_forecast_bins must define groups"
+            )
 
     def _check_adaptive(self) -> None:
         if self.adaptive_years is not None:

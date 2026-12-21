@@ -253,7 +253,6 @@ and execute code on loading, which nothing checks (finding F8). The report
 writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
-- [ ] 21.5b Register the intervals over overlapping groups as the interval method `group_conformal` with its partitions in the `intervals` configuration, next to Mondrian intervals, and report the groups of their calibration sets in `vgsales intervals`.
 - [ ] 21.6 Write a SHA-256 manifest next to every bundle, optionally signed with a key from the environment, and verify it before the file is unpickled.
 - [ ] 21.7 Add static type checking with mypy to the lint step of the CI, starting with the `models` and `evaluation` subpackages.
 - [ ] 21.8 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
@@ -432,3 +431,4 @@ each, which makes a change hard to review. This phase addresses these gaps.
 - [x] 2026-12-21: 21.4a Compare the treatments of incomplete sales (complete, taken as final, left out, censored likelihood) on the folds, by censoring the latest training years of each fold artificially, so that the final sales of the scored releases are known: the recorded sales of a release of age $a$ at the snapshot of the fold are the share $1 - 2^{-a/h}$ of its final sales, and the treatments are compared by their scores, the sign of their mean log error, signed-rank tests against taking recorded sales as final and the model confidence set.
 - [x] 2026-12-21: 21.4b Add a `censoring` configuration section and a `vgsales censoring` command that runs the comparison for the censored models at each configured half-life of the sales rate and writes a report.
 - [x] 2026-12-21: 21.5a Add conformal intervals with coverage guarantees over overlapping groups (Gibbs, Cherian and Candès, 2023, arXiv:2305.12616), by quantile regression of the scores on group indicators: an intercept and the categories of several partitions (genre, console generation, ranges of the point forecast), with the threshold of a new row from the dual linear program of the regression with that row imputed.
+- [x] 2026-12-21: 21.5b Register the intervals over overlapping groups as the interval method `group_conformal` with its partitions in the `intervals` configuration, next to Mondrian intervals, and report the groups of their calibration sets in `vgsales intervals`.

@@ -829,6 +829,33 @@ def test_intervals_compare_mondrian_and_pooled_conformal(
     assert "interval score on the log scale" in markdown
 
 
+def test_intervals_compare_group_conformal_with_mondrian(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "groups.yaml"
+    path.write_text(
+        "seed: 3\nsplit:\n  cv_folds: 3\n  min_train_years: 5\n"
+        "intervals:\n  point_model: ridge\n  mondrian_by: [genre]\n"
+        "  group_by: [genre, platform_generation]\n  group_forecast_bins: 2\n"
+        "  min_group_size: 10\n",
+        encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    argv = ["intervals", "--config", str(path), "--synthetic", "2000"]
+    argv += ["--methods", "mondrian", "group_conformal", "--report-dir", str(reports)]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "groups of the calibration set by fold:" in out
+    record = json.loads((reports / "interval_metrics.json").read_text("utf-8"))
+    assert list(record["methods"]) == ["mondrian", "group_conformal"]
+    folds = record["methods"]["group_conformal"]["per_fold"]
+    assert all(fold["n_groups"] >= 2 for fold in folds)
+    assert all(fold["unbounded_share"] == 0.0 for fold in folds)
+    markdown = (reports / "interval_comparison.md").read_text("utf-8")
+    assert "## Groups of the calibration set" in markdown
+    assert "partitions: genre, platform_generation, 2 ranges of the point" in markdown
+
+
 def test_intervals_report_the_calibration_weights(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

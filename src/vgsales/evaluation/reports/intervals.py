@@ -99,6 +99,16 @@ def interval_design(metadata: Mapping[str, Any], methods: list[str]) -> list[str
                 f"at least {settings.get('min_group_size')} calibration rows per "
                 "category, the pooled quantile otherwise)"
             )
+        if method == "group_conformal" and settings.get("point_model"):
+            partitions = list(settings.get("group_by") or ())
+            bins = settings.get("group_forecast_bins") or 0
+            if bins:
+                partitions.append(f"{bins} ranges of the point forecast")
+            summary += (
+                f" (point model: {settings['point_model']}; partitions: "
+                f"{', '.join(partitions)}; an indicator for each group with at "
+                f"least {settings.get('min_group_size')} calibration rows)"
+            )
         if method in SCALE_MODEL_METHODS and settings.get("point_model"):
             folds = settings.get("scale_folds")
             residuals = (

@@ -20,6 +20,7 @@ from vgsales.models.conformal import (
 )
 from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
+from vgsales.models.group_conformal import GroupConformalRegressor
 from vgsales.models.intervals import (
     INTERVAL_METHODS,
     POINT_MODEL_METHODS,
@@ -262,6 +263,7 @@ def test_interval_methods_registry() -> None:
         "quantile",
         "conformal",
         "mondrian",
+        "group_conformal",
         "weighted",
         "normalized",
         "gaussian",
@@ -293,6 +295,21 @@ def test_interval_methods_registry() -> None:
     assert mondrian.by == ("genre", "platform_generation")
     assert mondrian.min_group_size == 20
     assert mondrian.alpha == mondrian_config.intervals.alpha
+    group_config = config_from_dict(
+        {
+            "intervals": {
+                "point_model": "ridge",
+                "group_by": ["platform_family"],
+                "group_forecast_bins": 4,
+                "min_group_size": 30,
+            }
+        }
+    )
+    assert interval_dependency("group_conformal", group_config) is None
+    group = make_interval_model("group_conformal", group_config)
+    assert isinstance(group, GroupConformalRegressor)
+    assert (group.by, group.forecast_bins) == (("platform_family",), 4)
+    assert group.min_group_size == 30
     settings = {
         "point_model": "ridge",
         "weighted_categorical": ["genre"],
@@ -408,6 +425,7 @@ def test_conformal_interval_wraps_any_point_model() -> None:
     types = {
         "conformal": SplitConformalRegressor,
         "mondrian": MondrianConformalRegressor,
+        "group_conformal": GroupConformalRegressor,
         "weighted": WeightedConformalRegressor,
         "normalized": NormalizedConformalRegressor,
     }

@@ -43,9 +43,11 @@ of the equality constraints of the dual linear program
 
 with :math:`p` constraints, solved once for every distinct pattern
 :math:`\Phi(x)` of the rows to predict. When the program is infeasible the
-threshold is infinite. With the intercept only, :math:`\hat q` is the split
-conformal quantile; with the indicators of one partition, it is the Mondrian
-quantile of the category of :math:`x`.
+threshold is infinite; the interval then uses the largest calibration score,
+as the weighted method of :mod:`vgsales.models.weighted_conformal` does, and
+the guarantee does not apply to that row. With the intercept only,
+:math:`\hat q` is the split conformal quantile; with the indicators of one
+partition, it is the Mondrian quantile of the category of :math:`x`.
 
 A group receives an indicator when it has at least ``min_group_size``
 calibration rows and the :math:`\lceil 1 / \alpha - 1 \rceil` that its
@@ -71,6 +73,7 @@ from vgsales.models.conformal import SplitConformalRegressor, min_calibration_si
 from vgsales.models.mondrian import category_keys
 
 __all__ = [
+    "DIAGNOSTICS",
     "FORECAST_GROUP",
     "INTERCEPT",
     "GroupConformalRegressor",
@@ -79,6 +82,12 @@ __all__ = [
 
 INTERCEPT: Final = "all"
 FORECAST_GROUP: Final = "forecast"
+DIAGNOSTICS: Final = (
+    "n_calibration",
+    "n_groups",
+    "threshold_spread",
+    "unbounded_share",
+)
 _INFEASIBLE: Final = 2
 
 
@@ -280,7 +289,11 @@ class GroupConformalRegressor(SplitConformalRegressor):
         return self
 
     def interval_quantiles(self, X: pd.DataFrame) -> np.ndarray:
-        r"""Return the threshold :math:`\hat q(x)` of each row of ``X``."""
+        r"""Return the threshold :math:`\hat q(x)` of each row of ``X``.
+
+        Infinite thresholds are returned as they are; :meth:`predict_interval`
+        replaces them by the largest calibration score.
+        """
         check_is_fitted(self, "design_")
         patterns = self._indicators(X)
         unique, inverse = np.unique(patterns, axis=0, return_inverse=True)
@@ -293,10 +306,43 @@ class GroupConformalRegressor(SplitConformalRegressor):
         return thresholds[np.ravel(inverse)]
 
     def predict_interval(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-        """Lower and upper bounds on the modelling scale."""
+        """Lower and upper bounds on the modelling scale.
+
+        A row whose threshold is infinite receives the largest calibration
+        score, which keeps its bounds finite but voids the guarantee for it.
+        """
         center = self.predict(X)
-        half_width = self.interval_quantiles(X)
+        half_width = np.minimum(self.interval_quantiles(X), self.scores_.max())
         return center - half_width, center + half_width
+
+    def interval_diagnostics(self, X: pd.DataFrame) -> dict[str, float]:
+        """Summarise the groups and thresholds of the forecast batch ``X``.
+
+        Returns
+        -------
+        dict of str to float
+            The keys of :data:`DIAGNOSTICS`: the number of calibration rows, the
+            number of groups with an indicator, the ratio of the 90th to the
+            10th percentile of the finite thresholds over the batch, and the
+            share of rows whose threshold is infinite. The last two are NaN for
+            an empty batch.
+        """
+        check_is_fitted(self, "design_")
+        out = {
+            "n_calibration": float(self.n_calibration_),
+            "n_groups": float(len(self.groups_)),
+            "threshold_spread": float("nan"),
+            "unbounded_share": float("nan"),
+        }
+        if not len(X):
+            return out
+        thresholds = self.interval_quantiles(X)
+        finite = thresholds[np.isfinite(thresholds)]
+        if finite.size:
+            low, high = np.quantile(finite, [0.1, 0.9])
+            out["threshold_spread"] = float(high / low) if low > 0 else float("inf")
+        out["unbounded_share"] = float(np.mean(np.isinf(thresholds)))
+        return out
 
     def at_level(self, level: float) -> GroupConformalRegressor:
         """Not supported: the served bundle does not offer these intervals."""

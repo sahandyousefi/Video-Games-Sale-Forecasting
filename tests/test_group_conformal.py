@@ -7,6 +7,7 @@ from sklearn.linear_model import LinearRegression
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.conformal import SplitConformalRegressor, conformal_quantile
 from vgsales.models.group_conformal import (
+    DIAGNOSTICS,
     FORECAST_GROUP,
     GroupConformalRegressor,
     group_quantile,
@@ -160,3 +161,26 @@ def test_working_levels_are_not_supported(
     model = GroupConformalRegressor(OnX(), by=("a",)).fit(X, z)
     with pytest.raises(NotImplementedError, match="bundle"):
         model.at_level(0.2)
+
+
+def test_diagnostics_and_unbounded_thresholds(
+    data: tuple[pd.DataFrame, np.ndarray],
+) -> None:
+    X, z = data
+    model = GroupConformalRegressor(OnX(), by=("a", "b"), forecast_bins=3).fit(X, z)
+    diagnostics = model.interval_diagnostics(X.head(300))
+    assert tuple(diagnostics) == DIAGNOSTICS
+    assert diagnostics["n_calibration"] == model.n_calibration_
+    assert diagnostics["n_groups"] == len(model.groups_) == 8
+    assert diagnostics["threshold_spread"] > 1.0
+    assert diagnostics["unbounded_share"] == 0.0
+    empty = model.interval_diagnostics(X.head(0))
+    assert np.isnan(empty["threshold_spread"]) and np.isnan(empty["unbounded_share"])
+    # A calibration set that cannot support the level in a group gives an
+    # infinite threshold, which the interval replaces by the largest score.
+    model.scores_ = model.scores_[:5]
+    model.design_ = model.design_[:5]
+    assert np.isinf(model.interval_quantiles(X.head(3))).all()
+    lower, upper = model.predict_interval(X.head(3))
+    np.testing.assert_allclose(upper - lower, 2 * model.scores_.max())
+    assert model.interval_diagnostics(X.head(3))["unbounded_share"] == 1.0

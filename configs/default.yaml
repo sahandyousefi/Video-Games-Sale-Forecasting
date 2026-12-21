@@ -285,7 +285,9 @@ intervals:
   alpha: 0.1
   # quantile: LightGBM quantile regression; conformal: split conformal
   # intervals around point_model; mondrian: split conformal intervals with
-  # one quantile per category of mondrian_by; weighted: split conformal
+  # one quantile per category of mondrian_by; group_conformal: split
+  # conformal intervals with coverage in every group of group_by and of the
+  # forecast ranges, which overlap; weighted: split conformal
   # intervals with calibration scores weighted towards the forecast rows;
   # normalized: split conformal intervals whose width is proportional to a
   # fitted residual scale; gaussian: a Gaussian predictive distribution of
@@ -336,6 +338,14 @@ intervals:
   # the calibration set, receives the pooled quantile.
   mondrian_by: [genre]
   min_group_size: 50
+  # Groups of the group_conformal method: the categories of each column of
+  # group_by, and group_forecast_bins ranges of the point forecast with edges
+  # at quantiles of its forecasts of the proper training rows (0 for none).
+  # The threshold is a quantile regression of the calibration scores on an
+  # intercept and the indicators of the groups with at least min_group_size
+  # calibration rows.
+  group_by: [genre, platform_generation]
+  group_forecast_bins: 3
   # Classifier of the weighted method, which separates calibration rows from
   # forecast rows to estimate their likelihood ratio: a logistic regression
   # with inverse L2 penalty weighted_C on one-hot weighted_categorical and

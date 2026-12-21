@@ -14,6 +14,12 @@ all methods can be cross-validated on identical folds by
 - ``mondrian``: split conformal intervals around the same point model with
   one conformal quantile per category of ``intervals.mondrian_by``
   (:mod:`vgsales.models.mondrian`).
+- ``group_conformal``: split conformal intervals around the same point model
+  whose threshold is a quantile regression of the scores on the indicators of
+  the categories of ``intervals.group_by`` and of
+  ``intervals.group_forecast_bins`` ranges of the point forecast, with
+  coverage within each of these overlapping groups
+  (:mod:`vgsales.models.group_conformal`).
 - ``weighted``: split conformal intervals around the same point model with
   calibration scores weighted by the estimated likelihood ratio of the
   forecast batch against the calibration rows, from the classifier settings
@@ -81,6 +87,7 @@ from vgsales.models.conformal import (
 )
 from vgsales.models.conformal_distribution import ConformalDistributionRegressor
 from vgsales.models.gaussian import GaussianRegressor
+from vgsales.models.group_conformal import GroupConformalRegressor
 from vgsales.models.mondrian import MondrianConformalRegressor
 from vgsales.models.normalized import NormalizedConformalRegressor
 from vgsales.models.quantile import (
@@ -101,6 +108,7 @@ INTERVAL_METHODS: Final = (
     "quantile",
     "conformal",
     "mondrian",
+    "group_conformal",
     "weighted",
     "normalized",
     "gaussian",
@@ -115,7 +123,13 @@ INTERVAL_METHODS: Final = (
 )
 # Methods built from intervals.point_model and intervals.scale_model.
 SCALE_MODEL_METHODS: Final = ("normalized", "gaussian", "student_t", "recalibrated")
-POINT_MODEL_METHODS: Final = ("conformal", "mondrian", "weighted", "normalized")
+POINT_MODEL_METHODS: Final = (
+    "conformal",
+    "mondrian",
+    "group_conformal",
+    "weighted",
+    "normalized",
+)
 METHOD_SUMMARIES: Final = {
     "quantile": "LightGBM quantile regression at the levels alpha/2, 1/2 and "
     "1 - alpha/2, fitted on all training years",
@@ -123,6 +137,10 @@ METHOD_SUMMARIES: Final = {
     "point model, calibrated on the latest training years",
     "mondrian": "split conformal interval around the point model with one "
     "conformal quantile per category, calibrated on the latest training years",
+    "group_conformal": "split conformal interval around the point model whose "
+    "threshold is a quantile regression of the calibration scores on group "
+    "indicators, with coverage in every group of several overlapping "
+    "partitions, calibrated on the latest training years",
     "weighted": "split conformal interval around the point model with "
     "calibration scores weighted by the estimated likelihood ratio of the "
     "forecast rows, calibrated on the latest training years",
@@ -226,7 +244,7 @@ def conformal_interval(
     Returns
     -------
     SplitConformalRegressor
-        Unfitted interval model; the Mondrian, weighted and normalized
+        Unfitted interval model; the Mondrian, group, weighted and normalized
         methods are subclasses.
 
     Raises
@@ -245,6 +263,14 @@ def conformal_interval(
         return MondrianConformalRegressor(
             point,
             by=settings.mondrian_by,
+            min_group_size=settings.min_group_size,
+            **common,
+        )
+    if method == "group_conformal":
+        return GroupConformalRegressor(
+            point,
+            by=settings.group_by,
+            forecast_bins=settings.group_forecast_bins,
             min_group_size=settings.min_group_size,
             **common,
         )

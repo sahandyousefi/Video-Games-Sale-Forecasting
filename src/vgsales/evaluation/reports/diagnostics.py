@@ -20,6 +20,8 @@ _DIAGNOSTIC_COLUMNS = {
     "n_calibration": ("Calibration rows", "{:.0f}"),
     "calibration_ess": ("Effective size", "{:.1f}"),
     "unbounded_share": ("Unbounded share", "{:.3f}"),
+    "n_groups": ("Groups with an indicator", "{:.0f}"),
+    "threshold_spread": ("Threshold P90/P10", "{:.2f}"),
     "scale_spread": ("Scale P90/P10", "{:.2f}"),
     "floored_share": ("Floored share", "{:.3f}"),
     "top_floored_share": ("Floored share of top scores", "{:.3f}"),
@@ -46,6 +48,19 @@ DIAGNOSTIC_SECTIONS: Final = {
         "share of validation rows whose weighted quantile is infinite; these "
         "rows receive the largest calibration score, and the coverage "
         "guarantee does not apply to them.",
+    ),
+    "group_conformal": (
+        "Groups of the calibration set",
+        "Diagnostics of the group conformal intervals, with the validation "
+        "rows of each fold as the forecast batch. Groups with an indicator "
+        "counts the categories and forecast ranges with at least min_group_size "
+        "calibration rows, over which coverage is guaranteed; the other groups "
+        "count towards the intercept only. Threshold P90/P10 is the ratio of the "
+        "90th to the 10th percentile of the thresholds over the validation rows, "
+        "which is also the ratio of the interval widths on the log(1 + sales) "
+        "scale. The unbounded share is the share of validation rows whose "
+        "quantile regression has no finite solution; they receive the largest "
+        "calibration score, and the guarantee does not apply to them.",
     ),
     "normalized": (
         "Interval scale",

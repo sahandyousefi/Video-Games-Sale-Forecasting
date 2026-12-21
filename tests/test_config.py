@@ -362,6 +362,8 @@ def test_interval_section_defaults() -> None:
     assert cfg.intervals.calibration_years == 2
     assert cfg.intervals.mondrian_by == ("genre",)
     assert cfg.intervals.min_group_size == 50
+    assert cfg.intervals.group_by == ("genre", "platform_generation")
+    assert cfg.intervals.group_forecast_bins == 3
     assert cfg.intervals.weighted_categorical == SHIFT_CATEGORICAL
     assert cfg.intervals.weighted_numeric == SHIFT_NUMERIC
     assert cfg.intervals.weighted_C == 1.0
@@ -426,6 +428,13 @@ def test_interval_section_defaults() -> None:
         ({"intervals": {"mondrian_by": []}}, ValueError),
         ({"intervals": {"mondrian_by": ["na_sales"]}}, ValueError),
         ({"intervals": {"min_group_size": 0}}, ValueError),
+        ({"intervals": {"group_by": ["genre", "genre"]}}, ValueError),
+        ({"intervals": {"group_by": ["forecast"]}}, ValueError),
+        ({"intervals": {"group_by": ["pal_sales"]}}, ValueError),
+        ({"intervals": {"group_by": [""]}}, TypeError),
+        ({"intervals": {"group_forecast_bins": 1}}, ValueError),
+        ({"intervals": {"group_forecast_bins": -1}}, ValueError),
+        ({"intervals": {"group_by": [], "group_forecast_bins": 0}}, ValueError),
         ({"intervals": {"min_group_size": 2.5}}, TypeError),
         (
             {"intervals": {"weighted_categorical": [], "weighted_numeric": []}},
