@@ -62,9 +62,12 @@ other rows of the same request, so a batch can describe a multi-platform
 launch.
 
 Bundles are written with joblib, which unpickles arbitrary objects when
-loading. Load bundles only from trusted locations, and with the library
-versions recorded in the bundle; loading under other versions raises a
-warning that lists them.
+loading. :meth:`ModelBundle.save` therefore writes a manifest with the SHA-256
+digest of the file next to it, signed when ``VGSALES_BUNDLE_KEY`` holds a key,
+and :meth:`ModelBundle.load` checks the file against the manifest before it
+unpickles it (:mod:`vgsales.serving.manifest`). Load bundles only from trusted
+locations, and with the library versions recorded in the bundle; loading under
+other versions raises a warning that lists them.
 """
 
 from __future__ import annotations
@@ -100,6 +103,7 @@ from vgsales.models.quantile import predict_sales_interval
 from vgsales.models.registry import make_model, missing_dependency
 from vgsales.models.target import with_target_transform
 from vgsales.provenance import ENVIRONMENT, environment, environment_differences
+from vgsales.serving.manifest import verify_manifest, write_manifest
 
 BUNDLE_FORMAT: Final = 1
 REFERENCE_COLUMNS: Final = ("title", "console", "release_date")
@@ -723,26 +727,34 @@ class ModelBundle:
         }
 
     def save(self, path: str | Path) -> Path:
-        """Write the bundle with joblib and return its path."""
+        """Write the bundle with joblib and its manifest, and return its path.
+
+        The manifest (:func:`vgsales.serving.manifest.write_manifest`) is
+        signed when ``VGSALES_BUNDLE_KEY`` is set.
+        """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump({"format": BUNDLE_FORMAT, "bundle": self}, path)
+        write_manifest(path)
         return path
 
     @classmethod
     def load(cls, path: str | Path) -> ModelBundle:
         """Read a bundle written by :meth:`save`.
 
+        The file is checked against its manifest before it is unpickled
+        (:func:`vgsales.serving.manifest.verify_manifest`).
+
         Raises
         ------
         FileNotFoundError
             If ``path`` does not exist.
+        vgsales.serving.manifest.ManifestError
+            If the manifest is missing or the file does not match it.
         ValueError
             If the file does not hold a bundle of the current format.
         """
-        path = Path(path)
-        if not path.is_file():
-            raise FileNotFoundError(f"model bundle not found: {path}")
+        verify_manifest(path)
         payload = joblib.load(path)
         if (
             not isinstance(payload, dict)

@@ -32,6 +32,7 @@ from vgsales.serving.bundle import (
     fit_bundle,
     prepare_requests,
 )
+from vgsales.serving.manifest import ManifestError, write_manifest
 
 SETTINGS = {"seed": 3, "split": {"cv_folds": 3, "min_train_years": 5}}
 
@@ -247,6 +248,9 @@ def test_save_and_load_round_trip(
         ModelBundle.load(tmp_path / "missing.joblib")
     other = tmp_path / "other.joblib"
     joblib.dump({"model": "not a bundle"}, other)
+    with pytest.raises(ManifestError, match="no manifest"):
+        ModelBundle.load(other)
+    write_manifest(other)
     with pytest.raises(ValueError, match="not a model bundle"):
         ModelBundle.load(other)
     older = dataclasses.replace(bundle, version="0.0.1").save(tmp_path / "old.joblib")

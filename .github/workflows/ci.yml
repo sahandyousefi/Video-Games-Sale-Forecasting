@@ -73,6 +73,10 @@ jobs:
   container:
     name: container image
     runs-on: ubuntu-latest
+    env:
+      # Test key: the bundle fitted below is signed with it, and the service
+      # accepts only a manifest signed with the same key.
+      VGSALES_BUNDLE_KEY: container-test-key
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -86,8 +90,10 @@ jobs:
           mkdir -p logs
           docker run -d --name vgsales -p 8000:8000 --user "$(id -u):$(id -g)" \
             -v "$PWD/logs:/app/logs" \
-            -e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl \
-            -v "$PWD/models/ridge_bundle.joblib:/app/models/bundle.joblib:ro" vgsales:ci
+            -e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl -e VGSALES_BUNDLE_KEY \
+            -v "$PWD/models/ridge_bundle.joblib:/app/models/bundle.joblib:ro" \
+            -v "$PWD/models/ridge_bundle.joblib.manifest.json:/app/models/bundle.joblib.manifest.json:ro" \
+            vgsales:ci
           for attempt in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8000/health && break
             sleep 1

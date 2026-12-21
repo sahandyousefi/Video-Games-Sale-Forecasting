@@ -6,6 +6,12 @@
 # `make docker-bundle` fits one inside the image. Boosting models need the gbm
 # extras (make docker-build EXTRAS=serve,gbm).
 #
+# The manifest written next to the bundle (<bundle>.manifest.json) is mounted
+# with it, and the bundle is checked against it before it is unpickled. When
+# VGSALES_BUNDLE_KEY is set, make docker-bundle signs the manifest with it and
+# the service accepts only a manifest signed with the same key. The key is
+# passed at run time and is never part of the image.
+#
 # Direct and indirect dependencies are installed at the versions pinned in
 # constraints/service.txt, which are resolved for Python 3.12 with the serve and
 # gbm extras (make constraints). `make docker-check` compares the versions

@@ -154,14 +154,16 @@ docker-bundle:
 		-v "$(CURDIR)/configs:/app/configs:ro" \
 		-v "$(CURDIR)/data:/app/data:ro" \
 		-v "$(abspath $(dir $(BUNDLE))):/app/models" \
-		-v "$(CURDIR)/reports:/app/reports" \
+		-v "$(CURDIR)/reports:/app/reports" -e VGSALES_BUNDLE_KEY \
 		$(IMAGE) vgsales bundle --config configs/default.yaml \
 		--output /app/models/$(notdir $(BUNDLE)) $(BUNDLE_ARGS)
 
 docker-run:
 	$(if $(LOG_DIR),mkdir -p $(LOG_DIR))
-	docker run --rm -p $(PORT):8000 $(DOCKER_LOG_ARGS) \
-		-v "$(abspath $(BUNDLE)):/app/models/bundle.joblib:ro" $(IMAGE)
+	docker run --rm -p $(PORT):8000 $(DOCKER_LOG_ARGS) -e VGSALES_BUNDLE_KEY \
+		-v "$(abspath $(BUNDLE)):/app/models/bundle.joblib:ro" \
+		-v "$(abspath $(BUNDLE)).manifest.json:/app/models/bundle.joblib.manifest.json:ro" \
+		$(IMAGE)
 
 clean:
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov build dist src/*.egg-info
