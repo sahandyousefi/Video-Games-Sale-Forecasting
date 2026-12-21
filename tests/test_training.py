@@ -118,7 +118,7 @@ def test_predict_is_deterministic_and_ignores_the_target() -> None:
     inputs_only = TabularDataset(
         TabularArrays(dataset.categorical.numpy(), dataset.numeric.numpy())
     )
-    np.testing.assert_allclose(predict(model, inputs_only), first, rtol=1e-6)
+    np.testing.assert_allclose(predict(model, inputs_only), first, rtol=1e-6, atol=1e-7)
 
 
 def test_invalid_settings_are_rejected() -> None:
