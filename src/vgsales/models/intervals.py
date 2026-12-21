@@ -76,7 +76,7 @@ conformal methods, as the serving bundle does with its own point model.
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 from sklearn.base import BaseEstimator
 
@@ -258,7 +258,10 @@ def conformal_interval(
             f"from {POINT_MODEL_METHODS}"
         )
     settings = config.intervals
-    common = {"alpha": settings.alpha, "calibration_years": settings.calibration_years}
+    common: dict[str, Any] = {
+        "alpha": settings.alpha,
+        "calibration_years": settings.calibration_years,
+    }
     if method == "mondrian":
         return MondrianConformalRegressor(
             point,

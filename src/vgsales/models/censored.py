@@ -200,28 +200,28 @@ class TobitRidge(RegressorMixin, BaseEstimator):
             identified.
         """
         self._check_params()
-        X, y = check_X_y(X, y, dtype=np.float64, y_numeric=True)
-        flags = check_censored(censored, len(y))
-        weights = np.ones(len(y))
+        inputs, z = check_X_y(X, y, dtype=np.float64, y_numeric=True)
+        flags = check_censored(censored, len(z))
+        weights = np.ones(len(z))
         if sample_weight is not None:
             weights = np.asarray(sample_weight, dtype=np.float64)
-            if weights.shape != y.shape:
-                raise ValueError(f"sample_weight must hold {len(y)} values")
+            if weights.shape != z.shape:
+                raise ValueError(f"sample_weight must hold {len(z)} values")
             if not np.isfinite(weights).all() or (weights < 0).any():
                 raise ValueError("sample_weight must be finite and non-negative")
         if np.count_nonzero(weights[~flags]) < 2:
             raise ValueError("at least two uncensored rows need a positive weight")
 
-        start = Ridge(alpha=self.alpha).fit(X, y, sample_weight=weights)
-        residuals = y - start.predict(X)
+        start = Ridge(alpha=self.alpha).fit(inputs, z, sample_weight=weights)
+        residuals = z - start.predict(inputs)
         scale = math.sqrt(np.average(residuals**2, weights=weights))
-        if scale <= np.finfo(np.float64).eps * max(1.0, float(np.abs(y).max())):
+        if scale <= np.finfo(np.float64).eps * max(1.0, float(np.abs(z).max())):
             raise ValueError("the inputs fit the target exactly; no scale to estimate")
         params = np.concatenate([start.coef_, [start.intercept_, 1.0]]) / scale
 
         # The linear predictor of the scaled model is A @ params, with the sign
         # chosen so that it equals the argument of Phi for censored rows.
-        design = np.column_stack([X, np.ones(len(y)), -y])
+        design = np.column_stack([inputs, np.ones(len(z)), -z])
         penalty = np.full(design.shape[1], float(self.alpha))
         penalty[-2:] = 0.0
         params = self._minimize(design, flags, weights, penalty, params)
@@ -230,7 +230,7 @@ class TobitRidge(RegressorMixin, BaseEstimator):
         self.coef_ = params[:-2] * self.scale_
         self.intercept_ = float(params[-2] * self.scale_)
         self.n_censored_ = int(flags.sum())
-        self.n_features_in_ = X.shape[1]
+        self.n_features_in_ = inputs.shape[1]
         return self
 
     @staticmethod
@@ -300,10 +300,12 @@ class TobitRidge(RegressorMixin, BaseEstimator):
     def predict(self, X: ArrayLike) -> np.ndarray:
         """Return the mean of the uncensored target on the modelling scale."""
         check_is_fitted(self, "coef_")
-        X = check_array(X, dtype=np.float64)
-        if X.shape[1] != self.n_features_in_:
-            raise ValueError(f"X has {X.shape[1]} columns, not {self.n_features_in_}")
-        return X @ self.coef_ + self.intercept_
+        inputs = check_array(X, dtype=np.float64)
+        if inputs.shape[1] != self.n_features_in_:
+            raise ValueError(
+                f"X has {inputs.shape[1]} columns, not {self.n_features_in_}"
+            )
+        return inputs @ self.coef_ + self.intercept_
 
 
 def censoring_flags(X: pd.DataFrame) -> np.ndarray:

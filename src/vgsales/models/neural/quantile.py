@@ -99,7 +99,7 @@ def pinball_loss(
 class PinballLoss:
     """Pinball loss on a fixed grid of levels, as a training loss callable."""
 
-    def __init__(self, levels: Sequence[float]) -> None:
+    def __init__(self, levels: ArrayLike) -> None:
         values = torch.as_tensor(np.asarray(levels, dtype=np.float32))
         if values.ndim != 1 or values.numel() == 0:
             raise ValueError("levels must be a non-empty one-dimensional sequence")

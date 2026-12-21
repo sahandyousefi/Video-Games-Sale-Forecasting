@@ -31,6 +31,10 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
+      # The type stubs of current NumPy releases need Python 3.12 or later.
+      - name: Type check
+        if: matrix.python-version == '3.12'
+        run: mypy
       - name: Test
         run: python -m pytest --cov=vgsales --cov-report=term-missing
 

@@ -35,7 +35,7 @@ explain = ["shap>=0.44", "matplotlib>=3.7"]
 track = ["mlflow>=3.0"]
 serve = ["fastapi>=0.110", "uvicorn>=0.27", "pydantic>=2.5"]
 viz = ["matplotlib>=3.7", "seaborn>=0.13"]
-dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.5", "httpx>=0.27"]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.5", "httpx>=0.27", "mypy>=1.10"]
 all = ["vgsales[gbm,dl,tune,explain,track,serve,viz]"]
 
 [project.scripts]
@@ -55,6 +55,15 @@ extend-exclude = ["notebooks/00_original_exploration.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "NPY", "SIM", "RUF"]
+
+[tool.mypy]
+# Checked subpackages; the others are added as their annotations are completed.
+files = ["src/vgsales/models"]
+# scikit-learn, SciPy, joblib and the optional libraries ship no type stubs.
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

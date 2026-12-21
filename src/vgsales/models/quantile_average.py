@@ -215,6 +215,9 @@ class QuantileAverageRegressor(RegressorMixin, BaseEstimator):
         of the average over the pooled out-of-fold rows, or None.
     """
 
+    inner_years_: tuple[int, ...] | None
+    inner_scores_: pd.Series | None
+
     def __init__(
         self,
         estimators: Sequence[tuple[str, BaseEstimator]] | None = None,
@@ -258,7 +261,12 @@ class QuantileAverageRegressor(RegressorMixin, BaseEstimator):
     ) -> np.ndarray:
         """Quantiles of fitted components, shape (n_rows, n_levels, n_models)."""
         levels = quantile_grid(self.n_levels)
-        grids = [predict_log_grid(model, X, levels)[1] for model in models]
+        grids = []
+        for model in models:
+            grid = predict_log_grid(model, X, levels)
+            if grid is None:
+                raise TypeError(f"{type(model).__name__} gives no quantile grid")
+            grids.append(grid[1])
         return np.maximum(np.stack(grids, axis=2), 0.0)
 
     def _stack(

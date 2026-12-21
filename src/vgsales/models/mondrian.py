@@ -46,6 +46,7 @@ from typing import Final
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 
@@ -169,7 +170,7 @@ class MondrianConformalRegressor(SplitConformalRegressor):
         self.group_quantiles_ = pd.Series(quantiles, dtype=np.float64, name="quantile")
         self.calibration_keys_ = keys
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray) -> MondrianConformalRegressor:
+    def fit(self, X: pd.DataFrame, y: ArrayLike) -> MondrianConformalRegressor:
         """Fit the point model and calibrate the pooled and category quantiles.
 
         Parameters

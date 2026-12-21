@@ -396,7 +396,7 @@ class SlateForecast:
 
     def quantile(self, levels: ArrayLike) -> np.ndarray:
         """Quantiles of the total at ``levels`` in [0, 1]."""
-        return np.quantile(self.draws, levels)
+        return np.quantile(self.draws, np.asarray(levels, dtype=np.float64))
 
     def interval(self, alpha: float) -> tuple[float, float]:
         """Central ``1 - alpha`` interval of the total.

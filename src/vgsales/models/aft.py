@@ -189,7 +189,8 @@ class XGBoostAFTRegressor(XGBoostRegressor):
         eval_set: tuple[np.ndarray, np.ndarray] | None,
         sample_weight: ArrayLike | None = None,
     ) -> None:
-        booster.fit(X, y, eval_set, sample_weight)
+        weights = None if sample_weight is None else np.asarray(sample_weight)
+        booster.fit(X, y, eval_set, weights)
 
 
 def make_aft(config: FeatureConfig | None = None, **params: Any) -> XGBoostAFTRegressor:

@@ -201,6 +201,9 @@ class CombinedRegressor(RegressorMixin, BaseEstimator):
         combination over the pooled out-of-fold rows, or None.
     """
 
+    inner_years_: tuple[int, ...] | None
+    inner_scores_: pd.Series | None
+
     def __init__(
         self,
         estimators: Sequence[tuple[str, BaseEstimator]] | None = None,

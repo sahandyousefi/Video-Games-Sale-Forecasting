@@ -10,7 +10,7 @@ release years that the model has not seen.
 
 ```
 .
-|-- .github/workflows/ci.yml   lint and tests on every push
+|-- .github/workflows/ci.yml   lint, type checks and tests on every push
 |-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, model_set, challenger, combination, stability, monotone, censoring, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- constraints/service.txt    pinned library versions of the service image
@@ -253,7 +253,7 @@ and execute code on loading, which nothing checks (finding F8). The report
 writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
-- [ ] 21.7 Add static type checking with mypy to the lint step of the CI, starting with the `models` and `evaluation` subpackages.
+- [ ] 21.7b Extend the type check to the `evaluation` subpackage.
 - [ ] 21.8 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
 
 ## Completed
@@ -432,3 +432,4 @@ each, which makes a change hard to review. This phase addresses these gaps.
 - [x] 2026-12-21: 21.5a Add conformal intervals with coverage guarantees over overlapping groups (Gibbs, Cherian and Candès, 2023, arXiv:2305.12616), by quantile regression of the scores on group indicators: an intercept and the categories of several partitions (genre, console generation, ranges of the point forecast), with the threshold of a new row from the dual linear program of the regression with that row imputed.
 - [x] 2026-12-21: 21.5b Register the intervals over overlapping groups as the interval method `group_conformal` with its partitions in the `intervals` configuration, next to Mondrian intervals, and report the groups of their calibration sets in `vgsales intervals`.
 - [x] 2026-12-21: 21.6 Write a SHA-256 manifest next to every bundle, optionally signed with a key from the environment, and verify it before the file is unpickled.
+- [x] 2026-12-21: 21.7a Add static type checking with mypy to the lint step of the CI, starting with the `models` subpackage.

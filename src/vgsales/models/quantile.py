@@ -277,7 +277,7 @@ def grid_interval_index(n_levels: int, alpha: float) -> tuple[int, int, int]:
         (0, 1) or a level of the interval is not on the grid.
     """
     levels = quantile_grid(n_levels)
-    index = []
+    index: list[int] = []
     for level in interval_levels(alpha):
         # Levels are k / (K + 1); rounding tolerates binary representation.
         k = round(level * (n_levels + 1))
@@ -288,7 +288,8 @@ def grid_interval_index(n_levels: int, alpha: float) -> tuple[int, int, int]:
                 f"(n_levels + 1) * alpha / 2 is an integer and n_levels is odd"
             )
         index.append(k - 1)
-    return tuple(index)
+    lower, median, upper = index
+    return lower, median, upper
 
 
 class QuantileGridRegressor(QuantileIntervalRegressor):

@@ -70,6 +70,9 @@ def _seasonal_positions(horizon: int, season: int) -> np.ndarray:
 
 
 class _BaseForecaster:
+    segments_: pd.Index
+    _fit_history: pd.DataFrame
+
     def __init__(self, horizon: int, season: int) -> None:
         self.horizon = horizon
         self.season = season

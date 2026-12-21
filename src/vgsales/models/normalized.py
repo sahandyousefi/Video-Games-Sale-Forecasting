@@ -100,6 +100,7 @@ from typing import Final
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 from sklearn.base import BaseEstimator, clone
 from sklearn.model_selection import GroupKFold
 from sklearn.utils.validation import check_is_fitted
@@ -244,7 +245,7 @@ class NormalizedConformalRegressor(SplitConformalRegressor):
                 f"scale_link must be one of {SCALE_LINKS}, got {self.scale_link!r}"
             )
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray) -> NormalizedConformalRegressor:
+    def fit(self, X: pd.DataFrame, y: ArrayLike) -> NormalizedConformalRegressor:
         """Fit the point and scale models on the earlier years, then calibrate.
 
         Parameters
