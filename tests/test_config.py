@@ -261,6 +261,35 @@ def test_invalid_recency_section(raw: dict, error: type) -> None:
         config_from_dict(raw)
 
 
+def test_censoring_section() -> None:
+    cfg = load_config()
+    assert cfg.censoring.models == ("tobit", "xgboost_aft")
+    assert cfg.censoring.half_lives == (0.25, 0.5, 1.0)
+    assert cfg.censoring.metric == "rmsle"
+    custom = config_from_dict({"censoring": {"models": ["tobit"], "half_lives": [2]}})
+    assert custom.censoring.models == ("tobit",)
+    assert custom.censoring.half_lives == (2.0,)
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ({"censoring": {"models": []}}, ValueError),
+        ({"censoring": {"models": ["tobit", "tobit"]}}, ValueError),
+        ({"censoring": {"models": [""]}}, TypeError),
+        ({"censoring": {"half_lives": []}}, ValueError),
+        ({"censoring": {"half_lives": [0]}}, ValueError),
+        ({"censoring": {"half_lives": [float("inf")]}}, ValueError),
+        ({"censoring": {"half_lives": [1, 1.0]}}, ValueError),
+        ({"censoring": {"half_lives": [True]}}, TypeError),
+        ({"censoring": {"metric": "r2"}}, ValueError),
+    ],
+)
+def test_invalid_censoring_section(raw: dict, error: type) -> None:
+    with pytest.raises(error):
+        config_from_dict(raw)
+
+
 def test_stability_section() -> None:
     cfg = load_config()
     assert cfg.stability.models == ("xgboost", "lightgbm", "catboost")

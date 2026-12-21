@@ -15,7 +15,13 @@ from vgsales.cli.intervals import add_intervals
 from vgsales.cli.models import add_challenge, add_evaluate, add_train
 from vgsales.cli.monitoring import add_drift, add_reconcile
 from vgsales.cli.records import add_environment, add_index
-from vgsales.cli.selection import add_ablation, add_monotone, add_recency, add_seeds
+from vgsales.cli.selection import (
+    add_ablation,
+    add_censoring,
+    add_monotone,
+    add_recency,
+    add_seeds,
+)
 from vgsales.cli.series import add_series
 from vgsales.cli.serving import add_bundle, add_serve
 from vgsales.cli.simulation import add_simulate
@@ -42,6 +48,7 @@ COMMANDS = (
     add_ablation,
     add_seeds,
     add_monotone,
+    add_censoring,
     add_index,
     add_environment,
     add_tune,

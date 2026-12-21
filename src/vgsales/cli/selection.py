@@ -22,6 +22,13 @@ holdout forecasts across seeds.
 ``monotone.constraints`` on the same expanding-window folds, and checks the
 prediction paths of ``monotone.column`` on the validation rows. It never
 reads the holdout.
+
+``vgsales censoring`` censors the latest training years of every
+expanding-window fold artificially and compares the treatments of incomplete
+sales (complete, taken as final, left out, censored likelihood) with the
+models of ``censoring.models`` at every half-life of ``censoring.half_lives``.
+Development releases that are censored in the extract are left out, since
+their final sales are unknown. It never reads the holdout.
 """
 
 from __future__ import annotations
@@ -47,23 +54,30 @@ from vgsales.cli.common import (
 )
 from vgsales.config import Config
 from vgsales.data.splits import ExpandingWindowSplit
+from vgsales.data.temporal import CENSORED
 from vgsales.evaluation.ablation import (
     FULL,
     ablation_models,
     ablation_sets,
     ablation_table,
 )
+from vgsales.evaluation.censored_cv import (
+    CensoringTreatmentComparison,
+    compare_censoring_treatments,
+)
 from vgsales.evaluation.cv import compare_models
 from vgsales.evaluation.monotonicity import compare_monotone, monotone_table
 from vgsales.evaluation.recency import HalfLifeSelection, select_half_life
 from vgsales.evaluation.reports import (
     write_ablation_report,
+    write_censoring_report,
     write_monotone_report,
     write_recency_report,
     write_stability_report,
 )
 from vgsales.evaluation.stability import seed_sequence, stability_run, stability_table
 from vgsales.features.prerelease import GROUP_COLUMN
+from vgsales.models.censored import CENSORED_NAMES
 from vgsales.models.registry import (
     HALF_LIFE,
     get_spec,
@@ -405,3 +419,117 @@ def add_monotone(commands: Commands, options: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--tuned", action="store_true", help=TUNED_HELP)
     parser.set_defaults(handler=_monotone)
+
+
+def _censoring_models(
+    args: argparse.Namespace, config: Config
+) -> tuple[list[str], list[str]]:
+    names = list(args.models or config.censoring.models)
+    for name in names:
+        if get_spec(name).family != "censored":
+            raise ValueError(
+                f"{name!r} does not read the censoring flags; "
+                f"choose from {CENSORED_NAMES}"
+            )
+    if args.models:
+        for name in names:
+            hint = missing_dependency(name)
+            if hint is not None:
+                raise ImportError(f"model {name!r} is unavailable: {hint}")
+        return names, []
+    available = [name for name in names if is_available(name)]
+    skipped = [name for name in names if name not in available]
+    for name in skipped:
+        print(f"skipped {name}: {missing_dependency(name)}")
+    if not available:
+        raise ValueError("none of the configured censored models is available")
+    return available, skipped
+
+
+def _print_censoring(name: str, comparison: CensoringTreatmentComparison) -> None:
+    metric = comparison.metric
+    columns = [f"{metric}_mean", f"{metric}_pooled", "mean_error_log", "in_set"]
+    print(
+        f"\n{name}, half-life {comparison.half_life:g} years (share at the edge "
+        f"of the window {comparison.edge_share:.1%}):"
+    )
+    print(comparison.summary().loc[:, columns].to_string(float_format="{:.4f}".format))
+
+
+def _censoring(args: argparse.Namespace, config: Config) -> int:
+    settings = config.censoring
+    window = config.data.censoring_window_years
+    if window < 1:
+        raise ValueError("vgsales censoring needs data.censoring_window_years >= 1")
+    names, skipped = _censoring_models(args, config)
+    half_lives = list(dict.fromkeys(args.half_lives or settings.half_lives))
+    tuned = tuned_params(args, config, names)
+    dataset, source = read_dataset(args, config)
+    print_header(dataset, source)
+    X, y = dataset.development()
+    dates = dataset.release_dates.iloc[dataset.dev_idx]
+    final = ~X[CENSORED].to_numpy(dtype=bool)
+    if not final.all():
+        print(
+            f"left out {int((~final).sum())} development releases inside the "
+            "censoring window, whose final sales are unknown"
+        )
+        X, y, dates = X.loc[final], y[final], dates.loc[final]
+    folds = ExpandingWindowSplit.from_config(
+        config.split, group_column=GROUP_COLUMN
+    ).folds(X)
+    print(
+        f"\ntreatments of the training releases within {window} years of the "
+        f"snapshot of each fold, compared by {settings.metric}:"
+    )
+    comparisons: dict[str, dict[float, CensoringTreatmentComparison]] = {}
+    for name in names:
+        comparisons[name] = {}
+        for half_life in half_lives:
+            comparison = compare_censoring_treatments(
+                build_model(name, config, tuned.get(name)),
+                X,
+                y,
+                folds,
+                release_dates=dates,
+                groups=X[GROUP_COLUMN],
+                window_years=window,
+                half_life=half_life,
+                target_transform=config.target.transform,
+                metric=settings.metric,
+                set_alpha=config.model_set.alpha,
+                n_resamples=config.model_set.n_resamples,
+                seed=config.seed,
+            )
+            comparisons[name][half_life] = comparison
+            _print_censoring(name, comparison)
+    directory = report_directory(args, config, source)
+    if directory is not None:
+        metadata = report_metadata(config, dataset, source)
+        if skipped:
+            metadata["skipped_models"] = skipped
+        if tuned:
+            metadata["tuned_params"] = tuned
+        paths = write_censoring_report(comparisons, directory, metadata)
+        print("\nwrote " + ", ".join(str(path) for path in paths))
+    return 0
+
+
+def add_censoring(commands: Commands, options: argparse.ArgumentParser) -> None:
+    """Add ``vgsales censoring`` to the command line."""
+    parser = commands.add_parser(
+        "censoring",
+        parents=[options],
+        help="compare the treatments of incomplete sales on censored folds",
+    )
+    parser.add_argument(
+        "--models", nargs="+", help="censored models (default: censoring.models)"
+    )
+    parser.add_argument(
+        "--half-lives",
+        nargs="+",
+        type=float,
+        help="half-lives of the sales rate in years (default: censoring.half_lives)",
+    )
+    parser.add_argument("--tuned", action="store_true", help=TUNED_HELP)
+    parser.set_defaults(handler=_censoring)

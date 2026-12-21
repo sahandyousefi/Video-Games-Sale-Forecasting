@@ -38,6 +38,7 @@ PIPELINE: Final = (
     ("recency_selection", "recency", None),
     ("ablation_*", "ablation", None),
     ("monotone_comparison", "monotone", None),
+    ("censoring_comparison", "censoring", None),
     ("holdout_*", "train", None),
     ("challenge_*", "challenge", None),
     ("seed_stability", "seeds", None),

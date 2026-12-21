@@ -30,7 +30,7 @@ DOCKER_LOG_ARGS = $(if $(LOG_DIR),--user "$$(id -u):$$(id -g)" \
 	-e VGSALES_FORECAST_LOG=/app/logs/forecasts.jsonl)
 MODEL_PREFIX = $(MODEL_DIR)/$(if $(SYNTHETIC),synthetic_)$(MODEL)
 
-.PHONY: install install-all lint format test check evaluate train bundle serve reconcile series intervals slate decisions events simulate explain drift recency seeds monotone tune reproduce constraints docker-build docker-check docker-bundle docker-run clean
+.PHONY: install install-all lint format test check evaluate train bundle serve reconcile series intervals slate decisions events simulate explain drift recency seeds monotone censoring tune reproduce constraints docker-build docker-check docker-bundle docker-run clean
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -102,6 +102,9 @@ seeds:
 monotone:
 	$(PYTHON) -m vgsales monotone
 
+censoring:
+	$(PYTHON) -m vgsales censoring
+
 tune:
 	$(PYTHON) -m vgsales tune --model $(MODEL)
 
@@ -112,6 +115,7 @@ reproduce:
 	$(PYTHON) -m vgsales recency $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales ablation --model $(MODEL) $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales monotone $(TUNED) $(SOURCE_ARGS)
+	$(PYTHON) -m vgsales censoring $(TUNED) $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales train --model $(MODEL) $(TUNED) \
 		--output $(MODEL_PREFIX).joblib $(SOURCE_ARGS)
 	$(PYTHON) -m vgsales challenge --champion $(CHAMPION) --challenger $(MODEL) \

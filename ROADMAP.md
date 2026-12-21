@@ -11,7 +11,7 @@ release years that the model has not seen.
 ```
 .
 |-- .github/workflows/ci.yml   lint and tests on every push
-|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, model_set, challenger, combination, stability, monotone, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
+|-- configs/                   YAML configuration (data, split, features, models, series, tuning, recency, model_set, challenger, combination, stability, monotone, censoring, ablation, intervals, slate, decisions, events, simulation, explain, drift, tracking)
 |   `-- tuned/                 tuned parameters written by `vgsales tune`, one file per model
 |-- constraints/service.txt    pinned library versions of the service image
 |-- data/README.md             source, license, schema, acquisition
@@ -23,7 +23,7 @@ release years that the model has not seen.
 |   |-- config.py              typed configuration loader
 |   |-- dataset.py             raw extract to features, target and holdout split; monthly series
 |   |-- provenance.py          SHA-256 fingerprints of the raw extract and the configuration, library versions and their pins
-|   |-- cli/                   command-line interface, one module per group of commands (train, evaluate, challenge, seeds, monotone, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index, environment)
+|   |-- cli/                   command-line interface, one module per group of commands (train, evaluate, challenge, seeds, monotone, censoring, ablation, bundle, serve, reconcile, series, intervals, slate, decisions, events, simulate, explain, drift, recency, tune, index, environment)
 |   |-- tracking.py            optional MLflow tracking of runs and model registration
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, profiling, platform taxonomies, aggregate series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release features, embedding inputs, sequence windows
@@ -253,7 +253,6 @@ and execute code on loading, which nothing checks (finding F8). The report
 writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
-- [ ] 21.4b Add a `censoring` configuration section and a `vgsales censoring` command that runs the comparison for the censored models at each configured half-life of the sales rate and writes a report.
 - [ ] 21.5 Add conformal intervals with coverage guarantees over overlapping groups (Gibbs, Cherian and Candès, 2023, arXiv:2305.12616), by quantile regression of the scores on group indicators, as an interval method next to Mondrian intervals.
 - [ ] 21.6 Write a SHA-256 manifest next to every bundle, optionally signed with a key from the environment, and verify it before the file is unpickled.
 - [ ] 21.7 Add static type checking with mypy to the lint step of the CI, starting with the `models` and `evaluation` subpackages.
@@ -431,3 +430,4 @@ each, which makes a change hard to review. This phase addresses these gaps.
 - [x] 2026-12-20: 21.3b Pass the censoring flag from the dataset to the models that use it, and register the censored regression as the model `tobit`.
 - [x] 2026-12-20: 21.3c Register the accelerated failure time loss of XGBoost with interval-valued labels (Barnwal et al., 2022), whose labels are intervals that are unbounded above for releases inside the censoring window.
 - [x] 2026-12-21: 21.4a Compare the treatments of incomplete sales (complete, taken as final, left out, censored likelihood) on the folds, by censoring the latest training years of each fold artificially, so that the final sales of the scored releases are known: the recorded sales of a release of age $a$ at the snapshot of the fold are the share $1 - 2^{-a/h}$ of its final sales, and the treatments are compared by their scores, the sign of their mean log error, signed-rank tests against taking recorded sales as final and the model confidence set.
+- [x] 2026-12-21: 21.4b Add a `censoring` configuration section and a `vgsales censoring` command that runs the comparison for the censored models at each configured half-life of the sales rate and writes a report.

@@ -650,6 +650,56 @@ class MonotoneConfig:
             )
 
 
+@dataclass(frozen=True)
+class CensoringConfig:
+    """Treatments of incomplete sales compared by ``vgsales censoring``.
+
+    Each model of ``models``, one that reads the censoring flags, is
+    cross-validated on the expanding-window folds with the training releases
+    inside ``data.censoring_window_years`` of the snapshot of each fold
+    censored artificially, their recorded sales being the share
+    :math:`1 - 2^{-a/h}` of their final sales at age :math:`a`, for every
+    half-life :math:`h` (years) of ``half_lives``
+    (:mod:`vgsales.evaluation.censored_cv`). The treatments are compared by
+    ``metric``, one of :data:`vgsales.evaluation.metrics.ROW_LOSS_METRICS`,
+    with the settings of the ``model_set`` section. That the models read the
+    flags is checked when the command runs.
+    """
+
+    models: tuple[str, ...] = ("tobit", "xgboost_aft")
+    half_lives: tuple[float, ...] = (0.25, 0.5, 1.0)
+    metric: str = PRIMARY_METRIC
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "models", tuple(self.models))
+        if not self.models:
+            raise ValueError("censoring.models must name at least one model")
+        if not all(isinstance(m, str) and m for m in self.models):
+            raise TypeError("censoring.models must be model names")
+        if len(set(self.models)) != len(self.models):
+            raise ValueError(f"censoring.models has duplicates: {self.models}")
+        object.__setattr__(self, "half_lives", tuple(self.half_lives))
+        if not self.half_lives:
+            raise ValueError("censoring.half_lives must hold at least one value")
+        values = []
+        for value in self.half_lives:
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise TypeError(f"censoring.half_lives must be numbers, got {value!r}")
+            if not 0.0 < value < float("inf"):
+                raise ValueError(
+                    f"censoring.half_lives must be positive and finite, got {value}"
+                )
+            values.append(float(value))
+        if len(set(values)) != len(values):
+            raise ValueError(f"censoring.half_lives has duplicates: {self.half_lives}")
+        object.__setattr__(self, "half_lives", tuple(values))
+        if self.metric not in ROW_LOSS_METRICS:
+            raise ValueError(
+                f"censoring.metric must be one of {ROW_LOSS_METRICS}, "
+                f"got {self.metric!r}"
+            )
+
+
 def _default_ablation_groups() -> dict[str, tuple[str, ...]]:
     return {
         "platform": ("console", "platform_age_years"),
@@ -1359,6 +1409,7 @@ class Config:
     combination: CombinationConfig = CombinationConfig()
     stability: StabilityConfig = StabilityConfig()
     monotone: MonotoneConfig = field(default_factory=MonotoneConfig)
+    censoring: CensoringConfig = CensoringConfig()
     ablation: AblationConfig = field(default_factory=AblationConfig)
     intervals: IntervalConfig = field(default_factory=IntervalConfig)
     slate: SlateConfig = SlateConfig()
@@ -1406,6 +1457,7 @@ _SECTIONS: dict[str, type] = {
     "combination": CombinationConfig,
     "stability": StabilityConfig,
     "monotone": MonotoneConfig,
+    "censoring": CensoringConfig,
     "ablation": AblationConfig,
     "intervals": IntervalConfig,
     "slate": SlateConfig,
@@ -1440,9 +1492,9 @@ def config_from_dict(raw: dict[str, Any]) -> Config:
         Mapping with optional keys ``seed``, ``data``, ``target``, ``split``,
         ``features``, ``models``, ``series``, ``tuning``, ``recency``,
         ``model_set``, ``challenger``, ``combination``, ``stability``,
-        ``monotone``, ``ablation``, ``intervals``, ``slate``, ``decisions``,
-        ``events``, ``simulation``, ``explain``, ``drift``, ``tracking`` and
-        ``output``. Missing keys take their default values.
+        ``monotone``, ``censoring``, ``ablation``, ``intervals``, ``slate``,
+        ``decisions``, ``events``, ``simulation``, ``explain``, ``drift``,
+        ``tracking`` and ``output``. Missing keys take their default values.
 
     Returns
     -------

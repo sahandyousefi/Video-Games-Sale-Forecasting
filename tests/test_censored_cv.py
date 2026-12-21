@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +19,12 @@ from vgsales.evaluation.censored_cv import (
     compare_censoring_treatments,
 )
 from vgsales.evaluation.cv import cross_validate
+from vgsales.evaluation.reports import (
+    CENSORING_JSON,
+    CENSORING_MARKDOWN,
+    censoring_record,
+    write_censoring_report,
+)
 from vgsales.features.prerelease import GROUP_COLUMN
 from vgsales.models.censored import CensoredRegressor, TobitRidge
 
@@ -177,3 +186,23 @@ def test_invalid_inputs_are_rejected(data: tuple[pd.DataFrame, np.ndarray]) -> N
         compare_censoring_treatments(
             tobit(), censored, y, CV, window_years=WINDOW, **common
         )
+
+
+def test_report_holds_every_model_and_half_life(
+    comparison: CensoringTreatmentComparison, tmp_path: Path
+) -> None:
+    comparisons = {"tobit": {HALF_LIFE: comparison}}
+    paths = write_censoring_report(comparisons, tmp_path, {"source": "synthetic"})
+    assert [path.name for path in paths] == [CENSORING_JSON, CENSORING_MARKDOWN]
+    record = json.loads(paths[0].read_text(encoding="utf-8"))
+    entry = record["models"]["tobit"]["0.5"]
+    assert entry["edge_share"] == pytest.approx(comparison.edge_share)
+    assert set(entry["per_fold"]) == set(TREATMENTS)
+    assert entry["model_set"]["members"] == list(comparison.model_set.members)
+    assert record["metadata"]["source"] == "synthetic"
+    markdown = paths[1].read_text(encoding="utf-8")
+    assert "## Half-life of 0.5 years" in markdown
+    assert "### tobit" in markdown
+    assert "| final |" in markdown and "reference" in markdown
+    with pytest.raises(ValueError, match="at least one"):
+        censoring_record({"tobit": {}})

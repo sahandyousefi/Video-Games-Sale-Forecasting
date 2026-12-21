@@ -30,6 +30,13 @@ from vgsales.evaluation.reports.bundle import (
     write_level_report,
 )
 from vgsales.evaluation.reports.calibration import pit_summary
+from vgsales.evaluation.reports.censoring import (
+    CENSORING_JSON,
+    CENSORING_MARKDOWN,
+    censoring_markdown,
+    censoring_record,
+    write_censoring_report,
+)
 from vgsales.evaluation.reports.challenge import (
     challenge_markdown,
     challenge_record,
@@ -151,6 +158,8 @@ from vgsales.evaluation.reports.tuning import (
 )
 
 __all__ = [
+    "CENSORING_JSON",
+    "CENSORING_MARKDOWN",
     "CV_JSON",
     "CV_MARKDOWN",
     "DECISION_JSON",
@@ -186,6 +195,8 @@ __all__ = [
     "adaptive_pivot",
     "adaptive_record",
     "bundle_markdown",
+    "censoring_markdown",
+    "censoring_record",
     "challenge_markdown",
     "challenge_record",
     "challenge_stem",
@@ -229,6 +240,7 @@ __all__ = [
     "tuning_record",
     "write_ablation_report",
     "write_bundle_report",
+    "write_censoring_report",
     "write_challenge_report",
     "write_cv_report",
     "write_decision_report",

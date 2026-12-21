@@ -240,6 +240,21 @@ monotone:
   n_grid: 20
   metric: rmsle
 
+censoring:
+  # `vgsales censoring` censors the training releases inside
+  # data.censoring_window_years of the snapshot of each expanding-window fold
+  # (the first day after its last training year) artificially: the recorded
+  # sales of a release of age a are the share 1 - 2^(-a/h) of its final sales,
+  # for each half-life h (years) of half_lives. Each model, one that reads the
+  # censoring flags, is fitted with the final sales of every release
+  # (complete), with the recorded sales taken as final (final), without the
+  # censored releases (dropped) and with them as lower bounds (censored), and
+  # scored against the final sales of the validation years. The treatments are
+  # compared by metric with the settings of model_set. Never reads the holdout.
+  models: [tobit, xgboost_aft]
+  half_lives: [0.25, 0.5, 1.0]
+  metric: rmsle
+
 ablation:
   # `vgsales ablation` cross-validates model (null: models.train) on the
   # expanding-window folds with all configured features, without each group

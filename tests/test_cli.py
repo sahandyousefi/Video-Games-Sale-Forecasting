@@ -1623,6 +1623,49 @@ def test_configured_half_life_is_applied_by_train(tmp_path: Path) -> None:
     assert main(["evaluate", "--config", str(path), "--synthetic", N_TITLES]) == 0
 
 
+def test_censoring_compares_the_treatments_and_writes_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, reports = tmp_path / "censoring.yaml", tmp_path / "reports"
+    path.write_text(
+        "data:\n  censoring_window_years: 3\n"
+        "split:\n  holdout_years: 1\n  cv_folds: 3\n  min_train_years: 5\n",
+        encoding="utf-8",
+    )
+    argv = ["censoring", "--config", str(path), "--synthetic", N_TITLES]
+    argv += ["--models", "tobit", "--half-lives", "0.5", "1", "0.5"]
+    assert main([*argv, "--report-dir", str(reports)]) == 0
+    out = capsys.readouterr().out
+    # The holdout is shorter than the window, so recent development rows are
+    # censored in the extract and cannot be scored.
+    assert "left out" in out
+    assert "tobit, half-life 0.5 years" in out
+    assert "tobit, half-life 1 years" in out
+    record = json.loads((reports / "censoring_comparison.json").read_text("utf-8"))
+    assert record["window_years"] == 3
+    assert list(record["models"]["tobit"]) == ["0.5", "1"]
+    summary = record["models"]["tobit"]["1"]["summary"]
+    assert [row["treatment"] for row in summary] == [
+        "complete",
+        "final",
+        "dropped",
+        "censored",
+    ]
+    assert all(
+        row["n_censored"] > 0 for row in record["models"]["tobit"]["1"]["censoring"]
+    )
+    markdown = (reports / "censoring_comparison.md").read_text("utf-8")
+    assert markdown.startswith("# Treatments of incomplete sales")
+
+
+def test_censoring_needs_models_that_read_the_flags(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = ["censoring", "--synthetic", N_TITLES, "--models", "ridge"]
+    assert main(argv) == 1
+    assert "does not read the censoring flags" in capsys.readouterr().err
+
+
 def test_decisions_score_quantities_by_their_cost(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
