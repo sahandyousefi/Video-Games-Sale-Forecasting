@@ -113,7 +113,7 @@ def _drift(args: argparse.Namespace, config: Config) -> int:
     else:
         _check_bundle_data(bundle, dataset, source)
     X_ref, _ = dataset.development()
-    if args.batch is not None:
+    if bundle is not None and args.batch is not None:
         X_cur = bundle.build_features(pd.read_csv(args.batch))
         current = f"batch {args.batch.name}"
     else:

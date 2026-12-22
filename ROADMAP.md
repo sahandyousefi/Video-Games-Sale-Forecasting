@@ -267,7 +267,6 @@ cover the `models` and `evaluation` subpackages only, and the methods of phase
 21 have neither a walkthrough notebook nor an example report. This phase
 addresses these gaps.
 
-- [ ] 22.1 Extend the type check to every module of the package.
 - [ ] 22.2a Add a classifier two-sample test of the joint distribution of the inputs (Lopez-Paz and Oquab, 2017): a classifier that separates the reference rows from the batch, its cross-fitted AUC with a permutation p-value, and the inputs that carry the separation.
 - [ ] 22.2b Report the classifier test in `vgsales drift` with its settings in the `drift` configuration section, and flag the batch when the test rejects.
 - [ ] 22.3a Let the bundle carry intervals over overlapping groups: the calibration scores and group indicators, thresholds recomputed at an updated working level, and the groups of each forecast with whether they have their own coefficient.
@@ -457,3 +456,4 @@ addresses these gaps.
 - [x] 2026-12-22: 21.7b Extend the type check to the `evaluation` subpackage.
 - [x] 2026-12-22: 21.8a Document the censored models, the comparison of the treatments of incomplete sales, the intervals over overlapping groups and the bundle manifest in `docs/methodology.md`.
 - [x] 2026-12-22: 21.8b Document the censored models, the intervals over overlapping groups and the bundle manifest in `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+- [x] 2026-12-22: 22.1 Extend the type check to every module of the package.

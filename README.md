@@ -356,8 +356,8 @@ make check   # ruff check, ruff format --check, mypy and pytest
 ```
 
 The tests run on synthetic data. Continuous integration runs the core suite
-on Python 3.10 and 3.12, with static type checks of the `models` and
-`evaluation` subpackages, separate jobs with the boosting, tuning, tracking,
+on Python 3.10 and 3.12, with static type checks of the package,
+separate jobs with the boosting, tuning, tracking,
 serving and deep learning extras, and a job that builds the image, checks its
 library versions against the pins, fits a bundle inside it and queries the
 service.

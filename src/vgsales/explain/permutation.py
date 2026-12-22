@@ -206,23 +206,23 @@ def permutation_importance(
     if groups is None:
         labels = (GROUP_COLUMN, CENSORED)
         groups = column_groups([c for c in X.columns if c not in labels])
-    groups = {name: tuple(members) for name, members in groups.items()}
-    missing = sorted({c for m in groups.values() for c in m} - set(X.columns))
+    members_of = {name: tuple(members) for name, members in groups.items()}
+    missing = sorted({c for m in members_of.values() for c in m} - set(X.columns))
     if missing:
         raise ValueError(f"columns not in X: {missing}")
     y = np.asarray(y, dtype=np.float64)
     rng = np.random.default_rng(random_state)
     baseline = _score(model, X, y, metric)
-    scores = np.empty((len(groups), n_repeats))
-    for i, members in enumerate(groups.values()):
+    scores = np.empty((len(members_of), n_repeats))
+    for i, members in enumerate(members_of.values()):
         for r in range(n_repeats):
             order = rng.permutation(len(X))
             permuted = X.copy()
             for column in members:
                 permuted[column] = X[column].iloc[order].set_axis(X.index)
             scores[i, r] = _score(model, permuted, y, metric)
-    frame = pd.DataFrame(scores, index=pd.Index(list(groups), name="group"))
-    return PermutationResult(metric, baseline, frame, groups)
+    frame = pd.DataFrame(scores, index=pd.Index(list(members_of), name="group"))
+    return PermutationResult(metric, baseline, frame, members_of)
 
 
 def grouped_shap_importance(

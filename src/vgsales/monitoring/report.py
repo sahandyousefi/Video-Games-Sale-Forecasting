@@ -237,20 +237,20 @@ def column_drift(
         statistics that do not apply to the kind are NaN.
     """
     settings = settings or DriftSettings()
-    reference, current = pd.Series(reference), pd.Series(current)
+    ref, cur = pd.Series(reference), pd.Series(current)
     if kind in ("numeric", PREDICTION):
-        stats = _numeric_row(reference, current, settings)
+        stats = _numeric_row(ref, cur, settings)
     elif kind == "categorical":
-        stats = _categorical_row(reference, current, settings)
+        stats = _categorical_row(ref, cur, settings)
     else:
         raise ValueError(f"unknown column kind '{kind}'")
-    row = {column: np.nan for column in DRIFT_COLUMNS}
+    row: dict[str, Any] = {column: np.nan for column in DRIFT_COLUMNS}
     row.update(
         kind=kind,
-        n_reference=len(reference),
-        n_current=len(current),
-        missing_reference=_missing_share(reference),
-        missing_current=_missing_share(current),
+        n_reference=len(ref),
+        n_current=len(cur),
+        missing_reference=_missing_share(ref),
+        missing_current=_missing_share(cur),
         largest_change="",
     )
     row.update(stats)

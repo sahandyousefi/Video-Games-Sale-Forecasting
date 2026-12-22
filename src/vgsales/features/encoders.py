@@ -198,6 +198,10 @@ class TemporalTargetEncoder(TransformerMixin, BaseEstimator):
         Number of columns read during :meth:`fit`.
     """
 
+    years_: np.ndarray
+    prior_: np.ndarray
+    feature_names_in_: np.ndarray
+
     def __init__(
         self,
         columns: Sequence[str] = ("publisher", "developer"),

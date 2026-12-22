@@ -52,7 +52,7 @@ decisions, with the purpose of the model.
 | Statement of purpose | M 1 and C 2, including uses that are out of scope |
 | Data suitability | Source, license, schema and coverage limits in `data/README.md`; profiling of missingness, coverage by release year and censoring in `notebooks/01_eda.ipynb` |
 | Correction of the original analysis | The audit in `ROADMAP.md` lists thirteen defects of the first notebook, among them target leakage through regional sales, missing targets treated as zero, and model selection on the test set. Each is addressed by a listed change |
-| Developmental testing | Unit and integration tests on synthetic data with a known generating process, run on every push with Python 3.10 and 3.12 and with the optional libraries; static type checks of the `models` and `evaluation` subpackages |
+| Developmental testing | Unit and integration tests on synthetic data with a known generating process, run on every push with Python 3.10 and 3.12 and with the optional libraries; static type checks of the whole package |
 | Alternatives considered | Medians by genre and console, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network, combinations, and censored ridge and XGBoost models that take incomplete sales as lower bounds (M 6) |
 | Selection | Paired comparison on identical expanding-window folds (M 7.3); the holdout is not used for selection or tuning (C 5) |
 
@@ -146,7 +146,7 @@ at least every new console generation.
 | Control | Implementation | Gap |
 |---|---|---|
 | Documentation | Methodology, model card, data description, this summary and the docstrings of each module | None known |
-| Change control | Version history of the repository; linting, static type checks and tests on every push; completed and open items in `ROADMAP.md` | Changes are not reviewed by a second person; the type checks do not yet cover every subpackage |
+| Change control | Version history of the repository; linting, static type checks and tests on every push; completed and open items in `ROADMAP.md` | Changes are not reviewed by a second person |
 | Reproducibility | Typed and validated configuration, fixed seeds, SHA-256 fingerprints of data and configuration, recorded library versions, pinned versions in the service image (M 12.3), `make reproduce` | The versions of the analysis environment are recorded but not pinned |
 | Inventory | `vgsales index` lists the reports with their fingerprints; optional MLflow tracking registers trained models | No inventory of downstream uses |
 | Access | Service image runs as a non-root user; requests are validated and limited in size; bundles are checked against a SHA-256 manifest, signed with a key from the environment when one is set, before they are unpickled (M 12.5) | The service has no authentication |

@@ -165,7 +165,7 @@ def _shap_figures(
     dependence = {}
     for column in ordered_columns(explanation, settings.dependence):
         path = FIGURE_DIR / f"shap_dependence_{primary}_{_slug(column)}.png"
-        colour = RELEASE_YEAR
+        colour: str | None = RELEASE_YEAR
         if column == RELEASE_YEAR or RELEASE_YEAR not in explanation.data.columns:
             colour = None
         plot_shap_dependence(

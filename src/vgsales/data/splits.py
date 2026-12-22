@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -31,7 +32,7 @@ import pandas as pd
 from vgsales.config import SplitConfig
 from vgsales.data.temporal import RELEASE_YEAR
 
-ArrayLike = pd.Series | np.ndarray
+ArrayLike: TypeAlias = pd.Series | np.ndarray
 
 
 @dataclass(frozen=True)
