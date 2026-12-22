@@ -33,7 +33,7 @@ release years that the model has not seen.
 |   |-- evaluation/            point and interval metrics, CRPS and PIT calibration checks, cross-validation runners, retransformation comparison, half-life selection, coverage diagnostics, Kupiec and Christoffersen backtests of interval misses, bounds on the miss rate under right-censoring, rolling-origin evaluation, holdout bootstrap of model differences, model confidence sets, seed stability, feature group ablation, monotonicity of fitted models and constrained fits, stacked combination weights by fold, year-by-year adaptive conformal coverage, slate forecasts by fold, Monte Carlo coverage of the conformal methods, newsvendor costs of quantity rules, Murphy diagrams and forecast dominance of quantile forecasts, event forecasts with their Brier score decomposition and reliability diagrams, outcomes of served forecasts, treatments of incomplete sales on artificially censored training years, comparison of tail models by fold, comparison of the links of the scale model by fold, the index of the reports
 |   |   `-- reports/           JSON and markdown reports, one module per analysis, with shared metadata lines and table helpers
 |   |-- explain/               SHAP importance, dependence plots, local explanations, permutation importance
-|   |-- monitoring/            drift statistics and reports
+|   |-- monitoring/            drift statistics, classifier two-sample test of the joint input distribution, reports
 |   `-- serving/               model bundle with adaptive level updates, its SHA-256 manifest checked before loading, forecast log and FastAPI application
 |-- tests/                     unit and integration tests on synthetic data
 |-- Dockerfile
@@ -267,7 +267,6 @@ cover the `models` and `evaluation` subpackages only, and the methods of phase
 21 have neither a walkthrough notebook nor an example report. This phase
 addresses these gaps.
 
-- [ ] 22.2a Add a classifier two-sample test of the joint distribution of the inputs (Lopez-Paz and Oquab, 2017): a classifier that separates the reference rows from the batch, its cross-fitted AUC with a permutation p-value, and the inputs that carry the separation.
 - [ ] 22.2b Report the classifier test in `vgsales drift` with its settings in the `drift` configuration section, and flag the batch when the test rejects.
 - [ ] 22.3a Let the bundle carry intervals over overlapping groups: the calibration scores and group indicators, thresholds recomputed at an updated working level, and the groups of each forecast with whether they have their own coefficient.
 - [ ] 22.3b Add `group_conformal` to `intervals.bundle_method` and `vgsales bundle --interval-method`, and return the groups of a forecast in the service responses.
@@ -457,3 +456,4 @@ addresses these gaps.
 - [x] 2026-12-22: 21.8a Document the censored models, the comparison of the treatments of incomplete sales, the intervals over overlapping groups and the bundle manifest in `docs/methodology.md`.
 - [x] 2026-12-22: 21.8b Document the censored models, the intervals over overlapping groups and the bundle manifest in `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
 - [x] 2026-12-22: 22.1 Extend the type check to every module of the package.
+- [x] 2026-12-22: 22.2a Add a classifier two-sample test of the joint distribution of the inputs (Lopez-Paz and Oquab, 2017): a classifier that separates the reference rows from the batch, its cross-fitted AUC with a permutation p-value, and the inputs that carry the separation.
