@@ -52,8 +52,8 @@ decisions, with the purpose of the model.
 | Statement of purpose | M 1 and C 2, including uses that are out of scope |
 | Data suitability | Source, license, schema and coverage limits in `data/README.md`; profiling of missingness, coverage by release year and censoring in `notebooks/01_eda.ipynb` |
 | Correction of the original analysis | The audit in `ROADMAP.md` lists thirteen defects of the first notebook, among them target leakage through regional sales, missing targets treated as zero, and model selection on the test set. Each is addressed by a listed change |
-| Developmental testing | Unit and integration tests on synthetic data with a known generating process, run on every push with Python 3.10 and 3.12 and with the optional libraries |
-| Alternatives considered | Medians by genre and console, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network, and combinations (M 6) |
+| Developmental testing | Unit and integration tests on synthetic data with a known generating process, run on every push with Python 3.10 and 3.12 and with the optional libraries; static type checks of the `models` and `evaluation` subpackages |
+| Alternatives considered | Medians by genre and console, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network, combinations, and censored ridge and XGBoost models that take incomplete sales as lower bounds (M 6) |
 | Selection | Paired comparison on identical expanding-window folds (M 7.3); the holdout is not used for selection or tuning (C 5) |
 
 ## 4. Conceptual soundness
@@ -68,6 +68,7 @@ package produces on it, and what remains uncertain.
 | Exclude regional sales and `last_update` | They do not exist before release, and the regional columns sum to the target | Allowlist of inputs and a guard that rejects these columns in every pipeline, with tests | None known |
 | Validate by release year with titles purged | The model is used on later years, and ports of one title share its quality | Expanding-window folds and a holdout of the latest years (M 4) | Few validation years, which share training rows |
 | Encode publishers, developers and franchises by shrunken target means of strictly earlier years | High-cardinality categories carry information, and statistics of later years would leak | Tests that later rows do not change earlier features (M 4.5) | New studios receive the prior; franchises are inferred from titles by rules (M 5.3) |
+| Recorded sales of releases inside the censoring window as lower bounds | These sales are incomplete, and taking them as final biases the fit of recent releases downward | Censored ridge and XGBoost models (M 6.9), compared with taking the sales as final and with dropping the releases on artificially censored folds (M 7.9) | The censored likelihood assumes that recorded sales carry no information on final sales given the inputs, which cumulative sales violate, and the comparison rests on an assumed sales curve |
 | Conformal intervals around the point model | Coverage holds in finite samples without a distributional assumption when the calibration and forecast years are exchangeable | Simulation against the theoretical coverage $k / (n + 1)$ (M 9.16, C 7.12) | Release years are not exchangeable in general; adaptive levels correct the mean miscoverage after the fact (M 9.11) |
 | Parametric and quantile distributions for decisions | Quantities and event probabilities need more than one interval | Proper scores, PIT checks, newsvendor costs and Brier scores on the folds (M 9.8, M 9.17, M 9.24, M 9.25); a conformal predictive distribution whose calibration assumes no family (M 9.22) | Probabilities of very large volumes are extrapolations: from an assumed exponential tail for the quantile grids, and from a generalized Pareto tail fitted to a few tens of calibration scores for the conformal distribution (M 9.27) |
 
@@ -87,8 +88,9 @@ how often a forecast falls as the critic score rises (M 7.6).
 | Which models cannot be told apart from the best one? | Model confidence set on the out-of-fold releases, with titles resampled (M 7.8) | `vgsales evaluate`, `vgsales intervals` | `reports/cv_comparison.md`, `reports/interval_comparison.md` |
 | Does accuracy hold on later years? | Holdout of the latest three release years, all and uncensored rows | `vgsales train` | `reports/holdout_<name>.md` |
 | Should a challenger replace the served model? | Bootstrap of holdout differences over title groups | `vgsales challenge` | `reports/challenge_<champion>_vs_<name>.md` |
-| Do intervals have their nominal coverage, overall and by group? | Coverage by release year, genre, console generation and forecast range; Kupiec and Christoffersen backtests | `vgsales intervals`, `vgsales bundle` | `reports/interval_comparison.md`, `reports/bundle_<name>.md` |
+| Do intervals have their nominal coverage, overall and by group? | Coverage by release year, genre, console generation and forecast range; intervals with coverage over these groups at once (M 9.28); Kupiec and Christoffersen backtests | `vgsales intervals`, `vgsales bundle` | `reports/interval_comparison.md`, `reports/bundle_<name>.md` |
 | What can be said about coverage on releases whose sales are incomplete? | Bounds on the miss rate that hold whatever these releases go on to sell (M 9.26) | `vgsales bundle` | `reports/bundle_<name>.md` |
+| How should incomplete sales enter the fit? | Treatments compared on artificially censored folds by their errors, the sign of their mean log error and the model confidence set (M 7.9) | `vgsales censoring` | `reports/censoring_comparison.md` |
 | Are the predictive distributions calibrated and sharp? | CRPS, quantile-weighted CRPS by part of the distribution, PIT | `vgsales intervals` | `reports/interval_comparison.md` |
 | Are probabilities of large sales reliable? | Brier score with its decomposition, skill against the frequency of the training years, reliability diagrams; comparison of tail models beyond the largest calibration score (M 9.27) | `vgsales events` | `reports/event_forecasts.md` |
 | What does a decision based on the forecast cost? | Newsvendor cost and Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
@@ -144,10 +146,10 @@ at least every new console generation.
 | Control | Implementation | Gap |
 |---|---|---|
 | Documentation | Methodology, model card, data description, this summary and the docstrings of each module | None known |
-| Change control | Version history of the repository; linting and tests on every push; completed and open items in `ROADMAP.md` | Changes are not reviewed by a second person |
+| Change control | Version history of the repository; linting, static type checks and tests on every push; completed and open items in `ROADMAP.md` | Changes are not reviewed by a second person; the type checks do not yet cover every subpackage |
 | Reproducibility | Typed and validated configuration, fixed seeds, SHA-256 fingerprints of data and configuration, recorded library versions, pinned versions in the service image (M 12.3), `make reproduce` | The versions of the analysis environment are recorded but not pinned |
 | Inventory | `vgsales index` lists the reports with their fingerprints; optional MLflow tracking registers trained models | No inventory of downstream uses |
-| Access | Service image runs as a non-root user; requests are validated and limited in size | The service has no authentication |
+| Access | Service image runs as a non-root user; requests are validated and limited in size; bundles are checked against a SHA-256 manifest, signed with a key from the environment when one is set, before they are unpickled (M 12.5) | The service has no authentication |
 | Record of forecasts | Optional log of every request with its forecast and the identity of the bundle (M 12.4); a forecast that cannot be recorded is not returned | Off by default; access rights and retention of the file are left to the operator |
 | Roles | One developer, who is also the author of this summary | No separation between development, validation and use |
 
@@ -176,10 +178,9 @@ closed.
 | F1 | No results on the VGChartz extract are recorded, so no acceptance criterion has been assessed | High | Run `make reproduce` on the extract and fill section 5.2 and C 7 |
 | F2 | The validation was carried out by the developer. Effective challenge requires reviewers who are independent of the development | High | Review by a person who did not build the model, starting from section 4 and the criteria of section 5.2 |
 | F3 | The model is fitted on tracked titles only and its error on other titles is unknown | Medium | Restrict use to titles that VGChartz would track (C 2.3) |
-| F4 | Lifetime sales of recent releases are understated. Censored rows are flagged, and the miss rate is bounded without assumptions on their later sales (M 9.26), but point errors on these rows are not corrected | Medium | Read uncensored holdout rows and the bounds first; consider a survival model of the sales curve |
+| F4 | Lifetime sales of recent releases are understated. Censored rows are flagged, the miss rate is bounded without assumptions on their later sales (M 9.26), and censored models take the recorded sales as lower bounds (M 6.9). Their likelihood assumes that recorded sales carry no information on final sales, which cumulative sales violate, so they correct the downward bias only partly and can overshoot | Medium | Compare the treatments with `vgsales censoring` at plausible half-lives of the sales rate (M 7.9) before fitting on censored years; read uncensored holdout rows and the bounds first; a model of the sales curve would remove the assumption |
 | F5 | Coverage guarantees need exchangeability between calibration and forecast years | Medium | Update the working level each year; check coverage by year before use |
 | F6 | Few validation years limit every test across folds | Medium | Report intervals and the smallest attainable p-values, and treat tests as descriptive |
-| F8 | Bundles are pickled and execute code on loading | Low | Load bundles only from trusted locations (C 9, item 7) |
 
 Closed findings:
 
@@ -187,6 +188,7 @@ Closed findings:
 |---|---|---|---|
 | F7 | The service recorded no forecasts, so served forecasts could not later be compared with outcomes | Medium | Closed on 2026-12-17 by the forecast log of the service and `vgsales reconcile` (M 12.4). The log has to be switched on |
 | F9 | Library versions were not pinned, so a rebuild could differ from the recorded results | Low | Closed on 2026-12-19 by `constraints/service.txt`, which the service image installs and continuous integration checks (M 12.3) |
+| F8 | Bundles are pickled and execute code on loading, and nothing checked a file before it was loaded | Low | Closed on 2026-12-21 by a SHA-256 manifest written next to every bundle and verified before the file is unpickled, signed with HMAC-SHA256 when `VGSALES_BUNDLE_KEY` is set (M 12.5). Without the key a bundle replaced together with its manifest is not detected (C 9, item 7) |
 
 ## References
 

@@ -66,12 +66,13 @@ excluded by construction and covered by tests.
 | Encoders | Frequency encoding and a temporal target encoder that uses strictly earlier release years with shrinkage, for publisher, developer and franchise | |
 | Franchise history | Franchise key inferred from the title (subtitles, editions and sequel numbering removed); number of earlier entries, years since the latest entry, sequel indicator | |
 | Gradient boosting | XGBoost, LightGBM with native categorical splits, CatBoost with ordered target statistics in release order; rounds chosen by early stopping on an inner temporal fold; optional monotone constraints by input column | Chen and Guestrin (2016); Ke et al. (2017); Prokhorenkova et al. (2018) |
+| Censored sales | Censored Gaussian regression with a ridge penalty and XGBoost with the accelerated failure time loss, which take the recorded sales of releases inside the censoring window as lower bounds; comparison with taking these sales as final and with dropping the releases, on folds whose latest training years are censored artificially | Tobin (1958); Barnwal et al. (2022) |
 | Neural network | Entity-embedding MLP in PyTorch with AdamW, dropout, learning-rate scheduling and seeded training | Guo and Berkhahn (2016) |
 | Forecast combination | Equal weights, and stacked weights on the simplex fitted to inner-fold forecasts, of ridge, LightGBM and CatBoost | Bates and Granger (1969); Wolpert (1992); Breiman (1996) |
 | Non-stationarity and retransformation | Exponential recency weights with a half-life selected on the folds; smearing retransformation to units from out-of-sample residuals | Duan (1983) |
 | Model comparison | Identical folds for all models, paired Wilcoxon signed-rank tests with Holm adjustment; model confidence set on the out-of-fold releases with titles resampled; champion and challenger compared on the holdout by a paired bootstrap over titles; seed stability, feature group ablation and monotonicity checks | Wilcoxon (1945); Holm (1979); Hansen et al. (2011); Efron and Tibshirani (1993) |
 | Hyperparameter search | Optuna TPE on the cross-validation folds with median pruning | Akiba et al. (2019) |
-| Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals, and across the range of the forecast with a chi-square test; interval score; likelihood ratio backtests of the miss rate and of clustered misses in order of release; bounds on the miss rate of releases whose sales are incomplete | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gneiting and Raftery (2007); Kupiec (1995); Christoffersen (1998); Manski (2003) |
+| Prediction intervals | LightGBM quantile regression; split, Mondrian, weighted and normalized conformal intervals; conformal intervals with coverage over overlapping groups (genre, console generation, range of the forecast); conformalized quantile regression; adaptive conformal inference over release years; coverage by release year, genre and console generation with Wilson intervals, and across the range of the forecast with a chi-square test; interval score; likelihood ratio backtests of the miss rate and of clustered misses in order of release; bounds on the miss rate of releases whose sales are incomplete | Koenker and Bassett (1978); Vovk et al. (2005); Lei et al. (2018); Romano et al. (2019); Tibshirani et al. (2019); Gibbs and Candès (2021); Gibbs et al. (2023); Gneiting and Raftery (2007); Kupiec (1995); Christoffersen (1998); Manski (2003) |
 | Predictive distributions | Gaussian and Student-t distributions of log sales with a fitted scale, the Student-t degrees of freedom estimated by maximum likelihood on recent years, and their recalibration by the empirical quantile function of the PIT on recent years; quantile grids from LightGBM and from a multi-quantile entity-embedding network with non-crossing outputs; a mixture density network on the same embeddings; split conformal predictive distributions with a finite-sample calibrated PIT under exchangeability; quantile averages with equal or stacked weights; CRPS in closed form, on the grid and weighted towards the tails, PIT histograms with uniformity tests | Harvey (1976); Lange et al. (1989); Kuleshov et al. (2018); Koenker and Bassett (1978); Bishop (1994); Vovk et al. (2020); Lichtendahl et al. (2013); Gneiting and Raftery (2007); Gneiting and Ranjan (2011); Jordan et al. (2019) |
 | Event forecasts | Probability that a release exceeds a sales volume from every predictive distribution, scored on the folds by the Brier score against the event frequency of the training years, with its CORP decomposition and reliability diagrams; generalized Pareto tail of the calibration scores for very large volumes, backtested against an exponential tail | Brier (1950); Dimitriadis et al. (2021); Pickands (1975); McNeil and Frey (2000) |
 | Decision costs | Production quantities at the critical fractile of each predictive distribution, scored by the realized newsvendor cost on the folds against the point forecast with and without a one-sided conformal markup; Murphy diagrams and dominance over every scoring function consistent for the quantile | Arrow et al. (1951); Gneiting (2011); Ehm et al. (2016) |
@@ -79,7 +80,7 @@ excluded by construction and covered by tests.
 | Slate forecasts | Monte Carlo distribution of the total units of the releases of one year, with a year effect shared by those releases whose variance is a moment estimate from out-of-sample residuals | Searle et al. (1992) |
 | Explanations | TreeSHAP importance, dependence plots, additive local explanations, holdout permutation importance with linked columns | Lundberg and Lee (2017); Breiman (2001) |
 | Aggregate series | Monthly sales by genre and platform family; seasonal naive, exponential smoothing and a GRU, compared from rolling origins by RMSLE and the mean absolute scaled error | Cho et al. (2014); Hyndman and Koehler (2006) |
-| Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference; working level updated by the adaptive conformal rule from the sales of later release years; FastAPI service with single and batch endpoints and an optional forecast log; non-root Docker image with pinned library versions | Gibbs and Candès (2021) |
+| Serving | Bundle of the fitted model with split, Mondrian or normalized conformal intervals and the release reference, verified against a SHA-256 manifest, optionally signed with HMAC-SHA256, before it is unpickled; working level updated by the adaptive conformal rule from the sales of later release years; FastAPI service with single and batch endpoints and an optional forecast log; non-root Docker image with pinned library versions | Gibbs and Candès (2021); Krawczyk et al. (1997) |
 | Monitoring | Population stability index, Kolmogorov-Smirnov and chi-square tests with Holm adjustment, on inputs and predictions; scores, coverage and backtests of logged forecasts once their sales are known | |
 | Tracking and provenance | Optional MLflow runs and model registry; SHA-256 fingerprints of the extract, the configuration and the Python and library versions in every report and bundle | |
 
@@ -129,6 +130,7 @@ the miss rate of all rows and the backtests of the interval misses.
 | Half-life of recency weights on the folds | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant on the folds | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | Boosting models with and without a non-decreasing critic score effect, with the monotonicity of their prediction paths | `vgsales monotone` | `reports/monotone_comparison.md` |
+| Treatments of incomplete sales (final sales, recorded sales taken as final, censored releases dropped, censored likelihood) on artificially censored folds | `vgsales censoring` | `reports/censoring_comparison.md` |
 | SHAP and permutation importance | `vgsales explain --holdout` | `reports/shap_importance.md` |
 | Monthly series forecasters | `vgsales series` | `reports/series_comparison.md` |
 | Drift of the holdout years | `vgsales drift` | `reports/drift_report.md` |
@@ -185,6 +187,7 @@ vgsales evaluate --tuned                         # compare again with tuned para
 vgsales recency --tuned                          # half-life of recency weights on the folds
 vgsales ablation --model lightgbm --tuned        # refit without each feature group
 vgsales monotone --tuned                         # constrained against unconstrained fits
+vgsales censoring --tuned                        # treatments of incomplete sales
 vgsales train --model lightgbm --tuned           # refit on development years, score holdout
 vgsales challenge --challenger lightgbm --tuned  # holdout bootstrap against models.train
 vgsales seeds --tuned                            # spread of scores across seeds
@@ -203,8 +206,11 @@ The forecast combinations evaluated with the other models are set in the
 `combination` section, and the interval methods, the number of levels of the
 quantile grid, the base distribution of the recalibrated method, the
 number of mixture components, the components and weighting of the quantile
-average, the link of the scale model and the step sizes of adaptive
-conformal inference in the `intervals` section. The `decisions` section sets the distributions and the
+average, the link of the scale model, the groups of the intervals over
+overlapping groups and the step sizes of adaptive conformal inference in the
+`intervals` section. The `censoring` section sets the censored models and the
+half-lives of the sales rate under which the treatments of incomplete sales
+are compared. The `decisions` section sets the distributions and the
 costs of the decision evaluation and the number of thresholds of its Murphy
 diagrams, the `events` section the distributions and the sales volumes of
 the event forecasts, and the `simulation` section the
@@ -299,6 +305,15 @@ make docker-bundle BUNDLE=models/lightgbm_bundle.joblib BUNDLE_ARGS="--model lig
 make docker-run BUNDLE=models/lightgbm_bundle.joblib
 ```
 
+`vgsales bundle` writes a manifest next to the bundle,
+`<bundle>.manifest.json`, with the SHA-256 digest and the size of the file,
+and the bundle is loaded only if it matches, since unpickling runs code. When
+the environment variable `VGSALES_BUNDLE_KEY` holds a secret key, the
+manifest is signed with HMAC-SHA256 and a bundle loads only with a valid
+signature, so a bundle replaced together with its manifest is refused as
+well. `make docker-bundle` and `make docker-run` pass the key from the
+environment, and `make docker-run` mounts the manifest with the bundle.
+
 The image installs its direct and indirect dependencies at the versions
 pinned in [`constraints/service.txt`](constraints/service.txt), so a rebuild
 gives the same library versions. `make docker-check` compares the versions
@@ -337,11 +352,12 @@ scores. All seven fall back to the synthetic generator when the extract is
 absent.
 
 ```bash
-make check   # ruff check, ruff format --check and pytest
+make check   # ruff check, ruff format --check, mypy and pytest
 ```
 
 The tests run on synthetic data. Continuous integration runs the core suite
-on Python 3.10 and 3.12, separate jobs with the boosting, tuning, tracking,
+on Python 3.10 and 3.12, with static type checks of the `models` and
+`evaluation` subpackages, separate jobs with the boosting, tuning, tracking,
 serving and deep learning extras, and a job that builds the image, checks its
 library versions against the pins, fits a bundle inside it and queries the
 service.
@@ -350,7 +366,7 @@ service.
 
 ```
 .
-|-- .github/workflows/ci.yml   lint, tests and container build
+|-- .github/workflows/ci.yml   lint, type checks, tests and container build
 |-- configs/                   YAML configuration; tuned/ holds tuned parameters
 |-- constraints/service.txt    library versions of the service image
 |-- data/README.md             source, license, schema, acquisition
@@ -365,12 +381,12 @@ service.
 |   |-- tracking.py            optional MLflow tracking
 |   |-- data/                  schema, loading, cleaning, title and franchise keys, splits, series, synthetic data
 |   |-- features/              leakage-safe encoders, pre-release and franchise features, windows
-|   |-- models/                baselines, boosting, combinations, quantile, conformal, parametric, recalibrated and mixture distributions, quantile averages, neural/
+|   |-- models/                baselines, boosting, censored regression, combinations, quantile, conformal, group conformal, parametric, recalibrated and mixture distributions, quantile averages, neural/
 |   |-- tuning/                search spaces and Optuna search
 |   |-- evaluation/            metrics, cross-validation, intervals, distributions, coverage, backtests, decisions, events, reports
 |   |-- explain/               TreeSHAP, local explanations, permutation importance
 |   |-- monitoring/            drift statistics and reports
-|   `-- serving/               model bundle and FastAPI service
+|   `-- serving/               model bundle, its manifest, forecast log and FastAPI service
 |-- tests/                     unit and integration tests on synthetic data
 |-- Dockerfile
 |-- Makefile
@@ -382,12 +398,17 @@ service.
 The forecasts apply to titles that VGChartz would track, and the sales are
 third-party estimates. Releases close to the data snapshot are
 right-censored; they are flagged and scored separately, and the miss rate of
-their intervals is bounded, but their sales are not corrected.
+their intervals is bounded. Two models take their recorded sales as lower
+bounds, under an assumption that cumulative sales violate, and their bias is
+measured only under an assumed sales curve; the sales are not corrected by a
+model of the sales curve.
 The critic score and the multi-platform footprint are only partly known
 before release, and the franchise of a title is inferred from its name by
 rules that miss some entries. Temporal validation measures accuracy under
 the drift that occurred in the past. Split conformal coverage holds only
-when the calibration years and the forecast years are exchangeable;
+when the calibration years and the forecast years are exchangeable, and
+intervals over overlapping groups guarantee it only in the groups with
+enough calibration releases, under the same assumption;
 adaptive conformal inference controls the miscoverage averaged over years,
 not the coverage of a given year, and an updated bundle reacts to a shift
 only after a year of observed sales. Slate totals assume Gaussian errors on
@@ -417,6 +438,10 @@ next-generation hyperparameter optimization framework. KDD 2019.
 
 Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
 policy. Econometrica, 19(3), 250-272.
+
+Barnwal, A., Cho, H., and Hocking, T. (2022). Survival regression with
+accelerated failure time model in XGBoost. Journal of Computational and
+Graphical Statistics, 31(4).
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -459,6 +484,9 @@ forecast rankings. Journal of the Royal Statistical Society: Series B,
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. NeurIPS 2021.
 
+Gibbs, I., Cherian, J. J., and Candès, E. J. (2023). Conformal prediction
+with conditional guarantees. arXiv:2305.12616.
+
 Gneiting, T. (2011). Quantiles as optimal point forecasts. International
 Journal of Forecasting, 27(2), 197-207.
 
@@ -494,6 +522,9 @@ NeurIPS 2017.
 
 Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 46(1), 33-50.
+
+Krawczyk, H., Bellare, M., and Canetti, R. (1997). HMAC: Keyed-hashing for
+message authentication. RFC 2104.
 
 Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
 deep learning using calibrated regression. ICML 2018.
@@ -537,6 +568,9 @@ Components. Wiley.
 
 Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
 Conformal prediction under covariate shift. NeurIPS 2019.
+
+Tobin, J. (1958). Estimation of relationships for limited dependent
+variables. Econometrica, 26(1), 24-36.
 
 Vovk, V. (2012). Conditional validity of inductive conformal predictors.
 Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.

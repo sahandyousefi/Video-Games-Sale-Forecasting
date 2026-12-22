@@ -18,12 +18,12 @@ a known generating process, reads no extract, and its results are reported.
 | Package | `vgsales` 0.1.0, bundle format 1 |
 | Task | Regression of lifetime global unit sales of one (title, console) release, in millions of units |
 | Output | Point forecast $\hat y$ and a central $(1 - \alpha)$ prediction interval, $\alpha = 0.1$ by default |
-| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7) |
+| Point model | The registered model named by `models.train` (default `ridge`); candidates are the global and genre-by-console medians, ridge regression, XGBoost, LightGBM, CatBoost, an entity-embedding network and combinations of ridge, LightGBM and CatBoost with equal or stacked weights (Bates and Granger, 1969; section 6.8), optionally fitted with exponential recency weights (`half_life`, section 6.6) and, for the boosting models, monotone constraints (`monotone`, section 6.7); the censored regression of Tobin (1958) and XGBoost with the accelerated failure time loss (Barnwal et al., 2022) take the recorded sales of releases inside the censoring window as lower bounds (section 6.9) |
 | Target scale | Fitted on $z = \log(1 + y)$ and back-transformed as $\hat y = e^{\hat z} - 1$; `vgsales train` can instead apply the smearing factor of Duan (1983) (`target.retransform: smearing`, section 6.5), while the bundle keeps the naive forecast at the centre of its interval |
-| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, the quantile-based methods, the Gaussian, Student-t, recalibrated and conformal predictive distributions, the LightGBM and network quantile grids, the mixture density network and the quantile average of several distributions are evaluated on the development years but not served |
+| Interval method | Set by `intervals.bundle_method`: split conformal intervals (Vovk et al., 2005; Lei et al., 2018) on the log scale by default (section 9.2), or Mondrian (section 9.5) or normalized (section 9.7) conformal intervals, calibrated on the latest `intervals.calibration_years` (2) release years of the fitting rows; weighted conformal intervals, intervals with coverage over overlapping groups (Gibbs et al., 2023; section 9.28), the quantile-based methods, the Gaussian, Student-t, recalibrated and conformal predictive distributions, the LightGBM and network quantile grids, the mixture density network and the quantile average of several distributions are evaluated on the development years but not served |
 | Interval level | The nominal $\alpha$ until the bundle is updated; `vgsales bundle --update-level` then moves the working level by the adaptive conformal rule of Gibbs and Candès (2021) from the uncensored releases of each later release year, with step size `intervals.bundle_gamma` (0.25), and recomputes the quantiles at that level (section 12.1) |
 | Inputs | Console, genre, publisher, developer, release date and critic score of the release, the release dates of the title on other consoles, and the earlier entries of its franchise as inferred from the title; features as in section 5 |
-| Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the working level with the history of its updates, the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, SHA-256 fingerprints of the extract and the configuration, and the Python and library versions of the fit with their fingerprint (section 12.3) |
+| Artifact | A joblib file holding the fitted pipeline, the interval method with its calibration (pooled quantile, category quantiles or scale model), the working level with the history of its updates, the categories seen in fitting, the release reference used for the platform features, the configuration and data summary of the run, SHA-256 fingerprints of the extract and the configuration, and the Python and library versions of the fit with their fingerprint (section 12.3); a manifest next to the file holds its SHA-256 digest, signed with HMAC-SHA256 when `VGSALES_BUNDLE_KEY` is set, and the file is checked against it before it is unpickled (section 12.5) |
 | License | MIT for the code; the data are subject to the terms of the Kaggle dataset page |
 | Questions | Issues on the GitHub repository |
 
@@ -93,9 +93,9 @@ recorded for every row and used to split the evaluation.
 | Factor | Reason | Evaluation |
 |---|---|---|
 | Release year | Console generations and the shift to digital distribution change the sales distribution | Per-fold scores, holdout coverage by year with Wilson intervals |
-| Console generation | Releases of a new generation have little history and a different sales level | Interval coverage by console generation; Mondrian intervals by generation (section 9.5) |
-| Right-censoring | Releases within `data.censoring_window_years` of the snapshot have incomplete sales | Holdout scores on all rows and on uncensored rows |
-| Genre | Genres differ in volume and in tail behaviour | Interval coverage by genre |
+| Console generation | Releases of a new generation have little history and a different sales level | Interval coverage by console generation; Mondrian intervals by generation (section 9.5); intervals with coverage in every genre, console generation and forecast range at once (section 9.28) |
+| Right-censoring | Releases within `data.censoring_window_years` of the snapshot have incomplete sales | Holdout scores on all rows and on uncensored rows; bounds on the miss rate (section 9.26); treatments of incomplete sales compared on artificially censored folds (section 7.9) |
+| Genre | Genres differ in volume and in tail behaviour | Interval coverage by genre; intervals over overlapping groups (section 9.28) |
 | Unseen categories | New publishers, developers or consoles are encoded like rare categories and receive the prior of the target encoder | Reported per request by the service in `unseen_categories` |
 | Critic score and platform footprint | The critic score is missing for about 90% of rows, and both are only partly known before release | Enter with a missingness indicator; the accuracy lost without them is measured by the `launch_day` ablation (section 7.5) |
 | Franchise history | Sequels inherit the audience of earlier entries, while first entries have no such history; the franchise is inferred from titles by rules (section 5.3) | Franchise target encoding and counts of earlier entries; the accuracy they add is measured by the `franchise` ablation group (section 7.5) |
@@ -128,6 +128,8 @@ recorded for every row and used to split the evaluation.
 | Bounds on the miss rate, with exact binomial limits | interval | Coverage of recent releases whose recorded sales are a lower bound of their lifetime sales (Manski, 2003; section 9.26) |
 | Coverage, width, scores and share of the scale floor by link of the scale model | interval | Choice between a regression on the residuals and on their logarithm for the scale of the normalized intervals and the conformal distribution (section 9.7) |
 | Shape of the generalized Pareto tail with its profile likelihood interval, exceedances of high quantiles | scores of the conformal distribution | Tail on which the probabilities of very large volumes rest, against an exponential tail (McNeil and Frey, 2000; section 9.27) |
+| Mean log error, signed-rank tests against recorded sales taken as final, model confidence set of the treatments | $\log(1 + y)$ | Direction and size of the bias of each treatment of incomplete sales on artificially censored folds (section 7.9) |
+| Groups with an indicator, ratio of the 90th to the 10th percentile of the thresholds, share of unbounded rows | interval | Calibration sets of the intervals over overlapping groups (section 9.28) |
 | Outcomes of served forecasts | all of the above point and interval scores | Accuracy and coverage of the forecasts that the service returned (section 12.4) |
 | Murphy diagram, dominance against the point forecast | quantity rules at one fractile | Ranking of the quantity rules under every scoring function consistent for the quantile at the fractile (section 9.21) |
 
@@ -224,7 +226,9 @@ recalibrated method, the randomized PIT and the median score of the
 conformal distribution, the effective number of components and the quartile
 skewness of the mixture density network, the weights of the quantile
 average, the quantile-weighted scores of every distribution, and, for
-normalized intervals, the spread of the predicted scale. The same report
+normalized intervals, the spread of the predicted scale, and, for intervals
+over overlapping groups, the number of groups with their own coefficient and
+the spread of the thresholds. The same report
 compares adaptive and split conformal intervals year by year over the last
 `intervals.adaptive_years` (10) development years, and reports the coverage
 and interval score of every method by bin of its point forecast with a
@@ -411,6 +415,20 @@ Source: `vgsales reconcile --log <path>`, `reports/reconciliation.md`, with
 the status of every logged forecast, the lead times and the scores by bundle
 (section 12.4).
 
+### 7.16 Treatments of incomplete sales
+
+| Model | Half-life | Treatment | RMSLE (fold mean $\pm$ sd) | Mean log error | Wilcoxon p vs final | In 90% set |
+|---|---|---|---|---|---|---|
+| Results to be filled from a full run | | | | | | |
+
+Each fold censors its latest training years artificially, with recorded
+sales equal to the share $1 - 2^{-a/h}$ of final sales for a release of age
+$a$, and fits the censored models with the final sales of every release
+(`complete`), with the recorded sales taken as final (`final`), without the
+censored releases (`dropped`) and with the recorded sales as lower bounds
+(`censored`), section 7.9. Source: `vgsales censoring`,
+`reports/censoring_comparison.md`.
+
 ## 8. Ethical considerations
 
 - Data. The rows describe products and companies, not people. The sales
@@ -468,7 +486,10 @@ the status of every logged forecast, the lead times and the scores by bundle
    is evidence of undercoverage whatever the releases go on to sell, while
    bounds that contain $\alpha$ leave the question open.
 7. Load bundles only from trusted locations and with the library versions
-   that wrote them, since joblib unpickles arbitrary objects. Build the
+   that wrote them, since joblib unpickles arbitrary objects. A bundle is
+   checked against its manifest before it is read (section 12.5); set
+   `VGSALES_BUNDLE_KEY` wherever bundles are written and served, so that a
+   bundle replaced together with its manifest is refused as well. Build the
    service image with `make docker-bundle`, which fits the bundle inside it.
    The image installs the versions pinned in `constraints/service.txt`, and
    `make docker-check` verifies them; after a change of the pins the bundle
@@ -555,11 +576,27 @@ the status of every logged forecast, the lead times and the scores by bundle
     a forecast that was not recorded cannot be scored later, and reconcile it
     with every new extract. The log names planned releases and needs the
     access rights of confidential data.
+24. Fit a censored model (section 6.9) only when the training years reach
+    into the censoring window, and only when the comparison of section 7.9
+    shows a lower error than taking the recorded sales as final at every
+    half-life of the sales rate that is plausible for the releases in
+    question. Under cumulative sales the two treatments err in opposite
+    directions, which the sign of their mean log error shows, so neither is
+    unbiased, and the comparison rests on an assumed sales curve.
+25. Use the intervals over overlapping groups (section 9.28) to check
+    whether a single interval method covers the genres, console generations
+    and forecast ranges at once. Coverage is guaranteed only in the groups
+    with their own coefficient, which the interval report lists, and the
+    served bundle does not offer these intervals.
 
 ## References
 
 Arrow, K. J., Harris, T., and Marschak, J. (1951). Optimal inventory
 policy. Econometrica, 19(3), 250-272.
+
+Barnwal, A., Cho, H., and Hocking, T. (2022). Survival regression with
+accelerated failure time model in XGBoost. Journal of Computational and
+Graphical Statistics, 31(4).
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -589,6 +626,9 @@ forecast rankings. Journal of the Royal Statistical Society: Series B,
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. Advances in Neural Information Processing Systems 34.
 
+Gibbs, I., Cherian, J. J., and Candès, E. J. (2023). Conformal prediction
+with conditional guarantees. arXiv:2305.12616.
+
 Gneiting, T. (2011). Quantiles as optimal point forecasts. International
 Journal of Forecasting, 27(2), 197-207.
 
@@ -602,6 +642,9 @@ Economic Statistics, 29(3), 411-422.
 
 Hansen, P. R., Lunde, A., and Nason, J. M. (2011). The model confidence set.
 Econometrica, 79(2), 453-497.
+
+Krawczyk, H., Bellare, M., and Canetti, R. (1997). HMAC: Keyed-hashing for
+message authentication. RFC 2104, Internet Engineering Task Force.
 
 Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
 deep learning using calibrated regression. Proceedings of the 35th
@@ -629,6 +672,9 @@ Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B.,
 Spitzer, E., Raji, I. D., and Gebru, T. (2019). Model cards for model
 reporting. Proceedings of the Conference on Fairness, Accountability, and
 Transparency (FAT* '19), 220-229.
+
+Tobin, J. (1958). Estimation of relationships for limited dependent
+variables. Econometrica, 26(1), 24-36.
 
 Vovk, V. (2012). Conditional validity of inductive conformal predictors.
 Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.
