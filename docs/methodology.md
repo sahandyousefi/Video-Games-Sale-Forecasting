@@ -57,6 +57,7 @@ rows in four steps.
    $r > s - w$, where $w$ is `data.censoring_window_years` (2), are flagged as
    censored. They are kept, because they are the most recent evidence, and
    evaluation reports scores on all rows and on uncensored rows separately.
+   The models of section 6.9 take their recorded sales as lower bounds.
 
 Regional sales (`na_sales`, `jp_sales`, `pal_sales`, `other_sales`) are
 components of the target and `last_update` is a post-release date. These
@@ -432,6 +433,82 @@ The weights are estimated inside each outer training window, so the outer
 validation years never inform them. A stacked combination costs
 `inner_folds` + 1 fits of every component per outer fold.
 
+### 6.9 Censored regression
+
+The sales $c_i$ recorded for a release inside the censoring window (section 3)
+are a lower bound of its lifetime sales. With $\delta_i = 1$ for such a release
+and $\tilde c_i = \log(1 + c_i)$, the modelling-scale target satisfies
+$z_i \ge \tilde c_i$ when $\delta_i = 1$ and $z_i = \tilde c_i$ otherwise. The
+models of sections 6.1 to 6.8 take every recorded value as final, which biases
+their fit downward for recent releases. `models.censored` and `models.aft` fit
+two models that use the recorded value of a censored release as a lower bound.
+
+`tobit` is the censored Gaussian regression of Tobin (1958), with one censoring
+point per row, on the standardized inputs of the ridge baseline:
+
+$$
+z_i = \beta_0 + x_i^\top \beta + \sigma \varepsilon_i, \qquad
+\varepsilon_i \sim \mathcal{N}(0, 1).
+$$
+
+It minimizes the penalized negative log-likelihood
+
+$$
+-\sum_{i : \delta_i = 0} w_i \left[ \log \phi(r_i) - \log \sigma \right]
+- \sum_{i : \delta_i = 1} w_i \log \Phi(-r_i)
++ \frac{\lambda}{2 \sigma^2} \lVert \beta \rVert^2,
+\qquad r_i = \frac{\tilde c_i - \beta_0 - x_i^\top \beta}{\sigma},
+$$
+
+with the recency weights $w_i$ of section 6.6 and the penalty $\lambda$ of the
+`alpha` parameter (1.0), on the scale of the squared error as in ridge
+regression. In the parameters $\gamma = \beta / \sigma$,
+$\gamma_0 = \beta_0 / \sigma$ and $\theta = 1 / \sigma$ the objective is convex
+(Olsen, 1978) and the penalty becomes $\lambda \lVert \gamma \rVert^2 / 2$, so
+Newton's method with step halving, started from the ridge solution, reaches its
+minimum. Without censored rows the coefficients are those of ridge regression
+with penalty $\lambda$, and `tobit` equals the ridge baseline. The forecast
+$\hat z(x) = \hat\beta_0 + x^\top \hat\beta$ is the mean of the uncensored
+target.
+
+`xgboost_aft` replaces the linear predictor by a tree ensemble with the
+accelerated failure time loss of XGBoost (Barnwal et al., 2022). The labels are
+intervals of $1 + y_i$: $[1 + c_i, 1 + c_i]$ for a release with final sales and
+$[1 + c_i, \infty)$ for a censored release. Under the model
+$z_i = T(x_i) + \sigma \varepsilon_i$ with Gaussian errors the loss is the
+negative log-likelihood above with the linear predictor replaced by the
+ensemble $T$. XGBoost takes $\sigma$ as a constant. It is set to the maximum
+likelihood estimate of `tobit` on the same rows, and the labels are
+standardized by their mean $\bar z$ and by $\hat\sigma$, so that the hessian of
+a row with final sales is one, as for the squared error. Penalties and the
+minimum hessian sum of a leaf keep the meaning they have for `xgboost`, and
+without censored rows the two models coincide up to single precision. Early
+stopping (section 4.4) minimizes the same loss on the inner validation fold,
+whose censored rows also enter as lower bounds.
+
+Both models read the flags from the `censored` column of the feature frame and
+pass them to the final estimator, so they are cross-validated, calibrated and
+served like any other model. The flag depends on the snapshot date and is never
+a model input, and the encoders of section 5.2 still take recorded values as
+final.
+
+The censored likelihood assumes that, given $x_i$, the censoring point carries
+no information on $z_i$. Recorded sales violate this assumption: they
+accumulate towards the lifetime sales, so $c_i$ grows with $y_i$. The bound
+$z_i \ge \tilde c_i$ holds for every censored row, but the likelihood
+$\Phi(-r_i)$ of a censored row increases with its location whatever its
+recorded value, so the fit overstates the lifetime sales, by more the larger
+the share of censored rows and the closer their recorded values are to the
+final ones. Taking recorded sales as final has the opposite bias. Section 7.9
+measures both.
+
+In the default configuration the holdout (3 years) is longer than the
+censoring window (2 years), so no development release is censored, and both
+models equal their uncensored counterparts in `vgsales evaluate`. They differ
+from them when the training years reach into the window, for example with
+`split.holdout_years` shorter than the window or for a model refitted on every
+year of an extract.
+
 ## 7. Evaluation
 
 ### 7.1 Metrics
@@ -627,6 +704,52 @@ fixed. It leaves out the variation of the fits and the shocks shared by the
 releases of one year, so the set is too small when the ranking changes from year
 to year. The fold tests look at that variation with little power, and the two
 are read together.
+
+### 7.9 Treatments of incomplete sales
+
+When the holdout covers the censoring window, every development release has
+final sales, so the effect of a treatment of incomplete sales cannot be
+measured on the folds as they stand, nor on the holdout, whose latest releases
+are censored without a known outcome. `vgsales censoring`
+(`evaluation.censored_cv`) censors the latest training years of each fold
+artificially. Fold $k$ with last training year $T_k$ receives the snapshot
+$s_k$, the first day of year $T_k + 1$. A training release with release date
+$r_i > s_k - w$, with $w$ = `data.censoring_window_years`, is flagged as
+censored, and its recorded sales are the share
+
+$$
+\pi(a_i) = 1 - 2^{-a_i / h}, \qquad a_i = s_k - r_i \text{ in years},
+$$
+
+of its final sales, a sales rate that decays with half-life $h$. Releases
+outside the window keep their final sales, so the window is assumed to cover
+the period in which sales accumulate, and the share at its edge, $\pi(w)$,
+shows how well it does. The validation releases keep their final sales, so
+every treatment is scored against the outcome it tries to predict.
+
+Each fold is fitted four times with the same model of section 6.9: with the
+final sales of every training release (`complete`, a reference that no
+snapshot provides), with the recorded sales taken as final (`final`, the
+treatment of the models that do not read the flags), without the censored
+releases (`dropped`), and with the recorded sales as lower bounds
+(`censored`). Without censored rows the model reduces to its uncensored
+counterpart, so the four fits differ by the treatment of the censored rows
+only. For every model of `censoring.models` (`tobit`, `xgboost_aft`) and every
+half-life of `censoring.half_lives` (0.25, 0.5 and 1 year, for which
+$\pi(2)$ is 0.996, 0.938 and 0.75), the report gives the metrics of section
+7.1, the pooled mean log error $n^{-1} \sum_i (\hat z_i - z_i)$, whose sign
+shows the direction of the bias of a treatment, signed-rank tests of every
+treatment against `final` on the fold scores of `censoring.metric` (RMSLE), as
+in section 7.3, and the model confidence set of the treatments (section 7.8).
+It also lists, by fold, the snapshot, the number of censored training releases
+and their mean and smallest recorded share.
+
+The deterministic share is an assumption. Real sales accumulate at rates that
+differ between releases, and a fixed share makes the recorded value
+informative about the final one, against the assumption of the censored
+likelihood: the bias of `censored` measured here is its bias under this
+mechanism, not a property of the method in general. The comparison reads the
+development years only.
 
 ## 8. Hyperparameter optimisation
 
@@ -1933,6 +2056,68 @@ ordinary residual divided by the floor is a large score, so when this share is
 high the tail describes the scale model rather than the sales, and the log link
 of the scale model is the remedy.
 
+### 9.28 Conformal intervals over overlapping groups
+
+Mondrian intervals (section 9.5) guarantee coverage within the categories of
+one partition, while the questions asked of a forecast concern groups that
+overlap: a release belongs to one genre, one console generation and one range
+of the point forecast. `models.group_conformal` obtains coverage over every
+group of such a collection by the method of Gibbs, Cherian and Candès (2023),
+which fits the conformal threshold as a quantile regression of the scores on
+group indicators.
+
+Let $\Phi(x) \in \{0, 1\}^p$ hold an intercept and the indicators of the
+groups of $x$, $s_i = |z_i - \hat z(x_i)|$ the scores of the calibration rows
+$i = 1, \dots, n$, $\tau = 1 - \alpha$ and $\ell_\tau$ the pinball loss. For a
+new row $x$ with an imputed score $S$, let $\hat\beta_S$ minimize
+
+$$
+\sum_{i=1}^{n} \ell_\tau\big(s_i - \Phi(x_i)^\top \beta\big)
++ \ell_\tau\big(S - \Phi(x)^\top \beta\big).
+$$
+
+The interval holds the values of $z$ whose score satisfies
+$S \le \Phi(x)^\top \hat\beta_S$. If the calibration rows and the new row are
+exchangeable, it covers $z$ with probability at least $1 - \alpha$
+conditionally on $x \in G$ for every group $G$ whose indicator is a column of
+$\Phi$, and marginally through the intercept. The set of such $S$ is
+$(-\infty, \hat q(x)]$ with $\hat q(x) = \Phi(x)^\top \hat\beta$, where
+$\hat\beta$ minimizes the objective with its last term replaced by
+$-\tau \Phi(x)^\top \beta$, up to ties between minimizers. The coefficients
+are the multipliers of the $p$ equality constraints of the dual linear program
+
+$$
+\max_{\eta} \sum_{i=1}^{n} \eta_i s_i
+\quad \text{subject to} \quad
+\sum_{i=1}^{n} \eta_i \Phi(x_i) = -\tau \Phi(x), \quad
+\tau - 1 \le \eta_i \le \tau,
+$$
+
+solved once for every distinct pattern $\Phi(x)$ of the rows to predict, and
+the interval is $\hat z(x) \pm \hat q(x)$ on the log scale. With the intercept
+only, $\hat q$ is the split conformal quantile of section 9.2; with the
+indicators of one partition, it is the Mondrian quantile of the category of
+$x$. When the program is infeasible the threshold is infinite; the row then
+receives the largest calibration score, as in the weighted method of section
+9.6, and the guarantee does not apply to it.
+
+The groups are the categories of the columns of `intervals.group_by` (genre
+and console generation) and `intervals.group_forecast_bins` (3) ranges of the
+point forecast, whose edges are quantiles of the point forecasts of the proper
+training rows, so that they do not depend on the calibration rows. A group
+receives an indicator when it holds at least `intervals.min_group_size` (50)
+calibration rows and the $\lceil 1 / \alpha - 1 \rceil$ that its quantile
+requires. The rows of smaller groups count towards the intercept only, so
+their coverage is guaranteed marginally only. The method is registered as the
+interval method `group_conformal`, and `vgsales intervals` reports by fold the
+number of calibration rows, the number of groups with an indicator, the ratio
+of the 90th to the 10th percentile of the thresholds of the validation rows and
+the share of rows with an infinite threshold, next to the coverage by genre and
+console generation and across the range of the forecast (section 9.12). The
+guarantee rests on exchangeability across release years, like that of section
+9.5, and the threshold of a rare combination of groups rests on the few
+calibration rows that share it.
+
 ## 10. Explanations
 
 `vgsales explain` computes TreeSHAP values (Lundberg and Lee, 2017) of the
@@ -1989,17 +2174,19 @@ to compute the platform features of new requests. The served method is split
 conformal (section 9.2, the default), Mondrian (section 9.5) or normalized
 (section 9.7), with half-width on the log scale $\hat q$, $\hat q_g$ for a
 category with its own quantile, or $\hat q\,\hat\sigma(x)$. Weighted
-intervals depend on the forecast batch, and the quantile-based methods have
-their own point forecast, so neither is served. The FastAPI service
+intervals depend on the forecast batch, the quantile-based methods have their
+own point forecast, and the bundle does not offer intervals over overlapping
+groups (section 9.28), so none of these is served. The FastAPI service
 (`serving.api`) answers single and batch requests with a point forecast, an
 interval and the calibration applied to it: the half-width, the Mondrian
 category and whether it fell back to the pooled quantile, or the predicted
 scale. Responses also list the categories not seen in fitting, and `/health`
 returns the interval method, the working level and its history (below), the
 fitting and calibration years, and the fingerprints and library versions of
-section 12.3. Bundles are pickled with joblib and must be loaded from
-trusted locations with the library versions that wrote them, which is why
-`make docker-bundle` fits the bundle inside the service image.
+section 12.3. Bundles are pickled with joblib, checked against a manifest
+before they are read (section 12.5), and must be loaded with the library
+versions that wrote them, which is why `make docker-bundle` fits the bundle
+inside the service image.
 
 Once the sales of release years after the fitting years are observed,
 `vgsales bundle --update-level` applies the update of section 9.11 to a
@@ -2140,6 +2327,29 @@ The scored releases are not a random sample. Callers choose what to request,
 and the extract tracks mostly larger titles, so the scores are conditional on
 both and can differ from those of the holdout without a change in the model.
 
+### 12.5 Integrity of bundle files
+
+A bundle is a pickle, and unpickling runs code that the file names, so a
+bundle must be checked before it is read. `ModelBundle.save` writes a manifest
+next to the bundle, `<bundle>.manifest.json`, with the SHA-256 digest and the
+size of its bytes, the creation time and the package version
+(`serving.manifest`). `ModelBundle.load` recomputes the digest and the size
+and refuses a file that has no manifest or differs from it before `joblib.load`
+reads it, so a truncated, corrupted or modified file is never unpickled.
+
+A digest does not detect the replacement of both files. When the environment
+variable `VGSALES_BUNDLE_KEY` holds a secret key, the manifest also carries an
+HMAC-SHA256 tag of its other fields under that key (Krawczyk et al., 1997), and
+with the key set a bundle loads only with a valid tag. Without the key, a
+signed manifest is checked by its digest only, with a warning. The key is read
+from the environment so that it never enters a configuration file, a report or
+the image: `make docker-bundle` signs the manifest when the key is set,
+`make docker-run` mounts the manifest next to the bundle and passes the key to
+the service, and continuous integration serves a bundle signed with a test
+key. The tag rests on a shared secret, so anyone who holds the key can sign a
+file, and a valid tag says that the file is the one that was saved, not that
+the model in it is fit for use.
+
 ## 13. Assumptions and limitations
 
 1. Selection. Only tracked titles are modelled, and tracking favours
@@ -2148,10 +2358,13 @@ both and can differ from those of the holdout without a change in the model.
 2. Measurement. Sales are third-party estimates, not audited publisher
    figures, and their error is not modelled.
 3. Censoring. Lifetime sales of recent releases are understated. Censored
-   rows are flagged and scored separately, and the miss rate of the intervals
-   is bounded without assumptions on their later sales (section 9.26), but
-   the sales themselves are not corrected, for example by a survival model of
-   the sales curve.
+   rows are flagged and scored separately, the miss rate of the intervals is
+   bounded without assumptions on their later sales (section 9.26), and the
+   models of section 6.9 take their recorded sales as lower bounds. These
+   models assume that the recorded sales carry no information on the final
+   ones given the inputs, which cumulative sales violate, and section 7.9
+   measures their bias under an assumed sales curve only. The sales
+   themselves are not corrected by a model of the sales curve.
 4. Pre-release information. The critic score and the multi-platform footprint
    are partly known before release only. The `launch_day` ablation (section
    7.5) measures the accuracy lost without them; a strict launch-day model
@@ -2272,6 +2485,13 @@ both and can differ from those of the holdout without a change in the model.
 25. Served forecasts. The outcomes of section 12.4 describe the requested
     and tracked releases only, and a forecast is scored years after it was
     made, when its bundle may no longer be in use.
+26. Overlapping groups. The intervals of section 9.28 guarantee coverage
+    over the groups with an indicator only, under exchangeability across
+    release years, and they are not served, so the bundle guarantees coverage
+    within the categories of one partition at most.
+27. Bundle integrity. The manifest of section 12.5 detects a changed bundle
+    file. Without a key it does not detect the replacement of both files, and
+    with a key it rests on the secrecy of that key.
 
 ## 14. Results
 
@@ -2284,10 +2504,11 @@ Results to be filled from a full run on the VGChartz extract:
 | Half-life of recency weights | `vgsales recency` | `reports/recency_selection.md` |
 | Feature group ablation and launch-day variant | `vgsales ablation --model <name>` | `reports/ablation_<name>.md` |
 | Monotone constraints on the critic score | `vgsales monotone` | `reports/monotone_comparison.md` |
+| Treatments of incomplete sales on artificially censored folds | `vgsales censoring` | `reports/censoring_comparison.md` |
 | Holdout score of the selected model | `vgsales train --model <name>` | `reports/holdout_<name>.md` |
 | Challenger against the served model | `vgsales challenge --challenger <name>` | `reports/challenge_<champion>_vs_<name>.md` |
 | Seed stability of the boosting models | `vgsales seeds` | `reports/seed_stability.md` |
-| Interval methods, CRPS and PIT, including Mondrian, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast, backtests of the interval misses, the model confidence set of the methods and the links of the scale model | `vgsales intervals --scale-links` | `reports/interval_comparison.md` |
+| Interval methods, CRPS and PIT, including Mondrian, group, weighted and normalized intervals, Gaussian, Student-t, recalibrated and conformal distributions, LightGBM and network quantile grids, the mixture density network and the quantile average with its weights, quantile-weighted CRPS, adaptive conformal coverage by year, coverage across the range of the forecast, backtests of the interval misses, the model confidence set of the methods and the links of the scale model | `vgsales intervals --scale-links` | `reports/interval_comparison.md` |
 | Slate totals with and without the year effect | `vgsales slate` | `reports/slate_forecasts.md` |
 | Newsvendor costs of quantities set at critical fractiles, with Murphy diagrams against the point forecast | `vgsales decisions` | `reports/decision_costs.md` |
 | Probabilities of exceeding fixed volumes, with Brier skill, decomposition and reliability diagrams, and the tail models of the conformal distribution | `vgsales events` | `reports/event_forecasts.md` |
@@ -2321,6 +2542,10 @@ policy. Econometrica, 19(3), 250-272.
 
 Balkema, A. A. and de Haan, L. (1974). Residual life time at great age. Annals
 of Probability, 2(5), 792-804.
+
+Barnwal, A., Cho, H., and Hocking, T. (2022). Survival regression with
+accelerated failure time model in XGBoost. Journal of Computational and
+Graphical Statistics, 31(4).
 
 Bates, J. M. and Granger, C. W. J. (1969). The combination of forecasts.
 Operational Research Quarterly, 20(4), 451-468.
@@ -2400,6 +2625,9 @@ prediction models simultaneously. Journal of Machine Learning Research,
 Gibbs, I. and Candès, E. (2021). Adaptive conformal inference under
 distribution shift. Advances in Neural Information Processing Systems 34.
 
+Gibbs, I., Cherian, J. J., and Candès, E. J. (2023). Conformal prediction
+with conditional guarantees. arXiv:2305.12616.
+
 Gneiting, T. (2011). Quantiles as optimal point forecasts. International
 Journal of Forecasting, 27(2), 197-207.
 
@@ -2469,6 +2697,9 @@ distribuzione. Giornale dell'Istituto Italiano degli Attuari, 4, 83-91.
 Koenker, R. and Bassett, G. (1978). Regression quantiles. Econometrica,
 46(1), 33-50.
 
+Krawczyk, H., Bellare, M., and Canetti, R. (1997). HMAC: Keyed-hashing for
+message authentication. RFC 2104, Internet Engineering Task Force.
+
 Kuleshov, V., Fenner, N., and Ermon, S. (2018). Accurate uncertainties for
 deep learning using calibrated regression. Proceedings of the 35th
 International Conference on Machine Learning, PMLR 80, 2796-2804.
@@ -2511,6 +2742,9 @@ Empirical Finance, 7(3-4), 271-300.
 Nadeau, C. and Bengio, Y. (2003). Inference for the generalization error.
 Machine Learning, 52(3), 239-281.
 
+Olsen, R. J. (1978). Note on the uniqueness of the maximum likelihood
+estimator for the Tobit model. Econometrica, 46(5), 1211-1215.
+
 Pearson, K. (1900). On the criterion that a given system of deviations from
 the probable in the case of a correlated system of variables is such that it
 can be reasonably supposed to have arisen from random sampling. Philosophical
@@ -2552,6 +2786,9 @@ analysis and review. International Journal of Forecasting, 16(4), 437-450.
 Tibshirani, R. J., Foygel Barber, R., Candès, E. J., and Ramdas, A. (2019).
 Conformal prediction under covariate shift. Advances in Neural Information
 Processing Systems 32.
+
+Tobin, J. (1958). Estimation of relationships for limited dependent
+variables. Econometrica, 26(1), 24-36.
 
 Vovk, V. (2012). Conditional validity of inductive conformal predictors.
 Proceedings of the Asian Conference on Machine Learning, PMLR 25, 475-490.

@@ -253,7 +253,7 @@ and execute code on loading, which nothing checks (finding F8). The report
 writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
-- [ ] 21.8 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+- [ ] 21.8b Document the censored models, the intervals over overlapping groups and the bundle manifest in `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
 
 ## Completed
 
@@ -433,3 +433,4 @@ each, which makes a change hard to review. This phase addresses these gaps.
 - [x] 2026-12-21: 21.6 Write a SHA-256 manifest next to every bundle, optionally signed with a key from the environment, and verify it before the file is unpickled.
 - [x] 2026-12-21: 21.7a Add static type checking with mypy to the lint step of the CI, starting with the `models` subpackage.
 - [x] 2026-12-22: 21.7b Extend the type check to the `evaluation` subpackage.
+- [x] 2026-12-22: 21.8a Document the censored models, the comparison of the treatments of incomplete sales, the intervals over overlapping groups and the bundle manifest in `docs/methodology.md`.
