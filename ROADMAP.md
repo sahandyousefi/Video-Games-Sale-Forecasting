@@ -254,6 +254,29 @@ writer and the command line have grown to several thousand lines in one module
 each, which makes a change hard to review. This phase addresses these gaps.
 
 
+## Phase 22: Joint drift, served group intervals and type coverage
+
+The drift report tests each input on its own, so a change in the joint
+distribution of the inputs, such as a genre that moves to a new console
+generation while both margins stay stable, is not flagged. Intervals over
+overlapping groups are evaluated on the folds but not served, so the bundle
+guarantees coverage within the categories of one partition at most (item 26
+of section 13 of `docs/methodology.md`). The width of a normalized interval
+follows a fitted scale model that no explanation covers. Static type checks
+cover the `models` and `evaluation` subpackages only, and the methods of phase
+21 have neither a walkthrough notebook nor an example report. This phase
+addresses these gaps.
+
+- [ ] 22.1 Extend the type check to every module of the package.
+- [ ] 22.2a Add a classifier two-sample test of the joint distribution of the inputs (Lopez-Paz and Oquab, 2017): a classifier that separates the reference rows from the batch, its cross-fitted AUC with a permutation p-value, and the inputs that carry the separation.
+- [ ] 22.2b Report the classifier test in `vgsales drift` with its settings in the `drift` configuration section, and flag the batch when the test rejects.
+- [ ] 22.3a Let the bundle carry intervals over overlapping groups: the calibration scores and group indicators, thresholds recomputed at an updated working level, and the groups of each forecast with whether they have their own coefficient.
+- [ ] 22.3b Add `group_conformal` to `intervals.bundle_method` and `vgsales bundle --interval-method`, and return the groups of a forecast in the service responses.
+- [ ] 22.4 Explain the width of normalized intervals: permutation importance of the inputs in the scale model on the calibration years, reported by `vgsales explain` next to the importance of the point model.
+- [ ] 22.5 Add `notebooks/08_censoring_and_groups.ipynb`, a walkthrough of the censored models, the comparison of the treatments of incomplete sales and the intervals over overlapping groups on synthetic data.
+- [ ] 22.6 Add example reports of `vgsales censoring` and of the drift classifier test, generated from synthetic data, to `reports/examples/`.
+- [ ] 22.7 Document the new methods in `docs/methodology.md`, `docs/model_card.md`, `docs/model_validation.md` and `README.md`.
+
 ## Completed
 
 - [x] 2026-11-19: 1.1 Add `pyproject.toml` (src layout, Python 3.10+, core dependencies, optional extras for heavy libraries), `LICENSE`, `.gitignore`, package skeleton and a smoke test.
