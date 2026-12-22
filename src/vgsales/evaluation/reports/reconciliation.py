@@ -144,7 +144,7 @@ def reconciliation_markdown(
         sections.append("No logged forecast can be scored with this extract.")
         return "\n\n".join(sections) + "\n"
 
-    alpha = result.alpha
+    alpha = result.scored_alpha
     scores = pd.DataFrame(result.scores()).T
     scores.index.name = "rows"
     years = result.by_year()

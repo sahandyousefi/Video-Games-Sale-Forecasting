@@ -230,9 +230,10 @@ def transition_counts(misses: ArrayLike) -> tuple[int, int, int, int]:
     """Counts :math:`n_{00}, n_{01}, n_{10}, n_{11}` of consecutive pairs."""
     values = _check_misses(misses)
     previous, current = values[:-1], values[1:]
-    return tuple(
+    n00, n01, n10, n11 = (
         int(((previous == i) & (current == j)).sum()) for i in (0, 1) for j in (0, 1)
     )
+    return n00, n01, n10, n11
 
 
 def _rate(events: int, total: int) -> float:

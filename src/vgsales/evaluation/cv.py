@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -49,6 +50,16 @@ FOLD_KEYS = (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class FoldedResult(Protocol):
+    """Result with per-fold rows and out-of-fold predictions by fold."""
+
+    @property
+    def per_fold(self) -> pd.DataFrame: ...
+
+    @property
+    def predictions(self) -> pd.DataFrame: ...
 
 
 @dataclass(frozen=True)
@@ -354,7 +365,7 @@ def compare_models(
     return results
 
 
-def check_same_folds(results: Mapping[str, CVResult]) -> None:
+def check_same_folds(results: Mapping[str, FoldedResult]) -> None:
     """Check that all results were computed on the same folds.
 
     Two results share their folds when the year ranges and sizes of every

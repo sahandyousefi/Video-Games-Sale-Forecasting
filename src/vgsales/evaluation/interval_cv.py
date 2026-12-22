@@ -566,7 +566,8 @@ def _distribution_scores(
     levels: np.ndarray | None,
 ) -> tuple[dict[str, float], dict[str, np.ndarray], tuple[float, ...]]:
     """Scores and prediction columns of the predictive distribution of a fold."""
-    scores, columns = {}, {}
+    scores: dict[str, float] = {}
+    columns: dict[str, np.ndarray] = {}
     distribution = predict_log_distribution(model, X)
     if distribution is not None:
         loc, scale = distribution
@@ -677,7 +678,8 @@ def cross_validate_intervals(
     scored = target_transform == "log1p"
 
     rows, predictions, diagnostics = [], [], {}
-    distributional, grid_levels = False, ()
+    distributional = False
+    grid_levels: tuple[float, ...] = ()
     for k, fold in enumerate(folds):
         model, elapsed = fit_fold_model(estimator, X, target, fold, target_transform)
         X_val = X.iloc[fold.val_idx]

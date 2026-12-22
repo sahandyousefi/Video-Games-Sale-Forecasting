@@ -58,7 +58,7 @@ select = ["E", "F", "W", "I", "B", "UP", "NPY", "SIM", "RUF"]
 
 [tool.mypy]
 # Checked subpackages; the others are added as their annotations are completed.
-files = ["src/vgsales/models"]
+files = ["src/vgsales/models", "src/vgsales/evaluation"]
 # scikit-learn, SciPy, joblib and the optional libraries ship no type stubs.
 ignore_missing_imports = true
 warn_unused_ignores = true

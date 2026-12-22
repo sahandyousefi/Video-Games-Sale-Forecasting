@@ -39,7 +39,7 @@ The test treats rows as independent, so its p-value is approximate.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -176,7 +176,7 @@ def coverage_by(
         If ``labels`` is not a Series.
     """
     aligned = _aligned_labels(predictions, labels)
-    rows = {}
+    rows: dict[Hashable, dict[str, float]] = {}
     for label, frame in predictions.groupby(aligned.to_numpy(), sort=True):
         scores = interval_metrics(
             frame["y_true"], frame["lower"], frame["upper"], alpha
@@ -467,7 +467,7 @@ def plot_coverage_reliability(
     ):
         rows = genres[genres[METHOD_COLUMN] == method]
         y = rows["genre"].astype(str).map(position).to_numpy() + offset
-        error = np.vstack(
+        spread = np.vstack(
             [
                 rows["coverage"] - rows["coverage_low"],
                 rows["coverage_high"] - rows["coverage"],
@@ -476,7 +476,7 @@ def plot_coverage_reliability(
         genre_ax.errorbar(
             rows["coverage"],
             y,
-            xerr=error,
+            xerr=spread,
             fmt=marker,
             color=color,
             ms=5,

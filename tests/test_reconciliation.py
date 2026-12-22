@@ -94,6 +94,7 @@ def test_forecasts_are_scored_with_the_recorded_sales(
     result = reconcile(frame, dataset)
     assert result.counts()[SCORED] == len(planned)
     assert result.alpha == pytest.approx(0.1)
+    assert result.scored_alpha == result.alpha
     rows = result.scored
     np.testing.assert_allclose(rows["sales"], planned[TARGET])
     np.testing.assert_allclose(
@@ -286,6 +287,8 @@ def test_report_without_scored_forecasts(
     frame, _ = read_forecast_log(log.path)
     result = reconcile(frame, dataset)
     assert (result.alpha, result.counts()[LATE]) == (None, 3)
+    with pytest.raises(ValueError, match="no logged forecast is scored"):
+        result.scores()
     markdown = reconciliation_markdown(result)
     assert "No logged forecast can be scored" in markdown
     assert "## Scores" not in markdown

@@ -295,6 +295,19 @@ class Reconciliation:
         """Rows with status ``scored``, with a fresh index."""
         return self.rows.loc[self.rows["status"].eq(SCORED)].reset_index(drop=True)
 
+    @property
+    def scored_alpha(self) -> float:
+        """Nominal miscoverage of the scored intervals.
+
+        Raises
+        ------
+        ValueError
+            If no forecast is scored.
+        """
+        if self.alpha is None:
+            raise ValueError("no logged forecast is scored")
+        return self.alpha
+
     def counts(self) -> dict[str, int]:
         """Number of forecasts with every status."""
         counts = self.rows["status"].value_counts()
@@ -327,7 +340,7 @@ class Reconciliation:
     def scores(self) -> dict[str, dict[str, float]]:
         """Point and interval metrics, see :func:`subset_scores`."""
         rows = self.scored
-        return subset_scores(rows["sales"], rows, rows["censored"], self.alpha)
+        return subset_scores(rows["sales"], rows, rows["censored"], self.scored_alpha)
 
     def _intervals(self) -> tuple[pd.DataFrame, pd.Series]:
         rows = self.scored
@@ -337,12 +350,14 @@ class Reconciliation:
     def by_year(self) -> pd.DataFrame:
         """Coverage by release year with Wilson intervals."""
         intervals, years = self._intervals()
-        return coverage_by(intervals, years, self.alpha)
+        return coverage_by(intervals, years, self.scored_alpha)
 
     def bounds(self) -> pd.DataFrame:
         """Bounds on the miss rate under right-censoring, by release year."""
         intervals, years = self._intervals()
-        return miss_bounds_table(intervals, self.scored["censored"], years, self.alpha)
+        return miss_bounds_table(
+            intervals, self.scored["censored"], years, self.scored_alpha
+        )
 
     def backtests(self, seed: int | None = None) -> pd.DataFrame | None:
         """Backtests in order of release date, None for fewer than two rows."""
@@ -350,7 +365,12 @@ class Reconciliation:
         if len(rows) < 2:
             return None
         return subset_backtests(
-            rows["sales"], rows, rows["censored"], rows["released"], self.alpha, seed
+            rows["sales"],
+            rows,
+            rows["censored"],
+            rows["released"],
+            self.scored_alpha,
+            seed,
         )
 
     def by_bundle(self) -> pd.DataFrame:
@@ -366,7 +386,7 @@ class Reconciliation:
         records = []
         for key, rows in self.scored.groupby(list(BUNDLE_COLUMNS), sort=False):
             scores = subset_scores(
-                rows["sales"], rows, np.ones(len(rows), dtype=bool), self.alpha
+                rows["sales"], rows, np.ones(len(rows), dtype=bool), self.scored_alpha
             )["all"]
             names = ("coverage", "interval_score_log", "rmsle", "mae_log")
             records.append(
